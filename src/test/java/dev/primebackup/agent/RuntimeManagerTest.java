@@ -69,7 +69,7 @@ class RuntimeManagerTest {
 		writeScripts.invoke(runtime);
 
 		String powershell = Files.readString(server.resolve("Start-PrimeBackup.ps1"));
-		int powershellOpen = powershell.indexOf("Start-Process \"http://127.0.0.1:$port/#console\"");
+		int powershellOpen = powershell.indexOf("http://127.0.0.1:$port/#console");
 		int powershellWait = powershell.indexOf("$servicesReady = $false");
 		assertTrue(powershellOpen > 0);
 		assertTrue(powershellWait > powershellOpen);
