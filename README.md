@@ -1,6 +1,6 @@
 # PrimeBackup Porting
 
-> **当前版本：`0.8.0-alpha`（ALPHA 测试版）**
+> **当前版本：`0.8.1-alpha`（ALPHA 测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
 
@@ -71,7 +71,7 @@ tests                       Python Bridge 测试
 产物：
 
 ```text
-build/libs/primebackup-server-porting-0.8.0-alpha.jar
+build/libs/primebackup-server-porting-0.8.1-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 

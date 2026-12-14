@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.1-alpha
+
+- 版本号更新到 `0.8.1-alpha`，用于验证从 `0.8.0-alpha` 到新版本的 GitHub Release 更新检测链路。
+- 保持 ALPHA 预发布标识，沿用 `0.8.0-alpha` 的全部功能与修复。
+
 ## 0.8.0-alpha
 
 首个 Alpha 测试版本。
