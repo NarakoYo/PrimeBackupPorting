@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.4-alpha
+
+- 修复 Web 关闭管理服务后 HTTP 调度线程仍保持 JVM 存活的问题，现在安全停服后会真正退出 Manager 进程。
+
 ## 0.8.3-alpha
 
 - 新增 Web 端“关闭管理服务”，安全停止 Minecraft/MCDR 后退出独立 Manager，并保留网页关闭提示。

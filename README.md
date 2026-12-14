@@ -4,7 +4,7 @@
 
 <a id="zh-cn"></a>
 
-> **当前版本：`0.8.3-alpha`（ALPHA 测试版）**
+> **当前版本：`0.8.4-alpha`（ALPHA 测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
 
@@ -60,7 +60,7 @@ tests                       Python Bridge 测试
 产物：
 
 ```text
-build/libs/primebackup-server-porting-0.8.3-alpha.jar
+build/libs/primebackup-server-porting-0.8.4-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -138,7 +138,7 @@ PrimeBackupPorting 采用与上游一致的 `LGPL-3.0-only`。上游 MCDReforged
 
 [简体中文](#zh-cn)
 
-> **Current version: `0.8.3-alpha` (ALPHA)**
+> **Current version: `0.8.4-alpha` (ALPHA)**
 >
 > This is an early test release. Interfaces, pages, and data organization may still change. Back up your worlds and configuration before upgrading or testing.
 
@@ -194,7 +194,7 @@ Requirements: Java 25+, Gradle Wrapper, and network access on the first build to
 Outputs:
 
 ```text
-build/libs/primebackup-server-porting-0.8.3-alpha.jar
+build/libs/primebackup-server-porting-0.8.4-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
