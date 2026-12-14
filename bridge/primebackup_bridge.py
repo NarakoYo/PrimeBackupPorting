@@ -1,3 +1,7 @@
+# PrimeBackup Porting - MCDR plugin exposing authenticated structured Prime Backup, server, player, plugin, and update APIs.
+# Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+# SPDX-License-Identifier: LGPL-3.0-only
+
 import argparse
 import concurrent.futures
 import contextlib
@@ -65,10 +69,15 @@ _catalogue_plugin_version_re = re.compile(
 _sha256_re = re.compile(r"^[0-9a-f]{64}$")
 _state = {
     "operation": "idle",
+    "job_id": None,
+    "last_job_id": None,
     "last_result": None,
     "last_error": None,
     "last_finished_at": None,
 }
+_jobs = {}
+_job_sequence = 0
+_job_history_limit = 64
 
 
 def _server_online():
@@ -93,29 +102,115 @@ class _Worker:
         self.thread.start()
 
     def submit(self, name, function):
-        self.jobs.put((name, function))
+        global _job_sequence
+        with _lock:
+            _job_sequence += 1
+            job_id = _job_sequence
+            _jobs[job_id] = {
+                "jobId": job_id,
+                "name": name,
+                "status": "queued",
+                "submittedAt": _now_ms(),
+                "startedAt": None,
+                "finishedAt": None,
+                "result": None,
+                "error": None,
+            }
+            _trim_job_history_locked()
+        self.jobs.put((job_id, name, function))
+        return job_id
 
     def _run(self):
         while True:
-            name, function = self.jobs.get()
+            job_id, name, function = self.jobs.get()
+            _update_job(job_id, status="running", startedAt=_now_ms())
             try:
-                _set_state(operation=name, last_error=None)
-                result = function()
+                _set_state(
+                    operation=name,
+                    job_id=job_id,
+                    last_job_id=job_id,
+                    last_error=None,
+                )
+                result = _jsonable(function())
+                finished_at = _now_ms()
+                _update_job(
+                    job_id,
+                    status="finished",
+                    result=result,
+                    finishedAt=finished_at,
+                )
                 _set_state(
                     operation="idle",
-                    last_result=_jsonable(result),
+                    job_id=None,
+                    last_job_id=job_id,
+                    last_result=result,
                     last_error=None,
-                    last_finished_at=_now_ms(),
+                    last_finished_at=finished_at,
                 )
             except Exception as error:
+                finished_at = _now_ms()
+                message = f"{type(error).__name__}: {error}"
+                _update_job(
+                    job_id,
+                    status="failed",
+                    error=message,
+                    finishedAt=finished_at,
+                )
                 _set_state(
                     operation="idle",
-                    last_error=f"{type(error).__name__}: {error}",
-                    last_finished_at=_now_ms(),
+                    job_id=None,
+                    last_job_id=job_id,
+                    last_error=message,
+                    last_finished_at=finished_at,
                 )
                 traceback.print_exc()
             finally:
                 self.jobs.task_done()
+
+
+def _update_job(job_id, **changes):
+    with _lock:
+        record = _jobs.get(job_id)
+        if record is not None:
+            record.update(changes)
+
+
+def _trim_job_history_locked():
+    while len(_jobs) > _job_history_limit:
+        removable = next(
+            (
+                job_id
+                for job_id, record in _jobs.items()
+                if record.get("status") in {"finished", "failed"}
+            ),
+            None,
+        )
+        if removable is None:
+            break
+        _jobs.pop(removable, None)
+
+
+def _job_snapshot(job_id, expected_name=None):
+    with _lock:
+        if job_id in (None, ""):
+            record = None
+            for candidate in reversed(list(_jobs.values())):
+                if expected_name is None or candidate.get("name") == expected_name:
+                    record = candidate
+                    break
+            if record is None:
+                return None
+            return dict(record)
+        try:
+            normalized_id = int(job_id)
+        except (TypeError, ValueError):
+            return None
+        record = _jobs.get(normalized_id)
+        if record is None:
+            return None
+        if expected_name is not None and record.get("name") != expected_name:
+            return None
+        return dict(record)
 
 
 def _set_state(**changes):
@@ -286,7 +381,24 @@ def _validate_backups():
     from prime_backup.action.validate_backups_action import ValidateBackupsAction
 
     _ensure_pb()
-    return _jsonable(ValidateBackupsAction().run())
+    result = ValidateBackupsAction().run()
+    bad_backups = []
+    for item in result.bad_backups[:100]:
+        backup = getattr(item, "backup", None)
+        bad_backups.append({
+            "id": getattr(backup, "id", None),
+            "comment": str(getattr(backup, "comment", "") or ""),
+            "reason": str(getattr(item, "desc", "") or ""),
+        })
+    return {
+        "total": int(result.total),
+        "validated": int(result.validated),
+        "ok": int(result.ok),
+        "bad": int(result.bad),
+        "badBackups": bad_backups,
+        "badBackupsTruncated": int(result.bad) > len(bad_backups),
+        "completedAt": _now_ms(),
+    }
 
 
 def _server_root():
@@ -975,6 +1087,11 @@ def _update_mcdr_config(body):
         "check_update", "advanced_console", "telemetry", "disable_console_thread",
         "disable_console_color", "watchdog_threshold", "handler_detection",
         "write_server_output_to_log_file",
+        "plugin_directories", "catalogue_meta_cache_ttl",
+        "catalogue_meta_fetch_timeout", "catalogue_meta_url",
+        "plugin_download_url", "plugin_download_timeout",
+        "plugin_pip_install_extra_args", "custom_handlers",
+        "custom_info_reactors",
     }
     for key, value in body.items():
         if key in allowed:
@@ -1007,6 +1124,67 @@ def _update_mcdr_config(body):
     for key in ("language", "handler", "encoding", "decoding"):
         if key in changes and not str(changes[key] or "").strip():
             return 400, {"error": "invalid_mcdr_config", "message": f"{key} 不能为空"}
+    for key in ("plugin_directories", "custom_handlers", "custom_info_reactors"):
+        if key not in changes:
+            continue
+        value = changes[key]
+        if value is None and key != "plugin_directories":
+            continue
+        if not isinstance(value, list):
+            return 400, {"error": "invalid_mcdr_config", "message": f"{key} 必须是列表"}
+        cleaned = []
+        for item in value:
+            text = str(item or "").strip()
+            if not text:
+                continue
+            if len(text) > 256 or "\r" in text or "\n" in text or "\0" in text:
+                return 400, {"error": "invalid_mcdr_config", "message": f"{key} 包含无效条目"}
+            if key == "plugin_directories":
+                path = pathlib.PurePath(text)
+                if path.is_absolute() or ".." in path.parts:
+                    return 400, {
+                        "error": "invalid_mcdr_config",
+                        "message": "plugin_directories 只能填写插件目录下的相对路径，不能包含 ..",
+                    }
+            cleaned.append(text)
+        if key == "plugin_directories" and not cleaned:
+            return 400, {"error": "invalid_mcdr_config", "message": "plugin_directories 至少需要一个目录"}
+        changes[key] = cleaned or None
+    for key, minimum, maximum in (
+        ("catalogue_meta_cache_ttl", 0, 604800),
+        ("catalogue_meta_fetch_timeout", 0.1, 300),
+        ("plugin_download_timeout", 0.1, 300),
+    ):
+        if key not in changes:
+            continue
+        try:
+            number = float(changes[key])
+        except (TypeError, ValueError):
+            return 400, {"error": "invalid_mcdr_config", "message": f"{key} 必须为数字"}
+        if not minimum <= number <= maximum:
+            return 400, {
+                "error": "invalid_mcdr_config",
+                "message": f"{key} 必须在 {minimum}-{maximum} 之间",
+            }
+        changes[key] = int(number) if key == "catalogue_meta_cache_ttl" else number
+    for key in ("catalogue_meta_url", "plugin_download_url"):
+        if key not in changes:
+            continue
+        value = str(changes[key] or "").strip()
+        if not value:
+            changes[key] = None
+        elif not _safe_http_url(value):
+            return 400, {"error": "invalid_mcdr_config", "message": f"{key} 必须是 http 或 https 地址"}
+        else:
+            changes[key] = value
+    if "plugin_pip_install_extra_args" in changes:
+        value = str(changes["plugin_pip_install_extra_args"] or "").strip()
+        if len(value) > 2048 or "\r" in value or "\n" in value or "\0" in value:
+            return 400, {
+                "error": "invalid_mcdr_config",
+                "message": "plugin_pip_install_extra_args 长度超限或包含换行",
+            }
+        changes["plugin_pip_install_extra_args"] = value or None
     if "watchdog_threshold" in changes:
         try:
             threshold = float(changes["watchdog_threshold"])
@@ -1050,6 +1228,42 @@ def _plugins_snapshot():
     return {"loaded": loaded, "disabled": disabled, "unloaded": unloaded}
 
 
+def _plugin_freeze_list():
+    if _server is None:
+        return 409, {"error": "mcdr_required"}
+    from mcdreforged.plugin.type.packed_plugin import PackedPlugin
+
+    manager = _server._mcdr_server.plugin_manager
+    items = []
+    lines = []
+    for plugin in manager.get_regular_plugins():
+        try:
+            plugin_id = str(plugin.get_id())
+            version = str(plugin.get_version())
+        except Exception:
+            continue
+        digest = None
+        if isinstance(plugin, PackedPlugin):
+            try:
+                digest = "sha256:" + str(plugin.get_file_sha256())
+            except Exception:
+                digest = None
+        line = f"{plugin_id}=={version}" + (f"@{digest}" if digest else "")
+        lines.append(line)
+        items.append({
+            "id": plugin_id,
+            "version": version,
+            "sha256": digest,
+            "line": line,
+        })
+    items.sort(key=lambda item: item["id"].lower())
+    return 200, {
+        "items": items,
+        "count": len(items),
+        "text": "\n".join(item["line"] for item in items),
+    }
+
+
 def _plugin_action(body):
     if _server is None:
         return 409, {"error": "mcdr_required"}
@@ -1077,45 +1291,502 @@ def _plugin_action(body):
     return 202, {"accepted": True}
 
 
+_MCDR_COMMAND_HINTS = {
+    "!!MCDR": "MCDR 主控制命令入口",
+    "!!help": "查看 MCDR 命令树与帮助",
+    "!!MCDR status": "查看 MCDR 与服务端运行状态",
+    "!!MCDR confirm": "确认 MCDR 挂起操作",
+    "!!MCDR abort": "取消 MCDR 挂起操作",
+    "!!MCDR checkupdate": "检查 MCDR 核心更新",
+    "!!MCDR cu": "检查 MCDR 核心更新",
+    "!!MCDR permission": "管理 MCDR 权限数据库",
+    "!!MCDR perm": "管理 MCDR 权限数据库",
+    "!!MCDR permission list": "列出玩家权限等级",
+    "!!MCDR permission query": "查询玩家或命令源权限等级",
+    "!!MCDR permission q": "查询玩家或命令源权限等级",
+    "!!MCDR permission set": "设置玩家权限等级",
+    "!!MCDR permission remove": "移除玩家权限记录",
+    "!!MCDR permission rm": "移除玩家权限记录",
+    "!!MCDR permission remove_player": "移除玩家权限记录",
+    "!!MCDR permission setdefault": "设置默认权限等级",
+    "!!MCDR permission setd": "设置默认权限等级",
+    "!!MCDR plugin": "管理 MCDR 插件生命周期",
+    "!!MCDR plg": "管理 MCDR 插件生命周期",
+    "!!MCDR plugin list": "列出已加载插件",
+    "!!MCDR plugin info": "查看插件详细信息",
+    "!!MCDR plugin load": "加载未加载的插件",
+    "!!MCDR plugin enable": "启用已禁用插件",
+    "!!MCDR plugin reload": "重载指定插件",
+    "!!MCDR plugin unload": "卸载指定插件",
+    "!!MCDR plugin disable": "禁用指定插件",
+    "!!MCDR plugin reloadall": "重载全部已加载插件",
+    "!!MCDR plugin ra": "重载全部已加载插件",
+    "!!MCDR plugin browse": "浏览插件目录",
+    "!!MCDR plugin install": "安装插件并解析依赖",
+    "!!MCDR plugin checkupdate": "检查已安装插件更新",
+    "!!MCDR plugin cu": "检查已安装插件更新",
+    "!!MCDR plugin refreshmeta": "刷新插件目录元数据",
+    "!!MCDR plugin freeze": "输出插件依赖冻结清单",
+    "!!MCDR preference": "查看或修改 MCDR 偏好",
+    "!!MCDR pref": "查看或修改 MCDR 偏好",
+    "!!MCDR preference list": "列出可用 MCDR 偏好",
+    "!!MCDR preference language": "查看或设置 MCDR 语言偏好",
+    "!!MCDR reload": "重载 MCDR 配置、权限或插件",
+    "!!MCDR r": "重载 MCDR 配置、权限或插件",
+    "!!MCDR reload config": "重载 config.yml",
+    "!!MCDR reload permission": "重载 permission.yml",
+    "!!MCDR reload plugin": "重载发生变化的插件",
+    "!!MCDR reload all": "重载配置、权限和变化插件",
+    "!!MCDR server": "控制 Minecraft 服务端生命周期",
+    "!!MCDR server start": "启动 Minecraft 服务端",
+    "!!MCDR server stop": "停止 Minecraft 并保持 MCDR 运行",
+    "!!MCDR server stop_exit": "停止 Minecraft 并退出 MCDR",
+    "!!MCDR server exit": "退出 MCDR",
+    "!!MCDR server restart": "重启 Minecraft 服务端",
+    "!!MCDR server kill": "强制结束 Minecraft 进程树",
+    "!!MCDR debug": "MCDR 调试与诊断工具",
+    "!!MCDR debug thread_dump": "导出线程堆栈",
+    "!!MCDR debug command_dump": "导出 MCDR 命令树",
+    "!!MCDR debug translation": "查询或导出翻译文本",
+}
+_PRIMEBACKUP_COMMAND_HINTS = {
+    "!!pb": "Prime Backup 备份管理入口",
+    "!!pb help": "查看 Prime Backup 命令帮助",
+    "!!pb list": "列出所有备份快照",
+    "!!pb make": "创建新的备份快照",
+    "!!pb show": "查看指定备份的详细信息",
+    "!!pb rename": "重命名指定备份",
+    "!!pb delete": "删除指定备份快照",
+    "!!pb delete_range": "批量删除一段备份 ID",
+    "!!pb prune": "按保留策略清理旧备份",
+    "!!pb diff": "比较两个备份的文件差异",
+    "!!pb crontab": "查看或管理定时备份任务",
+    "!!pb database": "数据库统计、清理与验证",
+    "!!pb database overview": "查看 Prime Backup 数据库概览",
+    "!!pb database inspect": "检查数据库中的对象记录",
+    "!!pb database validate": "验证备份与数据库对象完整性",
+    "!!pb database vacuum": "整理 SQLite 数据库文件",
+    "!!pb database prune": "清理数据库中的孤立对象",
+    "!!pb database compact_packs": "合并与压缩存储 pack",
+    "!!pb database migrate_compress_method": "迁移备份压缩方式",
+    "!!pb database migrate_hash_method": "迁移备份哈希方式",
+    "!!pb database reassign_backup_id": "重新分配备份编号",
+    "!!pb database delete": "删除数据库中的指定文件记录",
+    "!!pb confirm": "确认挂起的敏感备份操作",
+    "!!pb abort": "取消等待确认的备份操作",
+    "!!pb back": "将世界回滚到指定备份",
+    "!!pb export": "导出指定备份",
+    "!!pb import": "导入外部备份",
+    "!!pb tag": "查看或修改备份标签",
+    "!!pb tag protected": "查看或设置备份保护标签",
+    "!!pb tag retention": "查看或设置备份保留策略",
+    "!!pb tag comment": "查看或设置备份备注标签",
+}
+
+
+_MCDR_CATALOG_OWNER = {
+    "category": "mcdr",
+    "owner": "MCDR 核心",
+    "pluginId": "mcdreforged",
+    "pluginName": "MCDReforged",
+}
+_PRIMEBACKUP_CATALOG_OWNER = {
+    "category": "prime_backup",
+    "owner": "Prime Backup",
+    "pluginId": "prime_backup",
+    "pluginName": "Prime Backup",
+}
+_MINECRAFT_CATALOG_OWNER = {
+    "category": "minecraft",
+    "owner": "Minecraft 服务端",
+    "pluginId": "minecraft",
+    "pluginName": "Minecraft Server",
+}
+
+
+def _plugin_id(plugin):
+    try:
+        return str(plugin.get_id() or "")
+    except Exception:
+        return ""
+
+
+def _plugin_display_name(plugin, plugin_id):
+    try:
+        metadata = plugin.get_metadata()
+        name = str(getattr(metadata, "name", "") or "").strip()
+        if name:
+            return name
+    except Exception:
+        pass
+    try:
+        name = str(plugin.get_meta_name() or "").strip()
+        if name:
+            return name
+    except Exception:
+        pass
+    return plugin_id or "未知插件"
+
+
+def _plugin_description(plugin):
+    try:
+        metadata = plugin.get_metadata()
+    except Exception:
+        return ""
+    description = ""
+    get_description = getattr(metadata, "get_description", None)
+    if callable(get_description):
+        for language in ("zh_cn", "en_us", None):
+            try:
+                description = str(get_description(language) or "").strip()
+            except Exception:
+                description = ""
+            if description:
+                break
+    if not description:
+        description = str(getattr(metadata, "description", "") or "").strip()
+    description = re.sub(r"\u00a7[0-9a-fk-or]", "", description, flags=re.IGNORECASE)
+    return " ".join(description.split())[:240]
+
+
+def _active_plugin_ids():
+    if _server is None:
+        return set()
+    plugin_manager = getattr(getattr(_server, "_mcdr_server", None), "plugin_manager", None)
+    plugins = None
+    getter = getattr(plugin_manager, "get_all_plugins", None)
+    if callable(getter):
+        try:
+            plugins = list(getter())
+        except Exception:
+            plugins = None
+    if plugins is None:
+        try:
+            return {str(item) for item in _server.get_plugin_list() if item}
+        except Exception:
+            return set()
+    active = set()
+    for plugin in plugins:
+        state = getattr(plugin, "state", None)
+        state_name = str(getattr(state, "name", "") or "")
+        if state_name and state_name != "READY":
+            continue
+        plugin_id = _plugin_id(plugin)
+        if plugin_id:
+            active.add(plugin_id)
+    return active
+
+
+def _plugin_help_lookup(active_plugin_ids):
+    plugin_manager = getattr(getattr(_server, "_mcdr_server", None), "plugin_manager", None)
+    registry_storage = getattr(plugin_manager, "registry_storage", None)
+    messages = getattr(registry_storage, "help_messages", None) or []
+    lookup = {}
+    for message in messages:
+        plugin_id = _plugin_id(getattr(message, "plugin", None))
+        if plugin_id and plugin_id not in active_plugin_ids:
+            continue
+        prefix = str(getattr(message, "prefix", "") or "").strip()
+        if not prefix:
+            continue
+        try:
+            text = str(getattr(message, "message", "") or "").strip()
+        except Exception:
+            text = ""
+        if text:
+            text = re.sub(r"\u00a7[0-9a-fk-or]", "", text, flags=re.IGNORECASE).strip()
+            lookup[(plugin_id, prefix)] = text
+            lookup.setdefault(("", prefix), text)
+    return lookup
+
+
+def _owner_for_plugin(plugin):
+    plugin_id = _plugin_id(plugin)
+    plugin_name = _plugin_display_name(plugin, plugin_id)
+    if plugin_id in {"mcdr", "mcdreforged"}:
+        return dict(_MCDR_CATALOG_OWNER)
+    if plugin_id == "prime_backup":
+        return {
+            **_PRIMEBACKUP_CATALOG_OWNER,
+            "pluginName": plugin_name,
+        }
+    return {
+        "category": "plugin",
+        "owner": plugin_name,
+        "pluginId": plugin_id,
+        "pluginName": plugin_name,
+        "pluginDescription": _plugin_description(plugin),
+    }
+
+
+def _command_owner(holders, root, active_plugin_ids=None):
+    owners = []
+    seen_plugins = set()
+    for holder in holders:
+        plugin = getattr(holder, "plugin", None)
+        if plugin is None:
+            continue
+        plugin_id = _plugin_id(plugin)
+        if active_plugin_ids is not None and plugin_id not in active_plugin_ids:
+            continue
+        identity = id(plugin) if plugin_id == "" else plugin_id
+        if identity in seen_plugins:
+            continue
+        seen_plugins.add(identity)
+        owners.append(_owner_for_plugin(plugin))
+    if not owners:
+        return None
+    if root == "!!help":
+        return dict(_MCDR_CATALOG_OWNER)
+    if len(owners) == 1:
+        return owners[0]
+    if all(owner.get("category") == "mcdr" for owner in owners):
+        return dict(_MCDR_CATALOG_OWNER)
+    plugin_names = []
+    plugin_ids = []
+    for owner in owners:
+        name = str(owner.get("pluginName") or owner.get("owner") or "未知插件")
+        plugin_name_id = str(owner.get("pluginId") or "")
+        if name not in plugin_names:
+            plugin_names.append(name)
+        if plugin_name_id and plugin_name_id not in plugin_ids:
+            plugin_ids.append(plugin_name_id)
+    display_names = "、".join(plugin_names)
+    return {
+        "category": "plugin",
+        "owner": display_names,
+        "pluginId": "multiple:" + ",".join(plugin_ids),
+        "pluginName": display_names,
+    }
+
+
+def _command_hint(command, owner, root_help=""):
+    normalized = " ".join(str(command or "").split())
+    category = owner.get("category")
+    if category == "mcdr":
+        tokens = normalized.split(" ")
+        if len(tokens) >= 2 and tokens[0] == "!!MCDR":
+            aliases = {
+                "plg": "plugin",
+                "perm": "permission",
+                "pref": "preference",
+                "r": "reload",
+                "cu": "checkupdate",
+            }
+            tokens[1] = aliases.get(tokens[1], tokens[1])
+            if len(tokens) >= 3 and tokens[1] == "plugin" and tokens[2] == "cu":
+                tokens[2] = "checkupdate"
+            if len(tokens) >= 3 and tokens[1] == "reload":
+                tokens[2] = {"cfg": "config", "perm": "permission", "plg": "plugin"}.get(
+                    tokens[2],
+                    tokens[2],
+                )
+            normalized = " ".join(tokens)
+    hints = (
+        _PRIMEBACKUP_COMMAND_HINTS
+        if category == "prime_backup"
+        else _MCDR_COMMAND_HINTS
+        if category == "mcdr"
+        else {}
+    )
+    for prefix in sorted(hints.keys(), key=len, reverse=True):
+        if normalized == prefix or normalized.startswith(prefix + " "):
+            return hints[prefix]
+    if category == "mcdr":
+        return "MCDR 核心管理命令"
+    if category == "prime_backup":
+        return "Prime Backup 备份管理命令"
+    if root_help:
+        return root_help
+    plugin_description = str(owner.get("pluginDescription") or "").strip()
+    if plugin_description:
+        return plugin_description
+    return f"{owner.get('owner', '插件')} 插件注册的命令"
+
+
+def _dynamic_command_catalog(
+    root_entries,
+    help_lookup=None,
+    *,
+    max_depth=4,
+    max_items=600,
+):
+    help_lookup = help_lookup or {}
+    queue = [
+        (root, getattr(holder, "node", None), 0, owner, root, [])
+        for root, holder, owner in sorted(
+            root_entries,
+            key=lambda entry: (entry[0].lower(), entry[2].get("owner", "").lower()),
+        )
+    ]
+    seen = set()
+    commands = []
+    while queue and len(commands) < max_items:
+        root, node, depth, owner, current, aliases = queue.pop(0)
+        current = " ".join(str(current or "").split())
+        if not current or current in seen:
+            continue
+        seen.add(current)
+        root_help = help_lookup.get((owner.get("pluginId"), root)) or help_lookup.get(("", root), "")
+        command_item = {
+            "command": current,
+            "description": _command_hint(current, owner, root_help if current == root else ""),
+            "category": owner.get("category", "plugin"),
+            "owner": owner.get("owner", "未知插件"),
+            "pluginId": owner.get("pluginId", ""),
+            "pluginName": owner.get("pluginName", ""),
+        }
+        if aliases:
+            command_item["aliases"] = aliases
+        commands.append(command_item)
+        if depth >= max_depth or node is None:
+            continue
+        is_argument_node = callable(getattr(node, "get_name", None))
+        target = node if is_argument_node else (getattr(node, "_redirect_node", None) or node)
+        literal_children = getattr(target, "_children_literal", None) or {}
+        seen_child_nodes = set()
+        for literal, child_nodes in literal_children.items():
+            segment = str(literal or "").strip()
+            if not segment or segment.startswith("-") or any(character.isspace() for character in segment):
+                continue
+            for child_node in child_nodes or []:
+                identity = id(child_node)
+                if identity in seen_child_nodes:
+                    continue
+                seen_child_nodes.add(identity)
+                literals = getattr(child_node, "literals", None)
+                valid_literals = [
+                    str(value).strip()
+                    for value in (literals or [segment])
+                    if str(value).strip()
+                    and not str(value).strip().startswith("-")
+                    and not any(character.isspace() for character in str(value).strip())
+                ]
+                if not valid_literals:
+                    continue
+                canonical = max(valid_literals, key=lambda value: (len(value), value))
+                child_aliases = sorted(set(valid_literals) - {canonical})
+                queue.append((
+                    root,
+                    child_node,
+                    depth + 1,
+                    owner,
+                    f"{current} {canonical}",
+                    child_aliases,
+                ))
+        argument_children = getattr(target, "_children", None) or []
+        for child_node in argument_children:
+            get_usage = getattr(child_node, "_get_usage", None)
+            if not callable(get_usage):
+                continue
+            try:
+                usage = str(get_usage() or "").strip()
+            except Exception:
+                usage = ""
+            if not usage or usage.startswith("-"):
+                continue
+            queue.append((root, child_node, depth + 1, owner, f"{current} {usage}", []))
+    return commands
+
+
 def _command_catalog():
     roots = set()
+    root_entries = []
+    dynamic_commands = []
     if _server is not None:
-        roots.update(_server._mcdr_server.command_manager.root_nodes.keys())
+        manager = _server._mcdr_server.command_manager
+        active_plugin_ids = _active_plugin_ids()
+        seen_root_nodes = set()
+        for root, holders in manager.root_nodes.items():
+            for holder in holders:
+                owner = _command_owner([holder], root, active_plugin_ids)
+                if owner is None:
+                    continue
+                roots.add(root)
+                node = getattr(holder, "node", None)
+                identity = (id(node) if node is not None else root, owner.get("pluginId", ""))
+                if identity in seen_root_nodes:
+                    continue
+                seen_root_nodes.add(identity)
+                literals = getattr(node, "literals", None)
+                root_candidates = [
+                    str(value).strip()
+                    for value in (literals or [root])
+                    if str(value).strip()
+                ]
+                canonical_root = max(root_candidates, key=lambda value: (len(value), value))
+                root_entries.append((canonical_root, holder, owner))
+        help_lookup = _plugin_help_lookup(active_plugin_ids)
+        dynamic_commands = _dynamic_command_catalog(
+            root_entries,
+            help_lookup,
+        )
     return {
         "mcdrRoots": sorted(roots),
-        "builtinMcDrCommands": [
+        "dynamicCommands": dynamic_commands,
+        "builtinMcDrCommands": [{
+            **item,
+            **_MCDR_CATALOG_OWNER,
+        } for item in [
             {"command": "!!MCDR status", "description": "MCDR 运行状态"},
+            {"command": "!!MCDR checkupdate", "description": "检查 MCDR 更新"},
             {"command": "!!MCDR permission list", "description": "权限列表"},
-            {"command": "!!MCDR permission query", "description": "查询当前命令源权限"},
+            {"command": "!!MCDR permission query <player>", "description": "查询玩家权限"},
+            {"command": "!!MCDR permission set <player> <level>", "description": "设置玩家权限"},
+            {"command": "!!MCDR permission remove <player>", "description": "移除玩家权限记录"},
+            {"command": "!!MCDR permission setdefault <level>", "description": "设置默认权限等级"},
             {"command": "!!MCDR plugin list", "description": "插件列表"},
             {"command": "!!MCDR plugin info <id>", "description": "插件详细信息"},
+            {"command": "!!MCDR plugin load <file>", "description": "加载未加载插件"},
+            {"command": "!!MCDR plugin enable <file>", "description": "启用已禁用插件"},
+            {"command": "!!MCDR plugin reload <id>", "description": "重载指定插件"},
+            {"command": "!!MCDR plugin unload <id>", "description": "卸载指定插件"},
+            {"command": "!!MCDR plugin disable <id>", "description": "禁用指定插件"},
+            {"command": "!!MCDR plugin reloadall", "description": "重载全部已加载插件"},
             {"command": "!!MCDR plugin checkupdate", "description": "检查插件更新"},
             {"command": "!!MCDR plugin refreshmeta", "description": "刷新插件元数据"},
-            {"command": "!!MCDR plugin freeze -a", "description": "冻结全部插件文件"},
+            {"command": "!!MCDR plugin freeze -a", "description": "生成全部插件冻结清单"},
+            {"command": "!!MCDR reload config", "description": "重载 MCDR 配置"},
+            {"command": "!!MCDR reload permission", "description": "重载权限文件"},
+            {"command": "!!MCDR reload plugin", "description": "重载发生变化的插件"},
             {"command": "!!MCDR reload all", "description": "重载配置、权限和插件"},
             {"command": "!!MCDR debug thread_dump --name-only", "description": "线程摘要"},
             {"command": "!!MCDR debug command_dump all", "description": "MCDR 命令树"},
             {"command": "!!MCDR preference list", "description": "偏好设置"},
+            {"command": "!!MCDR server start", "description": "启动 Minecraft 服务器"},
+            {"command": "!!MCDR server stop", "description": "停止 Minecraft 但保持 MCDR 运行"},
+            {"command": "!!MCDR server stop_exit", "description": "停止 Minecraft 并退出 MCDR"},
             {"command": "!!MCDR server restart", "description": "重启 Minecraft 服务器"},
-            {"command": "!!pb help", "description": "Prime Backup 命令帮助"},
-        ],
-        "serverCommands": [
+            {"command": "!!MCDR server kill", "description": "强制结束 Minecraft 进程树"},
+        ]],
+        "serverCommands": [{
+            **item,
+            **_MINECRAFT_CATALOG_OWNER,
+        } for item in [
             {"command": "list", "description": "在线玩家"},
+            {"command": "help", "description": "Minecraft 原版命令帮助"},
             {"command": "whitelist list", "description": "白名单列表"},
+            {"command": "whitelist add <player>", "description": "添加白名单"},
+            {"command": "whitelist remove <player>", "description": "移除白名单"},
             {"command": "whitelist on", "description": "启用白名单"},
             {"command": "whitelist off", "description": "关闭白名单"},
             {"command": "op <player>", "description": "授予 OP"},
             {"command": "deop <player>", "description": "撤销 OP"},
             {"command": "kick <player> [reason]", "description": "踢出玩家"},
             {"command": "ban <player> [reason]", "description": "封禁玩家"},
+            {"command": "ban-ip <address> [reason]", "description": "封禁 IP"},
             {"command": "pardon <player>", "description": "解除封禁"},
+            {"command": "pardon-ip <address>", "description": "解除 IP 封禁"},
             {"command": "gamemode <mode> <player>", "description": "设置游戏模式"},
             {"command": "tp <player> <target>", "description": "传送玩家"},
+            {"command": "time set day", "description": "设置游戏时间"},
+            {"command": "weather clear", "description": "设置天气"},
+            {"command": "gamerule keepInventory true", "description": "修改游戏规则"},
             {"command": "save-all flush", "description": "立即保存世界"},
             {"command": "save-off", "description": "暂停自动保存"},
             {"command": "save-on", "description": "恢复自动保存"},
             {"command": "stop", "description": "停止服务器"},
-        ],
+        ]],
         "onlinePlayers": sorted(_online_players),
     }
 
@@ -1176,11 +1847,11 @@ def _mcdr_reload_action(body):
     action = str(body.get("action", ""))
     functions = {
         "checkupdate": lambda: _server.execute_command("!!MCDR checkupdate", _server.get_console_command_source()),
-        "reloadconfig": _server.reload_config_file,
+        "reloadconfig": lambda: _server.reload_config_file(log=True),
         "reloadpermission": _server.reload_permission_file,
         "reloadplugins": _server.refresh_changed_plugins,
         "reloadall": lambda: (
-            _server.reload_config_file(),
+            _server.reload_config_file(log=True),
             _server.reload_permission_file(),
             _server.refresh_changed_plugins(),
         ),
@@ -1303,6 +1974,11 @@ def _execute_dynamic_command(body):
     actor = player if source == "player" and player else "console"
     audit_source = f"{kind}:{source}"
     if kind == "server":
+        if command.startswith("!!"):
+            return 400, {
+                "error": "mcdr_command_wrong_target",
+                "message": "以 !! 开头的命令应由 MCDR 执行，不能发送到 Minecraft 服务端",
+            }
         result = _server_command(command)
         _record_audit(command, actor=actor, source=audit_source, result=str(result[0]))
         return result
@@ -2288,6 +2964,20 @@ def _dispatch(method, path, query, body):
         return 202, _pb_command(command)
     if path == "/api/v1/database/overview" and method == "GET":
         return 200, _database_overview()
+    if path == "/api/v1/database/validate/status" and method == "GET":
+        job_id = query.get("id", "")
+        job = _job_snapshot(job_id, expected_name="validate database")
+        if job is None:
+            if str(job_id).strip():
+                return 404, {"error": "job_not_found"}
+            return 200, {
+                "jobId": None,
+                "name": "validate database",
+                "status": "idle",
+                "result": None,
+                "error": None,
+            }
+        return 200, job
     if path == "/api/v1/database/validate" and method == "POST":
         _record_audit(
             "database validate",
@@ -2297,8 +2987,12 @@ def _dispatch(method, path, query, body):
             force=True,
         )
         _aio_worker()
-        _worker.submit("validate database", _validate_backups)
-        return 202, {"accepted": True}
+        job_id = _worker.submit("validate database", _validate_backups)
+        return 202, {
+            "accepted": True,
+            "jobId": job_id,
+            "status": "queued",
+        }
     if path == "/api/v1/plugins" and method == "GET":
         return 200, {"plugins": _plugin_list()}
     if path == "/api/v1/plugins/reload" and method == "POST":
@@ -2385,6 +3079,8 @@ def _dispatch(method, path, query, body):
         return result
     if path == "/api/v1/mcdr/plugins" and method == "GET":
         return 200, _plugins_snapshot()
+    if path == "/api/v1/mcdr/plugins/freeze" and method == "GET":
+        return _plugin_freeze_list()
     if path == "/api/v1/mcdr/plugins/action" and method == "POST":
         result_status, result_body = _plugin_action(body)
         _record_audit(

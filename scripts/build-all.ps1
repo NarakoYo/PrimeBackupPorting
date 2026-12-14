@@ -1,3 +1,7 @@
+# PrimeBackup Porting - Builds the mod, optional compatibility matrix, checksums, and stops the reusable Gradle daemon.
+# Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+# SPDX-License-Identifier: LGPL-3.0-only
+
 param(
 	[switch]$SkipClean,
 	[switch]$VerifyMatrix
@@ -55,4 +59,8 @@ try {
 }
 "$hash  $(Split-Path -Leaf $versioned)" | Set-Content -LiteralPath "$versioned.sha256" -Encoding ascii
 Write-Host "Release artifact: $versioned"
+
+# Build runs multiple Gradle invocations. Stop the reusable daemon so a local
+# build does not leave a background Java process consuming memory afterward.
+& (Join-Path $root 'gradlew.bat') --stop | Out-Null
 

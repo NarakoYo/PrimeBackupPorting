@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Reserves per-instance locks and validates manager and bridge ports without rewriting conflicts.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import java.io.IOException;

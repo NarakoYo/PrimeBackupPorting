@@ -3,7 +3,7 @@
 	"id": "primebackup",
 	"version": "${version}",
 	"name": "PrimeBackup Porting",
-	"description": "[ALPHA 测试版] Fabric-native access to MCDReforged and Prime Backup. Based on TISUnion/PrimeBackup and MCDReforged/MCDReforged; infringement removal on request.",
+	"description": "[早期测试版] Fabric-native access to MCDReforged and Prime Backup. Based on TISUnion/PrimeBackup and MCDReforged/MCDReforged; infringement removal on request.",
 	"icon": "assets/primebackup/icon.png",
 	"authors": [
 		"匿名"

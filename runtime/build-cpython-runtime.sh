@@ -1,19 +1,49 @@
+# PrimeBackup Porting - Builds a Linux or macOS CPython runtime ZIP pack with pinned dependencies.
+# Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+# SPDX-License-Identifier: LGPL-3.0-only
+
 #!/usr/bin/env bash
 set -euo pipefail
 
 PYTHON_VERSION="${PYTHON_VERSION:-3.13.11}"
+RELEASE_TAG="${RELEASE_TAG:-20251209}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-STAGE="$ROOT/runtime/stage/cpython-$PYTHON_VERSION-linux-x64"
+
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64)
+    ASSET_ARCH="x86_64-unknown-linux-gnu"
+    PLATFORM="linux-x64"
+    ;;
+  Linux:aarch64|Linux:arm64)
+    ASSET_ARCH="aarch64-unknown-linux-gnu"
+    PLATFORM="linux-arm64"
+    ;;
+  Darwin:arm64|Darwin:aarch64)
+    ASSET_ARCH="aarch64-apple-darwin"
+    PLATFORM="macos-arm64"
+    ;;
+  Darwin:x86_64)
+    ASSET_ARCH="x86_64-apple-darwin"
+    PLATFORM="macos-x64"
+    ;;
+  *)
+    echo "Unsupported host: $(uname -s) $(uname -m)" >&2
+    exit 1
+    ;;
+esac
+
+ASSET="cpython-$PYTHON_VERSION+$RELEASE_TAG-$ASSET_ARCH-install_only.tar.gz"
+URL="https://github.com/astral-sh/python-build-standalone/releases/download/$RELEASE_TAG/$ASSET"
+STAGE="$ROOT/runtime/stage/cpython-$PYTHON_VERSION-$PLATFORM"
 DIST="$ROOT/dist/runtime"
-ASSET="cpython-$PYTHON_VERSION+20251209-x86_64-unknown-linux-gnu-install_only.tar.gz"
-URL="https://github.com/astral-sh/python-build-standalone/releases/download/20251209/$ASSET"
+output="$DIST/primebackup-runtime-cpython-$PYTHON_VERSION-$PLATFORM.zip"
 
 mkdir -p "$ROOT/runtime/cache" "$STAGE" "$DIST"
 if [[ ! -f "$ROOT/runtime/cache/$ASSET" ]]; then
   curl -fL "$URL" -o "$ROOT/runtime/cache/$ASSET"
 fi
 if [[ ! -x "$STAGE/python/bin/python3" ]]; then
-  tar -xzf "$ROOT/runtime/cache/$ASSET" --strip-components=1 -C "$STAGE"
+  tar -xzf "$ROOT/runtime/cache/$ASSET" -C "$STAGE"
 fi
 
 "$STAGE/python/bin/python3" -m pip install --disable-pip-version-check --no-compile --upgrade \
@@ -26,19 +56,50 @@ fi
 find "$STAGE" -type f \( -name '*.pyc' -o -name '*.pyo' -o -name 'direct_url.json' \) -delete
 find "$STAGE" -type d -name '__pycache__' -prune -exec rm -rf {} +
 
-cat > "$STAGE/primebackup-runtime.json" <<JSON
-{
-  "schemaVersion": 1,
-  "backend": "BUNDLED_CPYTHON",
-  "python": "$PYTHON_VERSION",
-  "platform": "linux-x64",
-  "entrypoint": "python/bin/python3",
-  "portableProfile": false
+"$STAGE/python/bin/python3" - "$STAGE" "$output" "$PYTHON_VERSION" "$PLATFORM" <<'PY'
+import hashlib
+import json
+import pathlib
+import shutil
+import sys
+import zipfile
+
+stage = pathlib.Path(sys.argv[1])
+output = pathlib.Path(sys.argv[2])
+python_version = sys.argv[3]
+platform = sys.argv[4]
+
+manifest = {
+    "schemaVersion": 1,
+    "backend": "BUNDLED_CPYTHON",
+    "python": python_version,
+    "platform": platform,
+    "entrypoint": "python/bin/python3",
+    "portableProfile": False,
 }
-JSON
+(stage / "primebackup-runtime.json").write_text(
+    json.dumps(manifest, indent=2) + "\n",
+    encoding="utf-8",
+)
 
-OUTPUT="$DIST/primebackup-runtime-cpython-$PYTHON_VERSION-linux-x64.tar.gz"
-tar -czf "$OUTPUT" -C "$STAGE" .
-sha256sum "$OUTPUT" > "$OUTPUT.sha256"
-echo "Created $OUTPUT"
+temporary = output.with_suffix(output.suffix + ".tmp")
+with zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    for path in sorted(stage.rglob("*")):
+        if not path.is_file():
+            continue
+        relative = path.relative_to(stage).as_posix()
+        info = zipfile.ZipInfo(relative, date_time=(2026, 1, 1, 0, 0, 0))
+        info.create_system = 3
+        info.external_attr = (path.stat().st_mode & 0xFFFF) << 16
+        info.compress_type = zipfile.ZIP_DEFLATED
+        with path.open("rb") as source, archive.open(info, "w") as destination:
+            shutil.copyfileobj(source, destination)
 
+temporary.replace(output)
+digest = hashlib.sha256(output.read_bytes()).hexdigest()
+output.with_suffix(output.suffix + ".sha256").write_text(
+    f"{digest}  {output.name}\n",
+    encoding="ascii",
+)
+print(f"Created {output}")
+PY

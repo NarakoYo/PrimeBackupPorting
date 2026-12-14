@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Fabric-side manager bootstrap, heartbeat, player metadata, and lifecycle bridge client.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.porting;
 
 import net.fabricmc.loader.api.FabricLoader;

@@ -1,3 +1,7 @@
+# PrimeBackup Porting - Unit and integration tests for the MCDR Bridge dispatch and local HTTP service.
+# Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+# SPDX-License-Identifier: LGPL-3.0-only
+
 import copy
 import importlib.util
 import json
@@ -5,6 +9,7 @@ import lzma
 import os
 import pathlib
 import tempfile
+import time
 import unittest
 import uuid
 from types import SimpleNamespace
@@ -51,6 +56,198 @@ class BridgeDispatchTest(unittest.TestCase):
         self.assertIn("builtinMcDrCommands", catalog)
         self.assertIn("serverCommands", catalog)
         self.assertIsInstance(catalog["mcdrRoots"], list)
+        self.assertEqual("mcdr", catalog["builtinMcDrCommands"][0]["category"])
+        self.assertEqual("minecraft", catalog["serverCommands"][0]["category"])
+
+    def test_command_catalog_groups_live_plugins_and_removes_unloaded_commands(self):
+        class FakePlugin:
+            def __init__(self, plugin_id, name):
+                self.plugin_id = plugin_id
+                self.name = name
+
+            def get_id(self):
+                return self.plugin_id
+
+            def get_metadata(self):
+                return SimpleNamespace(name=self.name)
+
+        class FakeHolder:
+            def __init__(self, plugin, node=None):
+                self.plugin = plugin
+                self.node = node
+
+        class FakeNode:
+            def __init__(self, literals=None, aliases=None):
+                self._children_literal = literals or {}
+                self._children = []
+                self._redirect_node = None
+                self.literals = aliases
+
+        class FakeCommandManager:
+            def __init__(self, roots):
+                self.root_nodes = roots
+
+            def suggest_command(self, command, source):
+                return []
+
+        mcdr_plugin = FakePlugin("mcdreforged", "MCDReforged")
+        backup_plugin = FakePlugin("prime_backup", "Prime Backup")
+        switch_plugin = FakePlugin("server_switcher", "Server Switcher")
+        ghost_plugin = FakePlugin("ghost_plugin", "Ghost Plugin")
+        plugin_child = FakeNode({"list": [FakeNode()]}, aliases={"plg", "plugin"})
+        mcdr_node = FakeNode({
+            "status": [FakeNode()],
+            "plg": [plugin_child],
+        })
+        command_manager = FakeCommandManager({
+            "!!MCDR": [FakeHolder(mcdr_plugin, mcdr_node)],
+            "!!pb": [FakeHolder(backup_plugin)],
+            "!!ss": [FakeHolder(switch_plugin)],
+            "!!ghost": [FakeHolder(ghost_plugin)],
+        })
+
+        class FakePluginManager:
+            def __init__(self, plugins):
+                self.plugins = plugins
+                self.registry_storage = SimpleNamespace(help_messages=[
+                    SimpleNamespace(
+                        plugin=switch_plugin,
+                        prefix="!!ss",
+                        message="管理多个 Minecraft 服务端",
+                    )
+                ])
+
+            def get_all_plugins(self):
+                return list(self.plugins)
+
+        plugin_manager = FakePluginManager([mcdr_plugin, backup_plugin, switch_plugin])
+        mcdr_server = SimpleNamespace(
+            command_manager=command_manager,
+            plugin_manager=plugin_manager,
+        )
+
+        class FakeServer:
+            def __init__(self):
+                self._mcdr_server = mcdr_server
+                self.logger = SimpleNamespace(info=lambda *args, **kwargs: None)
+
+            def get_console_command_source(self):
+                return SimpleNamespace(is_console=True)
+
+        old_server = BRIDGE._server
+        try:
+            BRIDGE._server = FakeServer()
+            catalog = BRIDGE._command_catalog()
+            commands = {item["command"]: item for item in catalog["dynamicCommands"]}
+            self.assertEqual("mcdr", commands["!!MCDR"]["category"])
+            self.assertEqual("prime_backup", commands["!!pb"]["category"])
+            self.assertEqual("plugin", commands["!!ss"]["category"])
+            self.assertEqual("Server Switcher", commands["!!ss"]["owner"])
+            self.assertEqual("server_switcher", commands["!!ss"]["pluginId"])
+            self.assertEqual("管理多个 Minecraft 服务端", commands["!!ss"]["description"])
+            self.assertIn("!!MCDR status", commands)
+            self.assertIn("!!MCDR plugin list", commands)
+            self.assertEqual(["plg"], commands["!!MCDR plugin"]["aliases"])
+            self.assertEqual("列出已加载插件", commands["!!MCDR plugin list"]["description"])
+            self.assertNotIn("!!ghost", commands)
+            self.assertNotIn("!!ghost", catalog["mcdrRoots"])
+
+            plugin_manager.plugins = [mcdr_plugin, backup_plugin]
+            refreshed = BRIDGE._command_catalog()
+            self.assertNotIn(
+                "!!ss",
+                {item["command"] for item in refreshed["dynamicCommands"]},
+            )
+            self.assertNotIn("!!ss", refreshed["mcdrRoots"])
+        finally:
+            BRIDGE._server = old_server
+
+    def test_database_validate_returns_trackable_job_status(self):
+        class FakeWorker:
+            def __init__(self):
+                self.submitted = []
+
+            def submit(self, name, function):
+                self.submitted.append(name)
+                return 42
+
+        old_worker = BRIDGE._worker
+        old_jobs = dict(BRIDGE._jobs)
+        fake_worker = FakeWorker()
+        try:
+            BRIDGE._worker = fake_worker
+            with mock.patch.object(BRIDGE, "_record_audit"):
+                status, accepted = BRIDGE._dispatch("POST", "/api/v1/database/validate", {}, {})
+            self.assertEqual(202, status)
+            self.assertEqual(42, accepted["jobId"])
+            self.assertEqual("queued", accepted["status"])
+            self.assertEqual(["validate database"], fake_worker.submitted)
+
+            with BRIDGE._lock:
+                BRIDGE._jobs[42] = {
+                    "jobId": 42,
+                    "name": "validate database",
+                    "status": "finished",
+                    "submittedAt": 1,
+                    "startedAt": 2,
+                    "finishedAt": 3,
+                    "result": {
+                        "total": 1,
+                        "validated": 1,
+                        "ok": 1,
+                        "bad": 0,
+                        "badBackups": [],
+                    },
+                    "error": None,
+                }
+            status, job = BRIDGE._dispatch(
+                "GET",
+                "/api/v1/database/validate/status",
+                {"id": "42"},
+                {},
+            )
+            self.assertEqual(200, status)
+            self.assertEqual("finished", job["status"])
+            self.assertEqual(1, job["result"]["ok"])
+        finally:
+            BRIDGE._worker = old_worker
+            with BRIDGE._lock:
+                BRIDGE._jobs.clear()
+                BRIDGE._jobs.update(old_jobs)
+
+    def test_worker_assigns_incrementing_job_ids_and_keeps_result(self):
+        old_state = dict(BRIDGE._state)
+        old_jobs = dict(BRIDGE._jobs)
+        old_sequence = BRIDGE._job_sequence
+        try:
+            with BRIDGE._lock:
+                BRIDGE._jobs.clear()
+                BRIDGE._job_sequence = 0
+            worker = BRIDGE._Worker()
+            worker.start()
+            first_id = worker.submit("validate database", lambda: {"ok": 2})
+            second_id = worker.submit("validate database", lambda: {"ok": 3})
+            self.assertEqual(1, first_id)
+            self.assertEqual(2, second_id)
+            deadline = time.time() + 3
+            while time.time() < deadline:
+                second = BRIDGE._job_snapshot(second_id)
+                if second and second["status"] == "finished":
+                    break
+                time.sleep(0.02)
+            first = BRIDGE._job_snapshot(first_id)
+            second = BRIDGE._job_snapshot(second_id)
+            self.assertEqual("finished", first["status"])
+            self.assertEqual({"ok": 2}, first["result"])
+            self.assertEqual("finished", second["status"])
+            self.assertEqual({"ok": 3}, second["result"])
+        finally:
+            with BRIDGE._lock:
+                BRIDGE._state.clear()
+                BRIDGE._state.update(old_state)
+                BRIDGE._jobs.clear()
+                BRIDGE._jobs.update(old_jobs)
+                BRIDGE._job_sequence = old_sequence
 
     def test_dynamic_command_requires_mcdr(self):
         status, payload = BRIDGE._execute_dynamic_command({
@@ -59,6 +256,21 @@ class BridgeDispatchTest(unittest.TestCase):
         })
         self.assertEqual(409, status)
         self.assertEqual("mcdr_required", payload["error"])
+
+    def test_server_target_rejects_mcdr_command_prefix(self):
+        old_server = BRIDGE._server
+        try:
+            BRIDGE._server = SimpleNamespace()
+            status, payload = BRIDGE._execute_dynamic_command({
+                "kind": "server",
+                "source": "console",
+                "command": "!!pb",
+            })
+            self.assertEqual(400, status)
+            self.assertEqual("mcdr_command_wrong_target", payload["error"])
+            self.assertIn("MCDR", payload["message"])
+        finally:
+            BRIDGE._server = old_server
 
     def test_shutdown_stops_running_server_before_exiting_mcdr(self):
         class FakeServer:
@@ -348,6 +560,37 @@ class BridgeDispatchTest(unittest.TestCase):
                 },
                 fake_server.changes[1]["debug"],
             )
+
+            status, payload = BRIDGE._update_mcdr_config({
+                "plugin_directories": ["plugins", "extra_plugins"],
+                "catalogue_meta_cache_ttl": "300",
+                "catalogue_meta_fetch_timeout": "12.5",
+                "catalogue_meta_url": "https://example.test/catalogue.json",
+                "plugin_download_url": "",
+                "plugin_download_timeout": "20",
+                "plugin_pip_install_extra_args": "-i https://example.test/simple",
+                "custom_handlers": ["example.handler.CustomHandler"],
+                "custom_info_reactors": [],
+            })
+            self.assertEqual(200, status)
+            advanced = fake_server.changes[-1]
+            self.assertEqual(["plugins", "extra_plugins"], advanced["plugin_directories"])
+            self.assertEqual(300, advanced["catalogue_meta_cache_ttl"])
+            self.assertEqual(12.5, advanced["catalogue_meta_fetch_timeout"])
+            self.assertIsNone(advanced["plugin_download_url"])
+            self.assertEqual(["example.handler.CustomHandler"], advanced["custom_handlers"])
+            self.assertIsNone(advanced["custom_info_reactors"])
+
+            status, payload = BRIDGE._update_mcdr_config({
+                "plugin_directories": ["../outside"],
+            })
+            self.assertEqual(400, status)
+            self.assertEqual("invalid_mcdr_config", payload["error"])
+
+            status, payload = BRIDGE._update_mcdr_config({
+                "catalogue_meta_url": "file:///tmp/catalogue.json",
+            })
+            self.assertEqual(400, status)
         finally:
             BRIDGE._server = old_server
 

@@ -1,3 +1,7 @@
+# PrimeBackup Porting - Builds a downloadable Windows CPython runtime pack with pinned dependencies.
+# Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+# SPDX-License-Identifier: LGPL-3.0-only
+
 param(
 	[switch]$Clean
 )
@@ -19,11 +23,14 @@ if ($Clean -and (Test-Path -LiteralPath $stage)) {
 	Remove-Item -Recurse -Force -LiteralPath $resolved
 }
 
-New-Item -ItemType Directory -Force (Split-Path -Parent $download), $stage, $outputDir | Out-Null
+New-Item -ItemType Directory -Force (Split-Path -Parent $download), (Split-Path -Parent $stage), $outputDir | Out-Null
 if (-not (Test-Path -LiteralPath $download)) {
 	Invoke-WebRequest "https://www.python.org/ftp/python/$version/python-$version-embed-amd64.zip" -OutFile $download -UseBasicParsing
 }
 if (-not (Test-Path -LiteralPath (Join-Path $stage 'python.exe'))) {
+	if (Test-Path -LiteralPath $stage) {
+		Remove-Item -LiteralPath $stage -Recurse -Force
+	}
 	Expand-Archive -LiteralPath $download -DestinationPath $stage
 }
 

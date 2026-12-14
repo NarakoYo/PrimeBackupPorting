@@ -10,3 +10,4 @@
 - Never commit `TestServer/`, runtime caches/stages, build outputs, local databases, manager tokens, personal absolute paths, private email addresses, or GitHub credentials.
 - Keep all displayed paths dynamic and derived from the active server/manager configuration.
 - Before any GitHub publish, run the repository content audit and verify no personal paths, tokens, world data, or local runtime files are staged.
+- Publishing is opt-in only: never create Git tags, GitHub Releases, push commits, change repository visibility, or upload release assets unless the user explicitly asks to publish or release. Local implementation, testing, building, and local deployment do not imply permission to publish.

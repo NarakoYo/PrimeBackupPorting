@@ -1,27 +1,17 @@
-const token = document.querySelector('meta[name="primebackup-token"]').content;
-const appVersion = document.querySelector('meta[name="primebackup-version"]')?.content || "";
-const repositoryUrl = document.querySelector('meta[name="primebackup-repository"]')?.content || "";
+/*
+ * PrimeBackup Porting - Main management web UI controller for status, settings, backups, players, plugins, audit, and live events.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
+import { api, post, appVersion, repositoryUrl } from "/api-client.js?v=__PRIME_BACKUP_VERSION__";
+
 const guideStorageKey = "primebackup.guide.v1";
 const guideCookieKey = "primebackup_guide";
 const pageReloadStorageKey = "primebackup.page-reload-at";
-const api = async (path, options = {}) => {
-	const response = await fetch(path, {
-		...options,
-		headers: {
-			"Content-Type": "application/json",
-			"X-PrimeBackup-Token": token,
-			...(options.headers || {}),
-		},
-	});
-	const text = await response.text();
-	const payload = text ? JSON.parse(text) : {};
-	if (!response.ok) {
-		throw new Error(payload.message || payload.error || `HTTP ${response.status}`);
-	}
-	return payload;
-};
-
-const post = (path, body = {}) => api(path, { method: "POST", body: JSON.stringify(body) });
+const themeStorageKey = "primebackup.theme";
+const motionStorageKey = "primebackup.reduceMotion";
+const settingsTabStorageKey = "primebackup.settingsTab";
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const configFieldLabels = {
@@ -59,6 +49,34 @@ const configFieldLabels = {
 	"rcon.address": "RCON 地址",
 	"rcon.port": "RCON 端口",
 	"rcon.password": "RCON 密码",
+	plugin_directories: "MCDR 插件目录",
+	catalogue_meta_cache_ttl: "插件目录缓存 TTL",
+	catalogue_meta_fetch_timeout: "插件目录拉取超时",
+	catalogue_meta_url: "插件目录元数据 URL",
+	plugin_download_url: "插件下载地址 URL",
+	plugin_download_timeout: "插件下载超时",
+	plugin_pip_install_extra_args: "插件 pip 额外参数",
+	custom_handlers: "自定义 Handler",
+	custom_info_reactors: "自定义信息反应器",
+	motd: "服务器 MOTD",
+	difficulty: "难度",
+	gamemode: "默认游戏模式",
+	"max-players": "最大玩家数",
+	"view-distance": "视距",
+	"simulation-distance": "模拟距离",
+	"spawn-protection": "出生点保护半径",
+	"server-ip": "服务端监听地址",
+	"level-name": "世界目录名",
+	"level-seed": "世界种子",
+	"pause-when-empty-seconds": "空服暂停时间",
+	"online-mode": "正版验证",
+	"white-list": "白名单",
+	pvp: "玩家对战",
+	"allow-flight": "允许飞行",
+	hardcore: "极限模式",
+	"enforce-whitelist": "强制白名单",
+	extraJvmArgs: "附加 JVM 参数",
+	extraServerArgs: "附加服务端参数",
 };
 
 const viewTitles = {
@@ -90,6 +108,8 @@ let logsLoading = false;
 let lastStatusError = "";
 let lastProcessError = "";
 let lastPortStatus = null;
+let minecraftConfigSnapshot = null;
+let minecraftStartupSnapshot = null;
 let eventSocket = null;
 let eventReconnectTimer = null;
 let activeView = "overview";
@@ -135,6 +155,26 @@ let messageState = {
 let managerConnectionLost = false;
 let pageReloading = false;
 let managerShutdownRequested = false;
+let identityState = null;
+let systemInfo = null;
+let activeSettingsTab = "general";
+let settingsKeyPreviewTimer = null;
+let commandCatalogState = {
+	items: [],
+	query: "",
+	filter: "all",
+	collapsed: new Set(),
+	loading: false,
+	loaded: false,
+	signature: "",
+	requestId: 0,
+};
+let databaseValidationState = {
+	initialized: false,
+	polling: false,
+	pollToken: 0,
+	jobId: null,
+};
 
 function formatBytes(value) {
 	const bytes = Number(value || 0);
@@ -159,17 +199,28 @@ function escapeHtml(value) {
 	}[character]));
 }
 
+function displayPath(value) {
+	let text = String(value ?? "").trim().replace(/\\/g, "/");
+	if (!text) return "-";
+	if (text === ".") return "当前实例目录";
+	if (text.startsWith("./")) text = text.slice(2);
+	if (text.startsWith("当前实例目录/")) {
+		text = text.slice("当前实例目录/".length);
+	}
+	return text || "当前实例目录";
+}
+
 function releaseChannel(version = appVersion) {
 	const value = String(version || "").toLowerCase();
-	if (value.includes("alpha") || value.includes("阿尔法")) return "alpha";
+	if (value.includes("alpha")) return "alpha";
 	if (value.includes("beta") || value.includes("β")) return "beta";
 	return "stable";
 }
 
 function releaseChannelLabel(version = appVersion) {
 	const channel = releaseChannel(version);
-	if (channel === "alpha") return "ALPHA 测试版";
-	if (channel === "beta") return "BETA 测试版";
+	if (channel === "alpha") return "早期测试版";
+	if (channel === "beta") return "公开测试版";
 	return "稳定版";
 }
 
@@ -196,8 +247,8 @@ function applyVersionPresentation() {
 		banner.classList.toggle("beta", channel === "beta");
 		$("#prerelease-title").textContent = releaseChannelLabel();
 		$("#prerelease-text").textContent = channel === "alpha"
-			? `${versionText} 为早期阿尔法测试版本，功能、接口与数据格式仍可能调整，请先备份世界和配置。`
-			: `${versionText} 为贝塔测试版本，仍可能包含兼容性调整，请先备份世界和配置。`;
+			? `${versionText} 为早期测试版本，功能、接口与数据格式仍可能调整，请先备份世界和配置。`
+			: `${versionText} 为公开测试版本，仍可能包含兼容性调整，请先备份世界和配置。`;
 	}
 }
 
@@ -223,6 +274,70 @@ function reloadPageForFreshContent(reason) {
 	return true;
 }
 
+function savedThemeMode() {
+	try {
+		const value = localStorage.getItem(themeStorageKey);
+		return ["system", "light", "dark"].includes(value) ? value : "system";
+	} catch {
+		return "system";
+	}
+}
+
+function resolveTheme(mode) {
+	if (mode === "dark" || mode === "light") return mode;
+	return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+}
+
+function applyTheme(mode) {
+	const normalized = ["system", "light", "dark"].includes(mode) ? mode : "system";
+	const resolved = resolveTheme(normalized);
+	document.documentElement.dataset.theme = resolved;
+	$$("[data-theme-choice]").forEach((button) => {
+		button.classList.toggle("active", button.dataset.themeChoice === normalized);
+	});
+	const toggle = $("#theme-toggle");
+	if (toggle) {
+		toggle.innerHTML = `<i data-lucide="${resolved === "dark" ? "sun" : "moon"}"></i>`;
+		toggle.title = resolved === "dark" ? "切换到白色主题" : "切换到黑色主题";
+	}
+	renderIcons();
+}
+
+function setTheme(mode) {
+	const normalized = ["system", "light", "dark"].includes(mode) ? mode : "system";
+	try {
+		if (normalized === "system") {
+			localStorage.removeItem(themeStorageKey);
+		} else {
+			localStorage.setItem(themeStorageKey, normalized);
+		}
+	} catch {
+		// Theme still applies for this page session.
+	}
+	applyTheme(normalized);
+}
+
+function setReduceMotion(enabled) {
+	document.documentElement.classList.toggle("reduce-motion", Boolean(enabled));
+	const checkbox = $("#reduce-motion-setting");
+	if (checkbox) checkbox.checked = Boolean(enabled);
+}
+
+function initAppearancePreferences() {
+	applyTheme(savedThemeMode());
+	let reduce = false;
+	try {
+		reduce = localStorage.getItem(motionStorageKey) === "true";
+	} catch {
+		// Ignore unavailable storage.
+	}
+	setReduceMotion(reduce);
+	const media = window.matchMedia("(prefers-color-scheme: dark)");
+	media.addEventListener?.("change", () => {
+		if (savedThemeMode() === "system") applyTheme("system");
+	});
+}
+
 function notify(message, error = false) {
 	const notice = $("#notice");
 	notice.textContent = message;
@@ -230,6 +345,33 @@ function notify(message, error = false) {
 	notice.classList.remove("hidden");
 	clearTimeout(notify.timer);
 	notify.timer = setTimeout(() => notice.classList.add("hidden"), 6000);
+}
+
+function closeDialog(dialog, returnValue) {
+	if (!dialog?.open || dialog.dataset.closing === "true") return;
+	dialog.dataset.closing = "true";
+	dialog.classList.add("dialog-closing");
+	let fallbackTimer = 0;
+	const cleanup = () => {
+		clearTimeout(fallbackTimer);
+		dialog.removeEventListener("animationend", onAnimationEnd);
+		dialog.classList.remove("dialog-closing");
+		delete dialog.dataset.closing;
+	};
+	const finish = () => {
+		if (dialog.open) {
+			if (returnValue === undefined) dialog.close();
+			else dialog.close(returnValue);
+		}
+		cleanup();
+	};
+	const onAnimationEnd = (event) => {
+		if (event.target === dialog && event.animationName === "dialogOut") {
+			finish();
+		}
+	};
+	dialog.addEventListener("animationend", onAnimationEnd);
+	fallbackTimer = setTimeout(finish, 260);
 }
 
 function setActiveView(view) {
@@ -258,13 +400,35 @@ function setActiveView(view) {
 	if (view === "database") loadDatabase();
 	if (view === "settings") {
 		if (status && !settingsDirty) fillSettings(status.config);
+		setSettingsTab(activeSettingsTab);
 		loadPortStatus();
 		loadMcdrConfig();
 		loadMcdrStatus();
 		loadPreferences();
 		loadAuthUsers();
 		loadUpdateStatus();
+		loadSystemInfo();
+		loadIdentityStatus();
+		loadMinecraftConfig();
+		loadMinecraftStartup();
 	}
+}
+
+function setSettingsTab(tab) {
+	const allowed = ["general", "minecraft", "network", "appearance", "accounts", "mcdr", "updates", "service"];
+	const selected = allowed.includes(tab) ? tab : "general";
+	activeSettingsTab = selected;
+	try {
+		localStorage.setItem(settingsTabStorageKey, selected);
+	} catch {
+		// Tab still changes for the current page.
+	}
+	$$(".settings-nav-item").forEach((button) => {
+		button.classList.toggle("active", button.dataset.settingsTab === selected);
+	});
+	$$(".settings-section").forEach((section) => {
+		section.classList.toggle("active", section.dataset.settingsSection === selected);
+	});
 }
 
 async function loadPortStatus() {
@@ -284,13 +448,13 @@ async function loadPortStatus() {
 		}
 		const conflicts = [];
 		if (!ports.managerPortAvailable) {
-			conflicts.push(`Manager 端口 ${ports.managerPort} 已被占用，请修改 <code>${escapeHtml(ports.managerConfigPath)}</code> 中的 <code>port</code> 后重启`);
+			conflicts.push(`Manager 端口 ${ports.managerPort} 已被占用，请修改 <code>${escapeHtml(displayPath(ports.managerConfigPath))}</code> 中的 <code>port</code> 后重启`);
 		}
 		if (!ports.bridgePortAvailable) {
-			conflicts.push(`MCDR Bridge 端口 ${ports.bridgePort} 已被占用，请修改 <code>${escapeHtml(ports.managerConfigPath)}</code> 中的 <code>bridgePort</code> 后重启`);
+			conflicts.push(`MCDR Bridge 端口 ${ports.bridgePort} 已被占用，请修改 <code>${escapeHtml(displayPath(ports.managerConfigPath))}</code> 中的 <code>bridgePort</code> 后重启`);
 		}
 		if (!ports.minecraftPortAvailable) {
-			conflicts.push(`Minecraft 端口 ${ports.minecraftPort} 已被占用，请在下方修改，或编辑 <code>${escapeHtml(ports.serverPropertiesPath)}</code> 中的 <code>server-port</code>`);
+			conflicts.push(`Minecraft 端口 ${ports.minecraftPort} 已被占用，请在下方修改，或编辑 <code>${escapeHtml(displayPath(ports.serverPropertiesPath))}</code> 中的 <code>server-port</code>`);
 		}
 		const notes = ports.minecraftOnline
 			? ["Minecraft 正在运行，停止服务端后才能修改游戏端口"]
@@ -298,8 +462,8 @@ async function loadPortStatus() {
 		target.classList.toggle("warning", conflicts.length > 0);
 		target.innerHTML = `
 			<div>管理端口 ${escapeHtml(ports.managerPort)} · Bridge 端口 ${escapeHtml(ports.bridgePort)} · Minecraft 端口 ${escapeHtml(ports.minecraftPort)}</div>
-			<div>Manager 配置：<code>${escapeHtml(ports.managerConfigPath)}</code></div>
-			<div>Minecraft 配置：<code>${escapeHtml(ports.serverPropertiesPath)}</code></div>
+			<div>Manager 配置：<code>${escapeHtml(displayPath(ports.managerConfigPath))}</code></div>
+			<div>Minecraft 配置：<code>${escapeHtml(displayPath(ports.serverPropertiesPath))}</code></div>
 			${conflicts.length ? `<div>${conflicts.map((item) => `<div>${item}</div>`).join("")}</div>` : ""}
 			${notes.map((item) => `<div>${escapeHtml(item)}</div>`).join("")}
 			${!conflicts.length ? '<div>当前端口配置可用，配置端口不会自动改写。</div>' : ""}
@@ -310,18 +474,85 @@ async function loadPortStatus() {
 	}
 }
 
+function showPanelSaveStatus(selector, message, error = false) {
+	const target = $(selector);
+	if (!target) return;
+	target.textContent = message;
+	target.classList.remove("hidden");
+	target.classList.toggle("error", Boolean(error));
+}
+
+function fillMinecraftConfigForm(values) {
+	const form = $("#minecraft-config-form");
+	if (!form) return;
+	const locked = new Set(minecraftConfigSnapshot?.lockedFields || []);
+	for (const [name, value] of Object.entries(values || {})) {
+		const control = form.elements[name];
+		if (!control) continue;
+		if (control.type === "checkbox") control.checked = Boolean(value);
+		else control.value = value ?? "";
+		if (locked.has(name)) {
+			control.readOnly = true;
+			control.title = minecraftConfigSnapshot?.lockedReasons?.[name] || "该项为只读";
+		} else if (control.tagName === "INPUT" && control.type !== "checkbox") {
+			control.readOnly = name === "level-seed";
+		}
+	}
+}
+
+async function loadMinecraftConfig() {
+	try {
+		minecraftConfigSnapshot = await api("/api/v1/minecraft/config");
+		fillMinecraftConfigForm(minecraftConfigSnapshot.values);
+		const note = $("#minecraft-config-note");
+		if (note) {
+			const lockedReasons = Object.values(minecraftConfigSnapshot.lockedReasons || {});
+			note.innerHTML = `
+				配置会直接写入当前实例的 <code>${escapeHtml(displayPath(minecraftConfigSnapshot.propertiesPath || "server.properties"))}</code>，
+				保存前自动保留原文件备份。端口修改仍要求先停止 Minecraft。
+				${lockedReasons.length ? `<div><strong>只读项：</strong>${escapeHtml(lockedReasons.join("；"))}</div>` : ""}
+			`;
+		}
+	} catch (error) {
+		showPanelSaveStatus("#minecraft-config-status", `读取 Minecraft 配置失败：${error.message}`, true);
+	}
+}
+
+async function loadMinecraftStartup() {
+	try {
+		minecraftStartupSnapshot = await api("/api/v1/minecraft/startup");
+		const form = $("#minecraft-startup-form");
+		$("#minecraft-startup-command").textContent =
+			minecraftStartupSnapshot.commandDisplay || "（当前启动命令为空）";
+		if (form) {
+			form.elements.extraJvmArgs.value = minecraftStartupSnapshot.extraJvmArgs || "";
+			form.elements.extraServerArgs.value = minecraftStartupSnapshot.extraServerArgs || "";
+		}
+		const discovery = minecraftStartupSnapshot.startupDiscovery || {};
+		const note = $("#minecraft-startup-note");
+		if (note) {
+			const source = discovery.used
+				? "当前基础命令来自首次初始化时识别的原启动脚本。"
+				: (discovery.reason || "当前基础命令来自 MCDR 配置文件。");
+			note.textContent = `MCDR 配置：${displayPath(minecraftStartupSnapshot.configPath || "config.yml")}。${source}`;
+		}
+	} catch (error) {
+		showPanelSaveStatus("#minecraft-startup-status", `读取 Minecraft 启动参数失败：${error.message}`, true);
+	}
+}
+
 const activeViewRefreshIntervals = {
 	overview: 5000,
 	messages: 4000,
 	backups: 2500,
 	players: 5000,
 	permissions: 5000,
-	console: 2000,
+	console: 3000,
 	audit: 5000,
 	plugins: 5000,
 	mods: 5000,
 	database: 7000,
-	settings: 0,
+	settings: 5000,
 };
 
 async function refreshActiveView(force = false) {
@@ -332,16 +563,21 @@ async function refreshActiveView(force = false) {
 	lastActiveViewRefresh = Date.now();
 	try {
 		switch (activeView) {
-			case "overview": await loadBackups(); break;
+			case "overview":
+				await Promise.all([loadBackups(), loadMessages()]);
+				break;
 			case "messages": await loadMessages(); break;
 			case "backups": await loadBackups(); break;
 			case "players": await loadPlayers(); break;
 			case "permissions": await loadPermissions(); break;
-			case "console": await loadLogs(); break;
+			case "console": await Promise.all([loadLogs(), loadCommandCatalog()]); break;
 			case "audit": await loadAudit(); break;
 			case "plugins": await loadPlugins(); break;
 			case "mods": await loadMods(); break;
 			case "database": await loadDatabase(); break;
+			case "settings":
+				if (activeSettingsTab === "mcdr") await loadMcdrStatus();
+				break;
 			default: break;
 		}
 	} finally {
@@ -358,11 +594,17 @@ function scheduleBackupRefresh() {
 
 function fillSettings(config) {
 	const form = $("#settings-form");
+	const controls = new Map(
+		[...document.querySelectorAll('[form="settings-form"][name]')]
+			.map((control) => [control.name, control]),
+	);
 	for (const [key, value] of Object.entries(config)) {
-		const input = form.elements[key];
+		const input = form?.elements?.[key] || controls.get(key);
 		if (!input) continue;
 		if (input.type === "checkbox") input.checked = Boolean(value);
-		else input.value = value ?? "";
+		else if (["serverDirectory", "workspaceDirectory", "serverJar"].includes(key)) {
+			input.value = displayPath(value ?? "");
+		} else input.value = value ?? "";
 	}
 }
 
@@ -428,6 +670,11 @@ async function loadStatus() {
 		managerConnectionLost = false;
 		status = nextStatus;
 		if (reconnected && reloadPageForFreshContent("manager-reconnected")) return;
+		if (managerShutdownRequested && status.shutdownError) {
+			managerShutdownRequested = false;
+			hideManagerShutdownOverlay();
+			notify(status.shutdownError, true);
+		}
 		const bridgeOnline = status.bridgeOnline;
 		const mcdrOnline = Boolean(status.mcdrOnline ?? status.process.running);
 		const minecraftOnline = Boolean(status.minecraftOnline ?? status.serverOnline);
@@ -442,12 +689,21 @@ async function loadStatus() {
 		$("#metric-mode").textContent = attachedBootstrap
 			? "首次接入保护 · 旁挂模式（不会重复启动 Minecraft）"
 			: `${status.config.mode === "MANAGED" ? "MCDR 托管模式" : "旁挂模式"} · MCDR ${mcdrOnline ? "运行中" : "已停止"}`;
-		$("#metric-runtime").textContent = backendLabel(status.config.runtimeBackend);
-		$("#metric-python").textContent = status.runtime.pythonCommand || "运行时未安装";
+		const effectiveRuntimeBackend = status.runtime?.effectiveBackend || status.config.runtimeBackend;
+		$("#metric-runtime").textContent = backendLabel(effectiveRuntimeBackend);
+		const pythonCommand = String(status.runtime.pythonCommand || "");
+		$("#metric-python").textContent = status.runtime?.fallbackActive
+			? "系统 Python 回退"
+			: pythonCommand
+			? effectiveRuntimeBackend === "BUNDLED_CPYTHON"
+				? "venv 已就绪"
+				: pythonCommand.split(/[\\/]/).pop()
+			: "运行时未安装";
+		$("#metric-python").title = displayPath(pythonCommand);
 		$("#detail-url").textContent = status.config.publicUrl || location.origin;
-		$("#detail-server").textContent = status.config.serverDirectory;
-		$("#detail-world").textContent = status.worldDirectory || "等待 Fabric 模组上报";
-		$("#detail-workspace").textContent = status.config.workspaceDirectory;
+		$("#detail-server").textContent = displayPath(status.config.serverDirectory);
+		$("#detail-world").textContent = status.worldDirectory ? displayPath(status.worldDirectory) : "等待 Fabric 模组上报";
+		$("#detail-workspace").textContent = displayPath(status.config.workspaceDirectory);
 		$("#detail-startup-source").textContent = startupSourceLabel(status.runtime?.startupDiscovery);
 		if (status.unreadMessages !== undefined && status.unreadMessages !== null) {
 			updateMessageBadge(Number(status.unreadMessages) || 0);
@@ -456,7 +712,9 @@ async function loadStatus() {
 		$("#accept-eula").textContent = status.config.eulaAccepted ? "EULA 已接受" : "确认已接受 EULA";
 		updateServiceControls(status);
 		renderNetworkNote(status.config);
+		renderRuntimePlatformNote(status.runtime);
 		renderConsoleStatus();
+		renderOverviewStatus(status);
 		if (activeView === "settings" && !settingsDirty) {
 			fillSettings(status.config);
 		}
@@ -486,6 +744,28 @@ async function loadStatus() {
 	} finally {
 		statusLoading = false;
 	}
+}
+
+function renderRuntimePlatformNote(runtime) {
+	const note = $("#runtime-platform-note");
+	if (!note || !runtime) return;
+	const host = runtime.hostPlatform || "unknown";
+	const label = backendLabel(runtime.effectiveBackend || runtime.backend || "");
+	if (runtime.fallbackActive) {
+		note.classList.add("warning");
+		note.innerHTML = `
+			<strong>当前平台：</strong><code>${escapeHtml(host)}</code>。
+			当前 JAR 未包含匹配平台的内置 Python，已回退到系统 Python；请确保已安装 Python 3.9+ 与运行依赖，
+			或在“可选运行时替换包”中导入对应平台的运行时 ZIP。
+		`;
+		return;
+	}
+	note.classList.remove("warning");
+	note.innerHTML = `
+		<strong>当前平台：</strong><code>${escapeHtml(host)}</code> ·
+		生效运行时：${escapeHtml(label)}
+		${runtime.pythonCommand ? ` · <code>${escapeHtml(displayPath(runtime.pythonCommand))}</code>` : ""}
+	`;
 }
 
 function updateServiceControls(currentStatus = status) {
@@ -586,9 +866,178 @@ function renderNetworkNote(config) {
 	}
 }
 
+function renderOverviewStatus(currentStatus = status) {
+	if (!currentStatus) return;
+	const mcdrOnline = Boolean(currentStatus.mcdrOnline ?? currentStatus.process?.running);
+	const minecraftOnline = Boolean(currentStatus.minecraftOnline ?? currentStatus.serverOnline);
+	const minecraftStarting = Boolean(currentStatus.minecraftStarting);
+	const bridgeOnline = Boolean(currentStatus.bridgeOnline);
+	const attachedBootstrap = Boolean(currentStatus.attachedBootstrap);
+	const name = $("#overview-instance-name");
+	if (name) name.textContent = currentStatus.config?.instanceName || "Minecraft Server";
+	const summary = $("#overview-summary");
+	if (summary) {
+		summary.textContent = attachedBootstrap
+			? "首次接入保护模式：Minecraft 由原启动方式运行，本次 Manager 只运行旁挂 Bridge 和管理后台，不会重复启动服务端。"
+			: minecraftStarting
+				? "Minecraft 正在启动，控制台与后台服务保持在线。"
+				: minecraftOnline
+					? "Minecraft、MCDR 与独立管理后台运行正常，可随时执行备份和玩家管理。"
+					: "服务端当前未运行，管理后台仍可编辑配置、查看日志和执行离线维护。";
+	}
+	const versionPill = $("#overview-version-pill");
+	if (versionPill) versionPill.textContent = `v${currentStatus.version || appVersion}`;
+	const modePill = $("#overview-mode-pill");
+	if (modePill) {
+		modePill.textContent = attachedBootstrap
+			? "首次接入 · 旁挂保护"
+			: currentStatus.effectiveMode === "MANAGED" || currentStatus.config?.mode === "MANAGED"
+				? "MCDR 托管"
+				: "旁挂模式";
+		modePill.classList.toggle("success", !attachedBootstrap);
+		modePill.classList.toggle("warning", attachedBootstrap);
+	}
+	const mcdrDot = $("#overview-mcdr-dot");
+	const mcdrState = $("#overview-mcdr-state");
+	if (mcdrDot && mcdrState) {
+		setLiveState(mcdrDot, mcdrState, mcdrOnline, mcdrOnline ? "运行中" : "已停止");
+	}
+	const mcDot = $("#overview-minecraft-dot");
+	const mcState = $("#overview-minecraft-state");
+	if (mcDot && mcState) {
+		if (minecraftStarting) {
+			mcDot.className = "status-dot starting";
+			mcState.textContent = "启动中";
+		} else {
+			setLiveState(mcDot, mcState, minecraftOnline, minecraftOnline ? "在线" : "离线");
+		}
+	}
+	const bridgeDot = $("#overview-bridge-dot");
+	const bridgeState = $("#overview-bridge-state");
+	if (bridgeDot && bridgeState) {
+		setLiveState(
+			bridgeDot,
+			bridgeState,
+			bridgeOnline,
+			bridgeOnline
+				? currentStatus.heartbeatAgeMs == null
+					? "已连接"
+					: `${Math.max(0, Math.round(currentStatus.heartbeatAgeMs / 1000))} 秒前`
+				: "未连接",
+		);
+	}
+	const uptime = $("#overview-uptime");
+	if (uptime) {
+		const startedAt = Number(currentStatus.process?.startedAt || 0);
+		uptime.textContent = mcdrOnline && startedAt > 0
+			? formatDuration(Date.now() - startedAt)
+			: "未运行";
+	}
+}
+
+function renderOverviewMessages() {
+	const target = $("#overview-message-list");
+	if (!target) return;
+	const unread = $("#overview-unread-count");
+	if (unread) unread.textContent = messageState.unreadCount;
+	const items = (messageState.items || []).slice(0, 4);
+	if (!items.length) {
+		target.innerHTML = '<div class="empty">暂无消息</div>';
+		return;
+	}
+	target.innerHTML = items.map((item) => `
+		<button class="overview-message-row ${item.readAt ? "" : "unread"}" type="button" data-message-id="${escapeHtml(item.id)}">
+			<span class="message-unread-dot"></span>
+			<span class="overview-message-main">
+				<strong>${escapeHtml(item.title)}</strong>
+				<span>${escapeHtml(item.summary || messageCategoryLabel(item.category))}</span>
+			</span>
+			<time>${escapeHtml(formatMessageTime(item.createdAt))}</time>
+		</button>
+	`).join("");
+}
+
+function formatSystemInfo(info) {
+	if (!info) return "正在读取本机信息...";
+	return `${info.hostname || "未知主机"} · ${info.osName || "OS"} ${info.osArch || ""} · Java ${info.javaVersion || "-"} · ${info.processors || 0} 核 / Manager ${info.maxMemoryMb || 0} MiB`;
+}
+
+function formatIdentityDetail(auth) {
+	if (!auth) return "-";
+	if (!auth.user) {
+		return auth.local ? "本机回环免登录 · 自动授予最高管理权限" : "尚未认证";
+	}
+	if (auth.user.local) {
+		return `角色 ${auth.user.role || "admin"} · 本机控制台会话`;
+	}
+	const parts = [`角色 ${auth.user.role || "user"}`];
+	if (auth.user.expiresAt) {
+		parts.push(`会话有效至 ${new Date(auth.user.expiresAt).toLocaleString("zh-CN", { hour12: false })}`);
+	}
+	return parts.join(" · ");
+}
+
+function renderIdentityAndSystem() {
+	const auth = identityState;
+	const sys = systemInfo;
+	const isLocal = Boolean(auth?.local);
+	const user = auth?.user;
+	const identityName = user
+		? user.local
+			? (user.displayName || "本机管理员")
+			: `${user.displayName || user.username} (${user.username})`
+		: isLocal ? "本机管理员（免登录）" : "未登录";
+	const mode = isLocal
+		? "本机回环控制台"
+		: user?.local
+			? "本机会话"
+			: user ? "远程账号会话" : "未认证";
+	const detail = formatIdentityDetail(auth);
+	const systemText = formatSystemInfo(sys);
+	const instanceDirectory = displayPath(sys?.serverDirectory || status?.config?.serverDirectory || "");
+	const setText = (selector, text) => {
+		const node = $(selector);
+		if (node) node.textContent = text;
+	};
+	setText("#overview-identity-name", identityName);
+	setText("#overview-identity-mode", mode);
+	setText("#overview-identity-detail", detail);
+	setText("#overview-system-info", systemText);
+	setText("#settings-identity-name", identityName);
+	setText("#settings-identity-mode", mode);
+	setText("#settings-identity-detail", detail);
+	setText("#settings-system-info", systemText);
+	setText("#settings-instance-directory", instanceDirectory);
+	setText("#settings-header-identity", `${identityName} · ${mode}`);
+	const requestPill = $("#overview-request-pill");
+	if (requestPill) {
+		requestPill.textContent = isLocal ? "本机最高权限" : `远程：${user?.username || "未登录"}`;
+		requestPill.classList.toggle("success", isLocal);
+	}
+}
+
+async function loadSystemInfo() {
+	try {
+		systemInfo = await api("/api/v1/system/info");
+		renderIdentityAndSystem();
+	} catch {
+		// System info is informational only.
+	}
+}
+
+async function loadIdentityStatus() {
+	try {
+		identityState = await api("/api/v1/auth/status");
+		authUsersState.currentUser = identityState.user || null;
+		renderIdentityAndSystem();
+	} catch {
+		// The login page handles authentication failures.
+	}
+}
+
 function backendLabel(value) {
 	return {
-		BUNDLED_CPYTHON: "内置 CPython venv",
+		BUNDLED_CPYTHON: "内置 CPython",
 		SYSTEM_PYTHON: "系统 Python",
 		GRAALPY: "GraalPy",
 	}[value] || value;
@@ -741,28 +1190,262 @@ function markConsoleSynced() {
 	if (target) target.textContent = new Date().toLocaleTimeString();
 }
 
+const commandCategoryOrder = {
+	mcdr: 0,
+	prime_backup: 1,
+	minecraft: 2,
+	plugin: 3,
+};
+
+const commandCategoryFallbacks = {
+	mcdr: {
+		category: "mcdr",
+		owner: "MCDR 核心",
+		pluginId: "mcdreforged",
+		pluginName: "MCDReforged",
+	},
+	prime_backup: {
+		category: "prime_backup",
+		owner: "Prime Backup",
+		pluginId: "prime_backup",
+		pluginName: "Prime Backup",
+	},
+	minecraft: {
+		category: "minecraft",
+		owner: "Minecraft 服务端",
+		pluginId: "minecraft",
+		pluginName: "Minecraft Server",
+	},
+	plugin: {
+		category: "plugin",
+		owner: "第三方插件",
+		pluginId: "",
+		pluginName: "插件",
+	},
+};
+
+function commandGroupKey(item) {
+	const category = item.category || "plugin";
+	if (category === "plugin") {
+		return `plugin:${item.pluginId || item.owner || item.pluginName || "unknown"}`;
+	}
+	return category;
+}
+
+function commandGroupInfo(key, items = []) {
+	const first = items[0] || {};
+	const category = first.category || key.split(":")[0] || "plugin";
+	if (category === "mcdr") return { label: "MCDR 核心", badge: "MCDReforged" };
+	if (category === "prime_backup") return { label: "Prime Backup", badge: first.pluginId || "prime_backup" };
+	if (category === "minecraft") return { label: "Minecraft 服务端", badge: "原版命令" };
+	const pluginId = first.pluginId || "";
+	const label = first.owner || first.pluginName || "第三方插件";
+	const badge = pluginId.startsWith("multiple:") ? "多个插件" : (pluginId || "MCDR 插件");
+	return { label, badge };
+}
+
+function normalizeCommandCatalog(catalog) {
+	const byCommand = new Map();
+	const add = (item, fallback = commandCategoryFallbacks.plugin) => {
+		if (!item || !item.command) return;
+		const command = String(item.command).trim();
+		if (!command) return;
+		const category = ["mcdr", "prime_backup", "minecraft", "plugin"].includes(item.category)
+			? item.category
+			: fallback.category;
+		const owner = String(item.owner || fallback.owner || "插件").trim();
+		const normalized = {
+			command,
+			description: String(item.description || `${owner} 命令`).trim(),
+			category,
+			owner,
+			pluginId: String(item.pluginId || fallback.pluginId || "").trim(),
+			pluginName: String(item.pluginName || fallback.pluginName || owner).trim(),
+			aliases: Array.isArray(item.aliases)
+				? [...new Set(item.aliases.map((alias) => String(alias || "").trim()).filter(Boolean))]
+				: [],
+		};
+		const existing = byCommand.get(command);
+		if (!existing) {
+			byCommand.set(command, normalized);
+			return;
+		}
+		const description = normalized.description.length > existing.description.length
+			? normalized.description
+			: existing.description;
+		const aliases = [...new Set([
+			...(existing.aliases || []),
+			...(normalized.aliases || []),
+		])].filter((alias) => alias !== command);
+		byCommand.set(command, {
+			...existing,
+			...normalized,
+			description,
+			aliases,
+			owner: normalized.owner || existing.owner,
+			pluginId: normalized.pluginId || existing.pluginId,
+			pluginName: normalized.pluginName || existing.pluginName,
+		});
+	};
+	(catalog?.builtinMcDrCommands || []).forEach((item) => add(item, commandCategoryFallbacks.mcdr));
+	(catalog?.serverCommands || []).forEach((item) => add(item, commandCategoryFallbacks.minecraft));
+	(catalog?.dynamicCommands || []).forEach((item) => add(item, commandCategoryFallbacks.plugin));
+	(catalog?.mcdrRoots || []).forEach((root) => {
+		const command = String(root || "").trim();
+		if (!command || byCommand.has(command)) return;
+		add({ command, description: "插件注册的 MCDR 命令" }, commandCategoryFallbacks.plugin);
+	});
+	return [...byCommand.values()].sort((left, right) => {
+		const categoryDelta = (commandCategoryOrder[left.category] ?? 9) - (commandCategoryOrder[right.category] ?? 9);
+		if (categoryDelta !== 0) return categoryDelta;
+		const ownerDelta = left.owner.localeCompare(right.owner, "zh-CN");
+		if (ownerDelta !== 0) return ownerDelta;
+		return left.command.localeCompare(right.command, "zh-CN", { sensitivity: "base" });
+	});
+}
+
+function syncCommandCatalogFilters() {
+	const select = $("#command-catalog-filter");
+	if (!select) return;
+	const groups = new Map();
+	for (const item of commandCatalogState.items) {
+		const key = commandGroupKey(item);
+		if (!groups.has(key)) groups.set(key, []);
+		groups.get(key).push(item);
+	}
+	const orderedKeys = [...groups.keys()].sort((left, right) => {
+		const leftItem = groups.get(left)[0];
+		const rightItem = groups.get(right)[0];
+		const categoryDelta = (commandCategoryOrder[leftItem.category] ?? 9) - (commandCategoryOrder[rightItem.category] ?? 9);
+		if (categoryDelta !== 0) return categoryDelta;
+		return commandGroupInfo(left, groups.get(left)).label.localeCompare(
+			commandGroupInfo(right, groups.get(right)).label,
+			"zh-CN",
+		);
+	});
+	if (commandCatalogState.filter !== "all" && !groups.has(commandCatalogState.filter)) {
+		commandCatalogState.filter = "all";
+	}
+	select.innerHTML = '<option value="all">全部来源</option>' + orderedKeys.map((key) => {
+		const items = groups.get(key);
+		const info = commandGroupInfo(key, items);
+		const suffix = info.badge ? ` · ${info.badge}` : "";
+		return `<option value="${escapeHtml(key)}">${escapeHtml(info.label + suffix)}（${items.length}）</option>`;
+	}).join("");
+	select.value = commandCatalogState.filter;
+}
+
+function renderCommandCatalog() {
+	const target = $("#command-catalog");
+	if (!target) return;
+	const query = commandCatalogState.query.trim().toLowerCase();
+	const tokens = query ? query.split(/\s+/).filter(Boolean) : [];
+	const matches = commandCatalogState.items.filter((item) => {
+		if (commandCatalogState.filter !== "all" && commandGroupKey(item) !== commandCatalogState.filter) {
+			return false;
+		}
+		if (!tokens.length) return true;
+		const haystack = [
+			item.command,
+			item.description,
+			item.owner,
+			item.pluginId,
+			item.pluginName,
+			item.category,
+			...(item.aliases || []),
+		].join(" ").toLowerCase();
+		return tokens.every((token) => haystack.includes(token));
+	});
+	const grouped = new Map();
+	for (const item of matches) {
+		const key = commandGroupKey(item);
+		if (!grouped.has(key)) grouped.set(key, []);
+		grouped.get(key).push(item);
+	}
+	const orderedKeys = [...grouped.keys()].sort((left, right) => {
+		const leftItem = grouped.get(left)[0];
+		const rightItem = grouped.get(right)[0];
+		const categoryDelta = (commandCategoryOrder[leftItem.category] ?? 9) - (commandCategoryOrder[rightItem.category] ?? 9);
+		if (categoryDelta !== 0) return categoryDelta;
+		return commandGroupInfo(left, grouped.get(left)).label.localeCompare(
+			commandGroupInfo(right, grouped.get(right)).label,
+			"zh-CN",
+		);
+	});
+	const total = commandCatalogState.items.length;
+	const countLabel = $("#command-catalog-count");
+	if (countLabel) {
+		countLabel.textContent = matches.length === total
+			? `${total} 条命令`
+			: `${matches.length} / ${total} 条命令`;
+	}
+	if (!orderedKeys.length) {
+		target.innerHTML = `<div class="empty command-catalog-empty">${total ? "没有匹配的命令" : "暂无可用的控制台命令"}</div>`;
+		return;
+	}
+	target.innerHTML = orderedKeys.map((key) => {
+		const items = grouped.get(key);
+		const info = commandGroupInfo(key, items);
+		const open = Boolean(query) || !commandCatalogState.collapsed.has(key);
+		const chips = [...items]
+			.sort((left, right) => left.command.localeCompare(right.command, "zh-CN", { sensitivity: "base" }))
+			.map((item) => `
+				<button class="command-chip" type="button" data-command="${escapeHtml(item.command)}" title="${escapeHtml(item.description)}">
+					<code>${escapeHtml(item.command)}</code>
+					<span>${escapeHtml(item.description)}</span>
+					${(item.aliases || []).length ? `<small class="command-chip-aliases">别名：${escapeHtml(item.aliases.join("、"))}</small>` : ""}
+				</button>
+			`).join("");
+		return `
+			<details class="command-group" data-command-group="${escapeHtml(key)}" ${open ? "open" : ""}>
+				<summary class="command-group-head">
+					<span class="command-group-title">${escapeHtml(info.label)}</span>
+					${info.badge ? `<span class="command-group-badge">${escapeHtml(info.badge)}</span>` : ""}
+					<span class="command-group-count">${items.length}</span>
+				</summary>
+				<div class="command-group-items">${chips}</div>
+			</details>
+		`;
+	}).join("");
+	$$("#command-catalog details.command-group").forEach((details) => {
+		details.addEventListener("toggle", () => {
+			const key = details.dataset.commandGroup;
+			if (!key || commandCatalogState.query.trim()) return;
+			if (details.open) commandCatalogState.collapsed.delete(key);
+			else commandCatalogState.collapsed.add(key);
+		});
+	});
+}
+
 async function loadCommandCatalog() {
+	if (commandCatalogState.loading) return;
+	commandCatalogState.loading = true;
+	const requestId = ++commandCatalogState.requestId;
 	try {
 		const catalog = await api("/api/v1/commands/catalog");
-		const commands = [
-			...(catalog.builtinMcDrCommands || []),
-			...(catalog.mcdrRoots || []).map((root) => ({
-				command: root,
-				description: "插件注册的 MCDR 命令",
-			})),
-			...(catalog.serverCommands || []),
-		];
-		const unique = [...new Map(commands.map((item) => [item.command, item])).values()];
-		$("#command-suggestions").innerHTML = unique.map((item) =>
+		if (requestId !== commandCatalogState.requestId) return;
+		const nextItems = normalizeCommandCatalog(catalog);
+		const nextSignature = JSON.stringify(nextItems);
+		commandCatalogState.loaded = true;
+		if (nextSignature === commandCatalogState.signature) return;
+		commandCatalogState.items = nextItems;
+		commandCatalogState.signature = nextSignature;
+		$("#command-suggestions").innerHTML = commandCatalogState.items.map((item) =>
 			`<option value="${escapeHtml(item.command)}">${escapeHtml(item.description)}</option>`
 		).join("");
-		$("#command-catalog").innerHTML = unique.slice(0, 30).map((item) => `
-			<button class="command-chip" data-command="${escapeHtml(item.command)}" title="${escapeHtml(item.description)}">
-				${escapeHtml(item.command)}
-			</button>
-		`).join("");
+		syncCommandCatalogFilters();
+		renderCommandCatalog();
 	} catch (error) {
-		notify(error.message, true);
+		if (requestId !== commandCatalogState.requestId) return;
+		if (!commandCatalogState.loaded) {
+			const target = $("#command-catalog");
+			if (target) target.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+			notify(error.message, true);
+		}
+	} finally {
+		if (requestId === commandCatalogState.requestId) {
+			commandCatalogState.loading = false;
+		}
 	}
 }
 
@@ -1027,6 +1710,7 @@ async function loadMcdrConfig() {
 			const input = form.elements[key];
 			if (!input) continue;
 			if (input.type === "checkbox") input.checked = Boolean(value);
+			else if (Array.isArray(value)) input.value = value.join("\n");
 			else input.value = value ?? "";
 		}
 		const rcon = config.rcon || {};
@@ -1059,7 +1743,96 @@ async function loadMcdrStatus() {
 			<div class="metric"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>MCDR 2.16.3</small></div>
 		`).join("");
 	} catch (error) {
-		$("#mcdr-status-metrics").innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+		$("#mcdr-status-metrics").innerHTML = `<div class="empty">${escapeHtml(friendlyBridgeError(error.message))}</div>`;
+	}
+}
+
+function friendlyBridgeError(message) {
+	const raw = String(message || "").trim();
+	if (/connection refused|getsockopt|failed to connect|connect timed out|拒绝连接/i.test(raw)) {
+		return "MCDR Bridge 暂不可用：MCDR 可能正在启动、重启或已离线，请稍后重试。";
+	}
+	return raw || "MCDR Bridge 请求失败";
+}
+
+function setMcdrActionFeedback(message, warning = false) {
+	const box = $("#mcdr-action-feedback");
+	if (!box) return;
+	box.textContent = message;
+	box.classList.remove("hidden");
+	box.classList.toggle("warning", Boolean(warning));
+}
+
+function setPluginActionFeedback(message, warning = false) {
+	const box = $("#plugin-action-feedback");
+	if (!box) return;
+	box.textContent = message;
+	box.classList.remove("hidden");
+	box.classList.toggle("warning", Boolean(warning));
+}
+
+async function readMcdrLogSnapshot() {
+	try {
+		const data = await api("/api/v1/logs?source=mcdr");
+		return Array.isArray(data.lines) ? data.lines : [];
+	} catch {
+		return [];
+	}
+}
+
+function formatMcdrResultLine(line) {
+	return String(line || "")
+		.replace(/\u001b\[[0-9;]*m/g, "")
+		.replace(/^(?:\[[^\]]+\]\s*)+/, "")
+		.replace(/^:\s*/, "")
+		.trim();
+}
+
+async function waitForMcdrLogResult(baselineLines, resultPattern, attempts = 34) {
+	const baseline = new Set(baselineLines || []);
+	for (let attempt = 0; attempt < attempts; attempt++) {
+		await new Promise((resolve) => setTimeout(resolve, 750));
+		const lines = await readMcdrLogSnapshot();
+		const match = [...lines].reverse().find((line) => !baseline.has(line) && resultPattern.test(line));
+		if (match) return formatMcdrResultLine(match);
+	}
+	return "";
+}
+
+function waitForMcdrUpdateResult(baselineLines) {
+	return waitForMcdrLogResult(
+		baselineLines,
+		/(MCDR 已为最新版|MCDR is already the latest version|MCDR 已在检查更新中|already started checking update|已检测到新版本|New version detected|从 Github 检测最新版本失败|Fail to detect latest version)/i,
+		34
+	);
+}
+
+async function runMcdrPanelAction(button, spec) {
+	if (!button || button.disabled) return;
+	const original = button.innerHTML;
+	button.disabled = true;
+	button.classList.add("is-busy");
+	button.innerHTML = `<i data-lucide="loader-circle"></i>${spec.busy}`;
+	renderIcons();
+	setMcdrActionFeedback(spec.start);
+	try {
+		const baseline = await readMcdrLogSnapshot();
+		await spec.execute();
+		const result = spec.resultPattern
+			? await waitForMcdrLogResult(baseline, spec.resultPattern, spec.attempts || 24)
+			: "";
+		const outcome = await spec.complete(result);
+		setMcdrActionFeedback(outcome.message, Boolean(outcome.warning));
+		notify(outcome.message, Boolean(outcome.warning));
+	} catch (error) {
+		const message = friendlyBridgeError(error.message);
+		setMcdrActionFeedback(`${spec.failurePrefix}：${message}`, true);
+		notify(message, true);
+	} finally {
+		button.disabled = false;
+		button.classList.remove("is-busy");
+		button.innerHTML = original;
+		renderIcons();
 	}
 }
 
@@ -1111,9 +1884,10 @@ function renderAuthUsers() {
 	const currentLabel = currentUser
 		? `${currentUser.displayName || currentUser.username}${currentUser.local ? "（本机免登录）" : "（远程会话）"}`
 		: "未登录";
+	renderSettingsPublicKeyPanel(users);
 	$("#auth-status-note").innerHTML = `
 		<span>外部登录：<strong>${authUsersState.remoteLoginEnabled ? "已开放" : "已关闭"}</strong> · 启用账号 ${enabledUsers}/${users.length} · 当前：${escapeHtml(currentLabel)}</span>
-		<span>SSH 公钥合并文件：<code>${escapeHtml(authUsersState.authorizedKeysPath || "-")}</code></span>
+		<span>SSH 公钥合并文件：<code>${escapeHtml(displayPath(authUsersState.authorizedKeysPath))}</code></span>
 	`;
 	if (!users.length) {
 		target.innerHTML = '<div class="empty">尚未创建登录用户。外部登录关闭时，本机仍可免登录管理。</div>';
@@ -1165,9 +1939,11 @@ async function loadAuthUsers() {
 			users: data.users || [],
 			currentUser: auth.user || null,
 		};
+		identityState = auth;
 		const toggle = $("#remote-login-enabled");
 		if (toggle) toggle.checked = authUsersState.remoteLoginEnabled;
 		renderAuthUsers();
+		renderIdentityAndSystem();
 		const dialog = $("#user-dialog");
 		if (dialog?.open && editingAuthUsername) {
 			const editing = findAuthUser(editingAuthUsername);
@@ -1176,6 +1952,170 @@ async function loadAuthUsers() {
 		}
 	} catch (error) {
 		$("#auth-user-list").innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+	}
+}
+
+function buildSettingsSshCommand() {
+	const port = status?.config?.port || location.port || "25580";
+	const host = location.hostname || "server";
+	return `ssh -i ~/.ssh/id_ed25519 -L ${port}:127.0.0.1:${port} user@${host}`;
+}
+
+function renderSettingsPublicKeyPanel(users) {
+	const select = $("#settings-key-user");
+	if (select) {
+		const previous = select.value;
+		select.innerHTML = users.length
+			? users.map((user) => `<option value="${escapeHtml(user.username)}">${escapeHtml(user.displayName || user.username)} (${escapeHtml(user.username)})${user.enabled ? "" : " · 已禁用"}</option>`).join("")
+			: '<option value="">请先创建用户</option>';
+		if (previous && users.some((user) => user.username === previous)) {
+			select.value = previous;
+		}
+	}
+	const pathNode = $("#authorized-keys-path");
+	if (pathNode) pathNode.textContent = displayPath(authUsersState.authorizedKeysPath);
+	const command = $("#ssh-tunnel-command");
+	if (command) command.textContent = buildSettingsSshCommand();
+	const list = $("#settings-key-list");
+	if (!list) return;
+	const rows = [];
+	for (const user of users) {
+		for (const key of user.publicKeys || []) {
+			rows.push({ ...key, username: user.username, displayName: user.displayName || user.username });
+		}
+	}
+	if (!rows.length) {
+		list.innerHTML = '<div class="empty">尚未上传 SSH 公钥</div>';
+		renderIcons();
+		return;
+	}
+	list.innerHTML = rows.map((key) => `
+		<div class="settings-key-row">
+			<div class="settings-key-main">
+				<strong>${escapeHtml(key.displayName)} <code>${escapeHtml(key.username)}</code> · ${escapeHtml(key.label || "SSH key")}</strong>
+				<div class="settings-key-meta">
+					<span>${escapeHtml(key.algorithm || "SSH")}</span>
+					<span>${escapeHtml(key.fingerprint || "")}</span>
+					<span>${escapeHtml(key.comment || "无原始注释")}</span>
+					<span>添加：${escapeHtml(formatPluginDate(key.createdAt))}</span>
+				</div>
+			</div>
+			<button class="icon-button danger settings-key-remove" data-username="${escapeHtml(key.username)}" data-key-id="${escapeHtml(key.id)}" type="button" title="移除公钥" aria-label="移除公钥">
+				<i data-lucide="trash-2"></i>
+			</button>
+		</div>
+	`).join("");
+	renderIcons();
+}
+
+async function previewSettingsPublicKey() {
+	const preview = $("#settings-key-preview");
+	const keyText = $("#settings-key-text")?.value.trim() || "";
+	if (!preview) return null;
+	if (!keyText) {
+		preview.className = "key-preview";
+		preview.textContent = "选择文件或粘贴公钥后显示识别结果、指纹和重复状态。";
+		return null;
+	}
+	preview.className = "key-preview";
+	preview.textContent = "正在识别公钥并校验是否重复...";
+	try {
+		const data = await post("/api/v1/auth/public-keys/preview", { keyText });
+		const keys = data.keys || [];
+		if (!keys.length) {
+			preview.className = "key-preview warning";
+			preview.textContent = "没有识别到可用的 OpenSSH 公钥";
+			return keys;
+		}
+		const selectedUser = $("#settings-key-user")?.value || "";
+		const conflicts = keys.filter((key) => key.owner && key.owner !== selectedUser);
+		preview.className = `key-preview ${conflicts.length ? "warning" : "valid"}`;
+		preview.innerHTML = `<div class="key-preview-list">${keys.map((key) => {
+			const status = key.owner
+				? (key.owner === selectedUser ? `已绑定当前用户：${key.owner}` : `已绑定其他用户：${key.owner}`)
+				: "可新增";
+			return `
+				<div class="key-preview-row">
+					<div>
+						<strong>${escapeHtml(key.algorithm || "SSH 公钥")}</strong>
+						<code>${escapeHtml(key.fingerprint || "")}</code>
+						<span>${escapeHtml(key.comment || "无注释")}</span>
+					</div>
+					<span class="tag ${key.owner && key.owner !== selectedUser ? "warning" : ""}">${escapeHtml(status)}</span>
+				</div>
+			`;
+		}).join("")}</div>`;
+		renderIcons();
+		return keys;
+	} catch (error) {
+		preview.className = "key-preview warning";
+		preview.textContent = error.message;
+		return null;
+	}
+}
+
+function clearSettingsKeyForm() {
+	const file = $("#settings-key-file");
+	const text = $("#settings-key-text");
+	const label = $("#settings-key-label");
+	if (file) file.value = "";
+	if (text) text.value = "";
+	if (label) label.value = "";
+	const preview = $("#settings-key-preview");
+	if (preview) {
+		preview.className = "key-preview";
+		preview.textContent = "选择文件或粘贴公钥后显示识别结果、指纹和重复状态。";
+	}
+}
+
+async function uploadSettingsPublicKey() {
+	const username = $("#settings-key-user")?.value || "";
+	if (!username) {
+		notify("请先创建并选择一个管理用户", true);
+		return;
+	}
+	let keyText = $("#settings-key-text")?.value.trim() || "";
+	const file = $("#settings-key-file")?.files?.[0];
+	if (!keyText && file) {
+		try {
+			keyText = (await file.text()).trim();
+			$("#settings-key-text").value = keyText;
+		} catch (error) {
+			notify(`读取公钥文件失败：${error.message}`, true);
+			return;
+		}
+	}
+	if (!keyText) {
+		notify("请选择公钥文件或粘贴 OpenSSH 公钥", true);
+		return;
+	}
+	const button = $("#settings-key-upload");
+	if (button) button.disabled = true;
+	try {
+		await post("/api/v1/auth/users/action", {
+			action: "add-key",
+			username,
+			label: $("#settings-key-label")?.value.trim() || "",
+			keyText,
+		});
+		clearSettingsKeyForm();
+		notify("SSH 公钥已识别、添加并重新生成合并文件");
+		await loadAuthUsers();
+	} catch (error) {
+		notify(error.message, true);
+		await previewSettingsPublicKey();
+	} finally {
+		if (button) button.disabled = false;
+	}
+}
+
+async function copyTextValue(value, successMessage) {
+	if (!value) return;
+	try {
+		await navigator.clipboard.writeText(value);
+		notify(successMessage);
+	} catch {
+		notify("复制失败，请手动选择文本复制", true);
 	}
 }
 
@@ -1259,7 +2199,7 @@ function openUserDialog(username = null) {
 
 function closeUserDialog() {
 	const dialog = $("#user-dialog");
-	if (dialog?.open) dialog.close();
+	closeDialog(dialog);
 	editingAuthUsername = null;
 }
 
@@ -1632,15 +2572,17 @@ function openPluginDetail(pluginId) {
 
 function closePluginDetail() {
 	const dialog = $("#plugin-detail-dialog");
-	if (dialog?.open) dialog.close();
+	closeDialog(dialog);
 }
 
 function schedulePluginRefreshAfterInstall() {
 	[1500, 4000, 8000].forEach((delay) => {
 		setTimeout(() => {
-			if (activeView !== "plugins") return;
-			loadPlugins();
-			loadPluginCatalogue();
+			loadCommandCatalog();
+			if (activeView === "plugins") {
+				loadPlugins();
+				loadPluginCatalogue();
+			}
 		}, delay);
 	});
 }
@@ -1674,8 +2616,206 @@ async function installSelectedCataloguePlugin() {
 	}
 }
 
+function setDatabaseValidationBusy(busy) {
+	const button = $("#validate-db");
+	if (!button) return;
+	button.disabled = Boolean(busy);
+	button.classList.toggle("is-busy", Boolean(busy));
+	button.innerHTML = busy
+		? '<i data-lucide="loader-circle"></i>正在验证备份'
+		: '<i data-lucide="shield-check"></i>验证备份';
+	renderIcons();
+}
+
+function setDatabaseValidationFeedback(className, html) {
+	const box = $("#database-action-feedback");
+	if (!box) return;
+	box.className = `database-action-feedback ${className}`;
+	box.innerHTML = html;
+	box.classList.remove("hidden");
+	renderIcons();
+}
+
+function formatValidationTime(value) {
+	const timestamp = Number(value);
+	if (!Number.isFinite(timestamp) || timestamp <= 0) return "";
+	return new Date(timestamp).toLocaleString("zh-CN", { hour12: false });
+}
+
+function renderDatabaseValidationRunning(job) {
+	const stage = job.status === "queued" ? "已进入任务队列" : "正在执行数据库完整性校验";
+	setDatabaseValidationFeedback("running", `
+		<div class="database-feedback-head">
+			<i data-lucide="loader-circle"></i>
+			<div>
+				<strong>正在验证备份</strong>
+				<span>任务 #${escapeHtml(job.jobId ?? "-")} ${escapeHtml(stage)}，请等待 Prime Backup 返回结果。</span>
+			</div>
+		</div>
+	`);
+}
+
+function renderDatabaseValidationFinished(job) {
+	const result = job.result || {};
+	const badItems = Array.isArray(result.badBackups)
+		? result.badBackups
+		: (Array.isArray(result.bad_backups) ? result.bad_backups : []);
+	const total = Number(result.total ?? 0);
+	const validated = Number(result.validated ?? total);
+	const bad = Number(result.bad ?? badItems.length);
+	const ok = Number(result.ok ?? Math.max(0, validated - bad));
+	const hasProblems = bad > 0;
+	const title = hasProblems
+		? `发现 ${bad} 个异常备份`
+		: (total === 0 ? "没有需要验证的备份" : "备份验证通过");
+	const summary = total === 0
+		? "当前 Prime Backup 数据库中没有可验证的备份快照。"
+		: `已检查 ${validated} / ${total} 个备份，正常 ${ok} 个，异常 ${bad} 个。`;
+	const issueItems = badItems.slice(0, 100).map((item) => {
+		const backup = item.backup || item;
+		const id = item.id ?? backup.id;
+		const comment = String(item.comment ?? backup.comment ?? "").trim();
+		const reason = String(item.reason ?? item.desc ?? backup.desc ?? "备份记录不一致").trim();
+		return `
+			<li>
+				<strong>#${escapeHtml(id ?? "-")}</strong>
+				${comment ? `<span class="database-issue-comment">${escapeHtml(comment)}</span>` : ""}
+				<span class="database-issue-reason">${escapeHtml(reason)}</span>
+			</li>
+		`;
+	}).join("");
+	const truncated = result.badBackupsTruncated || result.bad_backups_truncated;
+	const finishedAt = formatValidationTime(job.finishedAt || result.completedAt);
+	setDatabaseValidationFeedback(hasProblems ? "warning" : "success", `
+		<div class="database-feedback-head">
+			<i data-lucide="${hasProblems ? "triangle-alert" : "shield-check"}"></i>
+			<div>
+				<strong>${escapeHtml(title)}</strong>
+				<span>${escapeHtml(summary)}</span>
+			</div>
+		</div>
+		${issueItems ? `<ul class="database-validation-list">${issueItems}</ul>` : ""}
+		${truncated ? `<p class="database-feedback-note">异常数量较多，仅列出前 ${badItems.length} 条。</p>` : ""}
+		<p class="database-feedback-note">任务 #${escapeHtml(job.jobId ?? "-")}${finishedAt ? ` · 完成于 ${escapeHtml(finishedAt)}` : ""}</p>
+	`);
+	return { hasProblems, title };
+}
+
+function renderDatabaseValidationFailed(job) {
+	const message = String(job?.error || "Prime Backup 未返回验证结果");
+	setDatabaseValidationFeedback("error", `
+		<div class="database-feedback-head">
+			<i data-lucide="circle-x"></i>
+			<div>
+				<strong>备份验证失败</strong>
+				<span>${escapeHtml(message)}</span>
+			</div>
+		</div>
+		${job?.jobId ? `<p class="database-feedback-note">任务 #${escapeHtml(job.jobId)}</p>` : ""}
+	`);
+}
+
+async function waitForDatabaseValidation(jobId, token) {
+	while (token === databaseValidationState.pollToken) {
+		await new Promise((resolve) => setTimeout(resolve, 700));
+		if (token !== databaseValidationState.pollToken) return;
+		let job;
+		try {
+			job = await api(`/api/v1/database/validate/status?id=${encodeURIComponent(jobId)}`);
+		} catch (error) {
+			if (token !== databaseValidationState.pollToken) return;
+			databaseValidationState.polling = false;
+			setDatabaseValidationBusy(false);
+			renderDatabaseValidationFailed({ jobId, error: error.message });
+			notify(friendlyBridgeError(error.message), true);
+			return;
+		}
+		if (token !== databaseValidationState.pollToken) return;
+		if (job.status === "finished") {
+			databaseValidationState.polling = false;
+			setDatabaseValidationBusy(false);
+			const outcome = renderDatabaseValidationFinished(job);
+			notify(outcome.hasProblems ? outcome.title : "备份验证通过", outcome.hasProblems);
+			return;
+		}
+		if (job.status === "failed") {
+			databaseValidationState.polling = false;
+			setDatabaseValidationBusy(false);
+			renderDatabaseValidationFailed(job);
+			notify("备份验证失败", true);
+			return;
+		}
+		renderDatabaseValidationRunning(job);
+	}
+}
+
+async function startDatabaseValidation() {
+	if (databaseValidationState.polling) return;
+	const token = ++databaseValidationState.pollToken;
+	setDatabaseValidationBusy(true);
+	setDatabaseValidationFeedback("running", `
+		<div class="database-feedback-head">
+			<i data-lucide="loader-circle"></i>
+			<div>
+				<strong>正在提交验证任务</strong>
+				<span>正在请求 Prime Backup 检查备份与数据库对象完整性。</span>
+			</div>
+		</div>
+	`);
+	try {
+		const accepted = await post("/api/v1/database/validate");
+		if (token !== databaseValidationState.pollToken) return;
+		const jobId = Number(accepted.jobId);
+		if (!Number.isFinite(jobId) || jobId <= 0) {
+			throw new Error("MCDR Bridge 未返回有效的验证任务编号");
+		}
+		databaseValidationState.polling = true;
+		databaseValidationState.jobId = jobId;
+		renderDatabaseValidationRunning({
+			jobId,
+			status: accepted.status || "queued",
+		});
+		await waitForDatabaseValidation(jobId, token);
+	} catch (error) {
+		if (token !== databaseValidationState.pollToken) return;
+		databaseValidationState.polling = false;
+		setDatabaseValidationBusy(false);
+		renderDatabaseValidationFailed({ error: error.message });
+		notify(error.message, true);
+	}
+}
+
+async function restoreLatestDatabaseValidation() {
+	if (databaseValidationState.polling) return;
+	let job;
+	try {
+		job = await api("/api/v1/database/validate/status");
+	} catch {
+		return;
+	}
+	if (!job || !job.jobId || job.status === "idle") return;
+	if (job.status === "queued" || job.status === "running") {
+		const token = ++databaseValidationState.pollToken;
+		databaseValidationState.polling = true;
+		databaseValidationState.jobId = job.jobId;
+		setDatabaseValidationBusy(true);
+		renderDatabaseValidationRunning(job);
+		waitForDatabaseValidation(job.jobId, token);
+		return;
+	}
+	if (job.status === "finished") {
+		renderDatabaseValidationFinished(job);
+		return;
+	}
+	if (job.status === "failed") renderDatabaseValidationFailed(job);
+}
+
 async function loadDatabase() {
 	const target = $("#database-metrics");
+	if (!databaseValidationState.initialized) {
+		databaseValidationState.initialized = true;
+		restoreLatestDatabaseValidation();
+	}
 	try {
 		const data = await api("/api/v1/database/overview");
 		const values = [
@@ -1709,7 +2849,7 @@ function renderPendingUpdateBanner(pending) {
 		: `更新已下载：v${pending.version}`;
 	$("#pending-update-text").textContent = staged
 		? "请重新运行 PrimeBackup 启动脚本（启动PrimeBackup.bat / Start-PrimeBackup.ps1），启动时会自动替换 Manager Agent 并加载最新模组。"
-		: `安装包已下载到 ${pending.jarPath || "当前实例 updates 目录"}。点击“停止服务并应用更新”后可完成版本切换准备。`;
+		: `安装包已下载到 ${displayPath(pending.jarPath || "当前实例 updates 目录")}。点击“停止服务并应用更新”后可完成版本切换准备。`;
 	const applyButton = $("#apply-pending-update");
 	if (applyButton) {
 		applyButton.classList.toggle("hidden", staged);
@@ -1765,9 +2905,9 @@ function renderUpdateStatus(result) {
 			<span>${result.prerelease ? "预发布版本" : "正式版本"} · ${result.authenticated ? "已通过 GitHub 令牌认证" : "公开接口检查"}</span>
 			${downloadFailed ? `<span>${escapeHtml(result.download.message || "更新包下载失败")}</span><button class="button secondary retry-download-action" type="button"><i data-lucide="download"></i>重试下载更新</button>` : ""}
 			${pending && pending.status === "staged"
-				? `<span>更新已暂存到 ${escapeHtml(pending.modPath || "mods 目录")}，请重新运行启动脚本。</span>`
+				? `<span>更新已暂存到 ${escapeHtml(displayPath(pending.modPath || "mods 目录"))}，请重新运行启动脚本。</span>`
 				: pending
-					? `<span>安装包：<code>${escapeHtml(pending.jarPath || "")}</code></span><button class="button primary apply-update-action" type="button"><i data-lucide="package-check"></i>停止服务并应用更新</button>`
+					? `<span>安装包：<code>${escapeHtml(displayPath(pending.jarPath || ""))}</code></span><button class="button primary apply-update-action" type="button"><i data-lucide="package-check"></i>停止服务并应用更新</button>`
 					: ""}
 			${releaseUrl ? `<a href="${escapeHtml(releaseUrl)}" target="_blank" rel="noreferrer">打开 GitHub Release 发布页</a>` : ""}
 			${result.notes ? `<pre>${escapeHtml(result.notes)}</pre>` : ""}
@@ -1983,6 +3123,7 @@ async function loadMessages() {
 		messageState.total = Number(payload.total || messageState.items.length);
 		updateMessageBadge(payload.unreadCount);
 		renderMessages();
+		renderOverviewMessages();
 	} catch (error) {
 		const target = $("#message-list");
 		if (target && activeView === "messages") {
@@ -2025,6 +3166,7 @@ async function openMessage(id) {
 				entry.id === id ? { ...entry, readAt: detail?.readAt || Date.now() } : entry
 			));
 			renderMessages();
+			renderOverviewMessages();
 		} else {
 			detail = await api(`/api/v1/messages/detail?id=${encodeURIComponent(id)}`);
 		}
@@ -2043,7 +3185,7 @@ async function openMessage(id) {
 
 function closeMessageDialog() {
 	const dialog = $("#message-dialog");
-	if (dialog?.open) dialog.close();
+	closeDialog(dialog);
 }
 
 async function markAllMessagesRead() {
@@ -2080,58 +3222,69 @@ function connectEvents() {
 	)) {
 		return;
 	}
-	const protocol = location.protocol === "https:" ? "wss:" : "ws:";
-	const socket = new WebSocket(`${protocol}//${location.host}/api/v1/events?token=${encodeURIComponent(token)}`);
-	eventSocket = socket;
-	socket.addEventListener("open", () => {
-		clearTimeout(eventReconnectTimer);
-		loadStatus();
-		if ($('[data-panel="console"]').classList.contains("active")) loadLogs();
-	});
-	socket.addEventListener("message", (event) => {
-		try {
-			const payload = JSON.parse(event.data);
-			if (payload.type === "log") {
-				const source = payload.source === "minecraft" ? "minecraft" : "mcdr";
-				const lines = consoleLinesBySource[source] || (consoleLinesBySource[source] = []);
-				lines.push(payload.line);
-				consoleLinesBySource[source] = lines.slice(-2000);
-				consoleCounts[source] = Number(consoleCounts[source] || 0) + 1;
-				markConsoleSynced();
-				if (
-					$('[data-panel="console"]').classList.contains("active")
-					&& source === consoleSource
-				) {
-					renderConsole();
-				} else {
-					updateConsoleCounts();
-				}
-				if (/backup|restore|备份|恢复|删除/i.test(payload.line || "")) {
-					scheduleBackupRefresh();
-				}
-			} else if (payload.type === "server-state") {
-				renderActivity(`服务器状态：${payload.state}`);
+	clearTimeout(eventReconnectTimer);
+	post("/api/v1/events/ticket")
+		.then((ticketPayload) => {
+			if (!ticketPayload.ticket) throw new Error("无法获取事件连接票据");
+			const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+			const socket = new WebSocket(
+				`${protocol}//${location.host}/api/v1/events?ticket=${encodeURIComponent(ticketPayload.ticket)}`,
+			);
+			eventSocket = socket;
+			socket.addEventListener("open", () => {
+				clearTimeout(eventReconnectTimer);
 				loadStatus();
-				refreshActiveView(true);
 				if ($('[data-panel="console"]').classList.contains("active")) loadLogs();
-			} else if (payload.type === "message") {
-				loadMessages();
-				const incoming = payload.message;
-				if (incoming && (incoming.severity === "warning" || incoming.severity === "error")) {
-					notify(incoming.title || "收到新的重要消息", incoming.severity === "error");
+			});
+			socket.addEventListener("message", (event) => {
+				try {
+					const payload = JSON.parse(event.data);
+					if (payload.type === "log") {
+						const source = payload.source === "minecraft" ? "minecraft" : "mcdr";
+						const lines = consoleLinesBySource[source] || (consoleLinesBySource[source] = []);
+						lines.push(payload.line);
+						consoleLinesBySource[source] = lines.slice(-2000);
+						consoleCounts[source] = Number(consoleCounts[source] || 0) + 1;
+						markConsoleSynced();
+						if (
+							$('[data-panel="console"]').classList.contains("active")
+							&& source === consoleSource
+						) {
+							renderConsole();
+						} else {
+							updateConsoleCounts();
+						}
+						if (/backup|restore|备份|恢复|删除/i.test(payload.line || "")) {
+							scheduleBackupRefresh();
+						}
+					} else if (payload.type === "server-state") {
+						renderActivity(`服务器状态：${payload.state}`);
+						loadStatus();
+						refreshActiveView(true);
+						if ($('[data-panel="console"]').classList.contains("active")) loadLogs();
+					} else if (payload.type === "message") {
+						loadMessages();
+						const incoming = payload.message;
+						if (incoming && (incoming.severity === "warning" || incoming.severity === "error")) {
+							notify(incoming.title || "收到新的重要消息", incoming.severity === "error");
+						}
+					} else if (payload.type === "connected") {
+						renderActivity("管理事件通道已连接");
+					}
+				} catch {
+					// Ignore malformed event frames.
 				}
-			} else if (payload.type === "connected") {
-				renderActivity("管理事件通道已连接");
-			}
-		} catch {
-			// Ignore malformed event frames.
-		}
-	});
-	socket.addEventListener("close", () => {
-		if (eventSocket === socket) eventSocket = null;
-		clearTimeout(eventReconnectTimer);
-		eventReconnectTimer = setTimeout(connectEvents, 1000);
-	});
+			});
+			socket.addEventListener("close", () => {
+				if (eventSocket === socket) eventSocket = null;
+				clearTimeout(eventReconnectTimer);
+				eventReconnectTimer = setTimeout(connectEvents, 1000);
+			});
+			socket.addEventListener("error", () => socket.close());
+		})
+		.catch(() => {
+			eventReconnectTimer = setTimeout(connectEvents, 2500);
+		});
 }
 
 function renderIcons() {
@@ -2204,6 +3357,28 @@ function openFirstRunGuide() {
 }
 
 document.addEventListener("click", async (event) => {
+	const overviewMessage = event.target.closest(".overview-message-row");
+	if (overviewMessage) {
+		await openMessage(overviewMessage.dataset.messageId);
+		return;
+	}
+	const removeSettingsKey = event.target.closest(".settings-key-remove");
+	if (removeSettingsKey) {
+		const username = removeSettingsKey.dataset.username;
+		if (!confirm(`移除 ${username} 的这条 SSH 公钥？移除后会立即重新生成 authorized_keys。`)) return;
+		try {
+			await post("/api/v1/auth/users/action", {
+				action: "remove-key",
+				username,
+				keyId: removeSettingsKey.dataset.keyId,
+			});
+			notify("SSH 公钥已移除并重新生成合并文件");
+			await loadAuthUsers();
+		} catch (error) {
+			notify(error.message, true);
+		}
+		return;
+	}
 	const shutdownAction = event.target.closest("#shutdown-manager, #shutdown-manager-settings");
 	if (shutdownAction) {
 		await shutdownManagerService();
@@ -2252,9 +3427,14 @@ document.addEventListener("click", async (event) => {
 	}
 	const commandChip = event.target.closest(".command-chip");
 	if (commandChip) {
-		$("#console-command").value = commandChip.dataset.command;
-		$("#command-kind").value = commandChip.dataset.command.startsWith("!!") ? "mcdr" : "server";
-		$("#command-player").hidden = true;
+		const command = commandChip.dataset.command || "";
+		$("#console-command").value = command;
+		if (!command.startsWith("!!")) {
+			$("#command-player-toggle")?.setAttribute("aria-pressed", "false");
+			$("#command-player-toggle")?.classList.remove("active");
+			$("#command-player").hidden = true;
+		}
+		updateConsoleRouteHint();
 		$("#console-command").focus();
 		return;
 	}
@@ -2299,7 +3479,11 @@ document.addEventListener("click", async (event) => {
 				file: pluginAction.dataset.file || "",
 			});
 			notify("插件操作已提交");
-			setTimeout(loadPlugins, 1000);
+			setTimeout(() => {
+				loadPlugins();
+				loadCommandCatalog();
+			}, 1000);
+			setTimeout(loadCommandCatalog, 3500);
 		} catch (error) {
 			notify(error.message, true);
 		}
@@ -2389,7 +3573,7 @@ $("#confirm-restore").addEventListener("click", async (event) => {
 	if (!restoreTarget) return;
 	try {
 		await post("/api/v1/backups/restore", { id: restoreTarget });
-		$("#restore-dialog").close();
+		closeDialog($("#restore-dialog"));
 		notify(`备份 #${restoreTarget} 的恢复任务已提交`);
 		renderActivity(`提交恢复任务 #${restoreTarget}`);
 		scheduleBackupRefresh();
@@ -2501,6 +3685,18 @@ $("#service-toggle-mcdr").addEventListener("click", async () => {
 	);
 });
 
+$$("dialog").forEach((dialog) => {
+	dialog.addEventListener("cancel", (event) => {
+		event.preventDefault();
+		closeDialog(dialog);
+	});
+	dialog.addEventListener("submit", (event) => {
+		if (!event.target.matches('form[method="dialog"]')) return;
+		event.preventDefault();
+		closeDialog(dialog, event.submitter?.value || "default");
+	});
+});
+
 document.addEventListener("click", (event) => {
 	if (!event.target.closest("#service-control")) closeServiceMenu();
 });
@@ -2508,28 +3704,87 @@ document.addEventListener("keydown", (event) => {
 	if (event.key === "Escape") closeServiceMenu();
 });
 
+function updateConsoleRouteHint() {
+	const target = $("#command-route-hint");
+	if (!target) return;
+	const command = $("#console-command")?.value.trim() || "";
+	const playerMode = $("#command-player-toggle")?.getAttribute("aria-pressed") === "true";
+	let destination = "auto";
+	let icon = "route";
+	let label = "自动识别";
+	if (playerMode) {
+		if (command && !command.startsWith("!!")) {
+			destination = "warning";
+			icon = "triangle-alert";
+			label = "需 !! 开头";
+		} else {
+			destination = "player";
+			icon = "user-round";
+			label = "玩家身份 · MCDR";
+		}
+	} else if (command.startsWith("!!")) {
+		destination = "mcdr";
+		icon = "terminal";
+		label = "MCDR";
+	} else if (command) {
+		destination = "server";
+		icon = "server";
+		label = "Minecraft";
+	}
+	const routeKey = `${destination}|${icon}|${label}`;
+	if (target.dataset.routeKey === routeKey) return;
+	target.dataset.routeKey = routeKey;
+	target.dataset.destination = destination;
+	target.classList.toggle("warning", destination === "warning");
+	target.innerHTML = `<i data-lucide="${icon}"></i><span>${escapeHtml(label)}</span>`;
+	renderIcons();
+}
+
 $("#console-form").addEventListener("submit", async (event) => {
 	event.preventDefault();
 	const input = $("#console-command");
-	if (!input.value.trim()) return;
-	const selected = $("#command-kind").value;
-	const kind = selected === "server" ? "server" : "mcdr";
-	const source = selected === "mcdr-player" ? "player" : "console";
+	const playerInput = $("#command-player");
+	const command = input.value.trim();
+	if (!command) return;
+	const playerMode = $("#command-player-toggle")?.getAttribute("aria-pressed") === "true";
+	if (playerMode && !command.startsWith("!!")) {
+		updateConsoleRouteHint();
+		notify("玩家身份模式只能执行以 !! 开头的 MCDR 命令", true);
+		input.focus();
+		return;
+	}
+	const player = playerInput.value.trim();
+	if (playerMode && !player) {
+		notify("请输入玩家 ID", true);
+		playerInput.focus();
+		return;
+	}
+	const kind = command.startsWith("!!") ? "mcdr" : "server";
+	const source = playerMode ? "player" : "console";
 	try {
 		await post("/api/v1/commands/execute", {
 			kind,
 			source,
-			player: $("#command-player").value.trim(),
-			command: input.value.trim(),
+			player: playerMode ? player : "",
+			command,
 		});
 		input.value = "";
+		updateConsoleRouteHint();
 	} catch (error) {
 		notify(error.message, true);
 	}
 });
 
-$("#command-kind").addEventListener("change", (event) => {
-	$("#command-player").hidden = event.target.value !== "mcdr-player";
+$("#console-command").addEventListener("input", updateConsoleRouteHint);
+$("#command-player-toggle").addEventListener("click", () => {
+	const toggle = $("#command-player-toggle");
+	const playerInput = $("#command-player");
+	const enabled = toggle.getAttribute("aria-pressed") !== "true";
+	toggle.setAttribute("aria-pressed", enabled ? "true" : "false");
+	toggle.classList.toggle("active", enabled);
+	playerInput.hidden = !enabled;
+	updateConsoleRouteHint();
+	(enabled ? playerInput : $("#console-command")).focus();
 });
 
 $$(".console-source-tab").forEach((tab) => {
@@ -2542,10 +3797,21 @@ $("#clear-console").addEventListener("click", () => {
 	consoleLinesBySource[consoleSource] = [];
 	renderConsole();
 });
-$("#refresh-console").addEventListener("click", loadLogs);
+$("#refresh-console").addEventListener("click", () => {
+	Promise.all([loadLogs(), loadCommandCatalog()]);
+});
+$("#refresh-command-catalog").addEventListener("click", loadCommandCatalog);
+$("#command-catalog-search").addEventListener("input", (event) => {
+	commandCatalogState.query = event.target.value;
+	renderCommandCatalog();
+});
+$("#command-catalog-filter").addEventListener("change", (event) => {
+	commandCatalogState.filter = event.target.value;
+	renderCommandCatalog();
+});
 $("#open-guide").addEventListener("click", openGuide);
-$("#close-guide").addEventListener("click", () => $("#guide-dialog").close());
-$("#accept-guide").addEventListener("click", () => $("#guide-dialog").close());
+$("#close-guide").addEventListener("click", () => closeDialog($("#guide-dialog")));
+$("#accept-guide").addEventListener("click", () => closeDialog($("#guide-dialog")));
 $("#guide-dialog").addEventListener("close", markGuideSeen);
 $("#guide-back-to-catalog").addEventListener("click", () => setGuidePage("catalog"));
 $("#guide-prev").addEventListener("click", () => stepGuidePage(-1));
@@ -2577,6 +3843,7 @@ $("#message-dialog").addEventListener("close", () => {
 $("#refresh-plugins").addEventListener("click", async () => {
 	await loadPlugins();
 	await loadPluginCatalogue();
+	await loadCommandCatalog();
 });
 $("#plugin-catalogue-focus").addEventListener("click", () => {
 	$(".plugin-catalogue-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -2620,24 +3887,92 @@ $("#plugin-detail-dialog").addEventListener("close", () => {
 	selectedCataloguePlugin = null;
 });
 $("#plugin-check-update").addEventListener("click", async () => {
+	const button = $("#plugin-check-update");
+	const original = button.innerHTML;
+	button.disabled = true;
+	button.classList.add("is-busy");
+	button.innerHTML = '<i data-lucide="loader-circle"></i>正在检查插件更新...';
+	renderIcons();
+	setPluginActionFeedback("正在请求 MCDR 检查已安装插件更新并等待结果...");
 	try {
+		const baseline = await readMcdrLogSnapshot();
 		await post("/api/v1/commands/execute", {
 			kind: "mcdr",
 			source: "console",
 			command: "!!MCDR plugin checkupdate",
 		});
-		notify("已提交插件更新检查");
+		const result = await waitForMcdrLogResult(
+			baseline,
+			/(所有已安装的 .* 个插件均为最新版本|找到了 \d+ 个可更新的插件|可更新的插件|依赖解析失败)/i,
+			40,
+		);
+		if (result) {
+			setPluginActionFeedback(`插件更新检查结果：${result}`);
+			notify(result);
+		} else {
+			setPluginActionFeedback("已提交插件更新检查，但 30 秒内未收到完成日志，请查看控制台。", true);
+			notify("插件更新检查暂无返回，请查看控制台", true);
+		}
 	} catch (error) {
-		notify(error.message, true);
+		const message = friendlyBridgeError(error.message);
+		setPluginActionFeedback(`插件更新检查失败：${message}`, true);
+		notify(message, true);
+	} finally {
+		button.disabled = false;
+		button.classList.remove("is-busy");
+		button.innerHTML = original;
+		renderIcons();
 	}
 });
 $("#reload-all-plugins").addEventListener("click", async () => {
+	const button = $("#reload-all-plugins");
+	const original = button.innerHTML;
+	button.disabled = true;
+	button.classList.add("is-busy");
+	button.innerHTML = '<i data-lucide="loader-circle"></i>正在重载...';
+	renderIcons();
+	setPluginActionFeedback("正在请求 MCDR 重载全部已加载插件...");
 	try {
 		await post("/api/v1/mcdr/plugins/action", { action: "reloadall" });
-		notify("已请求重载全部插件");
-		setTimeout(loadPlugins, 1200);
+		await new Promise((resolve) => setTimeout(resolve, 1200));
+		await loadPlugins();
+		await loadCommandCatalog();
+		const message = "MCDR 已重载全部插件，插件列表已刷新。";
+		setPluginActionFeedback(message);
+		notify(message);
 	} catch (error) {
-		notify(error.message, true);
+		const message = friendlyBridgeError(error.message);
+		setPluginActionFeedback(`重载全部插件失败：${message}`, true);
+		notify(message, true);
+	} finally {
+		button.disabled = false;
+		button.classList.remove("is-busy");
+		button.innerHTML = original;
+		renderIcons();
+	}
+});
+$("#copy-plugin-freeze").addEventListener("click", async () => {
+	const button = $("#copy-plugin-freeze");
+	const original = button.innerHTML;
+	button.disabled = true;
+	try {
+		const data = await api("/api/v1/mcdr/plugins/freeze");
+		if (!data.count || !data.text) {
+			const message = "当前没有可导出的 MCDR 插件冻结条目。";
+			setPluginActionFeedback(message);
+			notify(message);
+			return;
+		}
+		await copyTextValue(data.text, `已复制 ${data.count} 项插件冻结清单`);
+		setPluginActionFeedback(`已生成 ${data.count} 项插件冻结清单，并复制到剪贴板。`);
+	} catch (error) {
+		const message = friendlyBridgeError(error.message);
+		setPluginActionFeedback(`复制插件冻结清单失败：${message}`, true);
+		notify(message, true);
+	} finally {
+		button.disabled = false;
+		button.innerHTML = original;
+		renderIcons();
 	}
 });
 $("#refresh-audit").addEventListener("click", loadAudit);
@@ -2763,6 +4098,45 @@ $("#mcdr-config-form").addEventListener("submit", async (event) => {
 		data[name] = form.elements[name].checked;
 	}
 	for (const name of [
+		"catalogue_meta_cache_ttl", "catalogue_meta_fetch_timeout",
+		"plugin_download_timeout", "catalogue_meta_url", "plugin_download_url",
+		"plugin_pip_install_extra_args",
+	]) {
+		if (form.elements[name]) data[name] = form.elements[name].value.trim();
+	}
+	for (const name of ["plugin_directories", "custom_handlers", "custom_info_reactors"]) {
+		const input = form.elements[name];
+		const lines = String(input?.value || "")
+			.split(/\r?\n/)
+			.map((line) => line.trim())
+			.filter(Boolean);
+		data[name] = name === "plugin_directories" ? lines : (lines.length ? lines : null);
+	}
+	if (!data.plugin_directories.length) {
+		showSettingsSaveStatus("MCDR 配置校验失败：至少需要一个插件目录。", true);
+		notify("至少需要一个插件目录", true);
+		return;
+	}
+	for (const [field, minimum, maximum, label] of [
+		["catalogue_meta_cache_ttl", 0, 604800, "插件目录缓存 TTL"],
+		["catalogue_meta_fetch_timeout", 0.1, 300, "插件目录拉取超时"],
+		["plugin_download_timeout", 0.1, 300, "插件下载超时"],
+	]) {
+		const number = Number(data[field]);
+		if (!Number.isFinite(number) || number < minimum || number > maximum) {
+			showSettingsSaveStatus(`MCDR 配置校验失败：${label}必须在 ${minimum}-${maximum} 之间。`, true);
+			notify(`${label}必须在 ${minimum}-${maximum} 之间`, true);
+			return;
+		}
+	}
+	for (const field of ["catalogue_meta_url", "plugin_download_url"]) {
+		if (data[field] && !safeHttpUrl(data[field])) {
+			showSettingsSaveStatus("MCDR 配置校验失败：目录/下载地址必须是 http 或 https URL。", true);
+			notify("目录/下载地址必须是 http 或 https URL", true);
+			return;
+		}
+	}
+	for (const name of [
 		"all", "mcdr", "process", "handler", "reactor",
 		"plugin", "permission", "command", "task_executor", "telemetry",
 	]) {
@@ -2804,6 +4178,37 @@ $("#mcdr-config-form").addEventListener("submit", async (event) => {
 			});
 		}
 	}
+	for (const field of [
+		"catalogue_meta_cache_ttl", "catalogue_meta_fetch_timeout",
+		"plugin_download_timeout", "catalogue_meta_url", "plugin_download_url",
+		"plugin_pip_install_extra_args",
+	]) {
+		const before = snapshot[field] ?? "";
+		if (String(data[field] ?? "") !== String(before)) {
+			changes.push({
+				field,
+				before,
+				after: data[field],
+				changed: true,
+				important: true,
+			});
+		}
+	}
+	for (const field of ["plugin_directories", "custom_handlers", "custom_info_reactors"]) {
+		const before = Array.isArray(snapshot[field])
+			? snapshot[field].join("\n")
+			: "";
+		const after = Array.isArray(data[field]) ? data[field].join("\n") : "";
+		if (before !== after) {
+			changes.push({
+				field,
+				before,
+				after,
+				changed: true,
+				important: true,
+			});
+		}
+	}
 	for (const field of ["enable", "address", "port"]) {
 		const key = `rcon.${field}`;
 		const before = snapshot.rcon?.[field];
@@ -2827,6 +4232,9 @@ $("#mcdr-config-form").addEventListener("submit", async (event) => {
 		}
 		if (changes.some((change) => change.field === "rcon.enable" && change.after === true)) {
 			warningList.push("启用 RCON 后请确认端口、密码和网络访问范围");
+		}
+		if (changes.some((change) => ["custom_handlers", "custom_info_reactors"].includes(change.field))) {
+			warningList.push("自定义 Handler 与信息反应器由插件提供，配置错误可能导致 MCDR 启动失败，请先在控制台验证");
 		}
 		const confirmed = await confirmImportantSettings({
 			changes,
@@ -2855,11 +4263,36 @@ $("#mcdr-config-form").addEventListener("submit", async (event) => {
 	}
 });
 $("#mcdr-check-update").addEventListener("click", async () => {
+	const button = $("#mcdr-check-update");
+	if (!button || button.disabled) return;
+	const original = button.innerHTML;
+	button.disabled = true;
+	button.classList.add("is-busy");
+	button.innerHTML = '<i data-lucide="loader-circle"></i>正在检查 MCDR 更新...';
+	renderIcons();
+	setMcdrActionFeedback("正在向 MCDR 提交更新检查，并等待 MCDR 返回结果...");
 	try {
+		const baseline = await readMcdrLogSnapshot();
 		await post("/api/v1/mcdr/action", { action: "checkupdate" });
-		notify("已提交 MCDR 更新检查");
+		const result = await waitForMcdrUpdateResult(baseline);
+		if (result) {
+			setMcdrActionFeedback(`MCDR 更新检查结果：${result}`);
+			notify(result);
+		} else {
+			const message = "已提交更新检查，但 25 秒内未收到 MCDR 结果。请打开控制台查看 MCDR 日志，或确认 MCDR 可以访问 GitHub。";
+			setMcdrActionFeedback(message, true);
+			notify("MCDR 更新检查暂无返回，请查看控制台", true);
+		}
 	} catch (error) {
-		notify(error.message, true);
+		const message = friendlyBridgeError(error.message);
+		setMcdrActionFeedback(`MCDR 更新检查失败：${message}`, true);
+		notify(message, true);
+	} finally {
+		button.disabled = false;
+		button.classList.remove("is-busy");
+		button.innerHTML = original;
+		renderIcons();
+		loadMcdrStatus();
 	}
 });
 $("#mcdr-diagnostics").addEventListener("click", async () => {
@@ -2875,28 +4308,73 @@ $("#mcdr-diagnostics").addEventListener("click", async () => {
 		notify(error.message, true);
 	}
 });
-for (const [id, action] of [
-	["mcdr-reload-config", "reloadconfig"],
-	["mcdr-reload-plugins", "reloadplugins"],
-	["mcdr-refresh-meta", "reloadplugins"],
-]) {
-	document.getElementById(id).addEventListener("click", async () => {
-		try {
-			if (id === "mcdr-refresh-meta") {
-				await post("/api/v1/commands/execute", {
-					kind: "mcdr",
-					source: "console",
-					command: "!!MCDR plugin refreshmeta",
-				});
-			} else {
-				await post("/api/v1/mcdr/action", { action });
-			}
-			notify("MCDR 操作已提交");
-		} catch (error) {
-			notify(error.message, true);
-		}
+$("#mcdr-reload-config").addEventListener("click", async (event) => {
+	await runMcdrPanelAction(event.currentTarget, {
+		busy: "正在重载配置...",
+		start: "正在请求 MCDR 重载 config.yml...",
+		failurePrefix: "重载配置失败",
+		execute: () => post("/api/v1/mcdr/action", { action: "reloadconfig" }),
+		complete: async () => {
+			await new Promise((resolve) => setTimeout(resolve, 800));
+			await loadMcdrConfig();
+			await loadMcdrStatus();
+			return {
+				message: "MCDR 配置已重载，设置表单已刷新。",
+				warning: false,
+			};
+		},
 	});
-}
+});
+
+$("#mcdr-reload-plugins").addEventListener("click", async (event) => {
+	await runMcdrPanelAction(event.currentTarget, {
+		busy: "正在重载插件...",
+		start: "正在请求 MCDR 重载发生变化的插件并等待结果...",
+		failurePrefix: "重载插件失败",
+		resultPattern: /(刷新所有变更的插件|重载变化的插件|重载.*插件|Fail to reload changed plugins)/i,
+		attempts: 20,
+		execute: () => post("/api/v1/mcdr/action", { action: "reloadplugins" }),
+		complete: async (result) => {
+			await new Promise((resolve) => setTimeout(resolve, 800));
+			await loadPlugins();
+			await loadCommandCatalog();
+			await loadMcdrStatus();
+			return {
+				message: result
+					? `MCDR 插件重载结果：${result}`
+					: "已请求重载变更插件，插件列表已刷新。",
+				warning: /(失败|fail)/i.test(result),
+			};
+		},
+	});
+});
+
+$("#mcdr-refresh-meta").addEventListener("click", async (event) => {
+	await runMcdrPanelAction(event.currentTarget, {
+		busy: "正在刷新插件目录...",
+		start: "正在请求 MCDR 重新拉取插件仓库元数据并等待完成...",
+		failurePrefix: "刷新插件目录失败",
+		resultPattern: /(已更新插件仓库元数据|插件仓库元数据.*失败|Failed to update plugin catalogue)/i,
+		attempts: 40,
+		execute: () => post("/api/v1/commands/execute", {
+			kind: "mcdr",
+			source: "console",
+			command: "!!MCDR plugin refreshmeta",
+		}),
+		complete: async (result) => {
+			await loadPluginCatalogue({ force: true });
+			if (result && /(失败|fail)/i.test(result)) {
+				return { message: `刷新插件目录结果：${result}`, warning: true };
+			}
+			return {
+				message: result
+					? `刷新插件目录结果：${result}`
+					: "已提交插件目录刷新请求，但 30 秒内未收到完成日志；页面目录已尝试刷新。",
+				warning: !result,
+			};
+		},
+	});
+});
 $("#mcdr-server-kill").addEventListener("click", async () => {
 	if (!confirm("强制结束 Minecraft 服务端进程？未保存的数据可能丢失。")) return;
 	try {
@@ -2974,22 +4452,15 @@ async function resetPreference(source) {
 $("#reset-console-preference").addEventListener("click", () => resetPreference("console"));
 $("#reset-player-preference").addEventListener("click", () => resetPreference("player"));
 
-$("#validate-db").addEventListener("click", async () => {
-	try {
-		await post("/api/v1/database/validate");
-		notify("数据库验证任务已提交");
-	} catch (error) {
-		notify(error.message, true);
-	}
-});
+$("#validate-db").addEventListener("click", startDatabaseValidation);
 
 $("#settings-confirm-cancel").addEventListener("click", () => {
 	const dialog = $("#settings-confirm-dialog");
-	if (dialog.open) dialog.close("cancel");
+	closeDialog(dialog, "cancel");
 });
 $("#settings-confirm-save").addEventListener("click", () => {
 	const dialog = $("#settings-confirm-dialog");
-	if (dialog.open) dialog.close("confirm");
+	closeDialog(dialog, "confirm");
 });
 $("#settings-confirm-dialog").addEventListener("close", () => {
 	const resolver = settingsConfirmResolver;
@@ -3001,12 +4472,14 @@ $("#settings-confirm-dialog").addEventListener("close", () => {
 
 $("#settings-form").addEventListener("submit", async (event) => {
 	event.preventDefault();
-	const saveButton = $("#save-settings");
-	if (saveButton?.disabled) return;
-	const data = Object.fromEntries(new FormData(event.target).entries());
-	data.autoStartServer = event.target.elements.autoStartServer.checked;
-	data.trustedNetworkAdmin = event.target.elements.trustedNetworkAdmin.checked;
-	if (saveButton) saveButton.disabled = true;
+	const saveButtons = $$("#save-settings, #save-settings-network");
+	if (saveButtons.some((button) => button.disabled)) return;
+	const data = {};
+	for (const control of document.querySelectorAll('[form="settings-form"][name]')) {
+		if (control.disabled || control.readOnly) continue;
+		data[control.name] = control.type === "checkbox" ? control.checked : control.value;
+	}
+	saveButtons.forEach((button) => { button.disabled = true; });
 	try {
 		const validation = await post("/api/v1/config/validate", data);
 		if (!validation.valid) {
@@ -3041,14 +4514,14 @@ $("#settings-form").addEventListener("submit", async (event) => {
 		showSettingsSaveStatus(`保存失败：${error.message}`, true);
 		notify(error.message, true);
 	} finally {
-		if (saveButton) saveButton.disabled = false;
+		saveButtons.forEach((button) => { button.disabled = false; });
 	}
 });
-$("#settings-form").addEventListener("input", () => {
-	settingsDirty = true;
+document.addEventListener("input", (event) => {
+	if (event.target?.matches?.('[form="settings-form"]')) settingsDirty = true;
 });
-$("#settings-form").addEventListener("change", () => {
-	settingsDirty = true;
+document.addEventListener("change", (event) => {
+	if (event.target?.matches?.('[form="settings-form"]')) settingsDirty = true;
 });
 
 $("#save-minecraft-port").addEventListener("click", async () => {
@@ -3065,14 +4538,14 @@ $("#save-minecraft-port").addEventListener("click", async () => {
 	}
 	if (!confirm(
 		`将 Minecraft 服务端端口从 ${currentPort || "未知"} 修改为 ${port}。\n`
-		+ `保存前会备份：${lastPortStatus?.serverPropertiesPath || "server.properties"}\n确认继续？`,
+		+ `保存前会备份：${displayPath(lastPortStatus?.serverPropertiesPath || "server.properties")}\n确认继续？`,
 	)) {
 		return;
 	}
 	try {
 		const result = await post("/api/v1/ports/minecraft", { port });
 		showSettingsSaveStatus(
-			`Minecraft 服务端端口保存成功：${result.minecraftPort}。配置文件 ${result.path} 已备份。`,
+			`Minecraft 服务端端口保存成功：${result.minecraftPort}。配置文件 ${displayPath(result.path)} 已备份。`,
 			false,
 		);
 		notify("Minecraft 服务端端口保存成功", false);
@@ -3080,6 +4553,123 @@ $("#save-minecraft-port").addEventListener("click", async () => {
 		await loadStatus();
 	} catch (error) {
 		notify(error.message, true);
+	}
+});
+
+$("#minecraft-config-form").addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const form = event.currentTarget;
+	const button = $("#save-minecraft-config");
+	const previous = minecraftConfigSnapshot?.values || {};
+	const changes = {};
+	const displayChanges = [];
+	for (const control of [...form.elements]) {
+		if (!control.name || control.readOnly || control.disabled) continue;
+		const after = control.type === "checkbox" ? control.checked : control.value;
+		const before = previous[control.name];
+		const changed = control.type === "checkbox"
+			? Boolean(before) !== after
+			: String(before ?? "") !== String(after ?? "");
+		if (!changed) continue;
+		changes[control.name] = after;
+		displayChanges.push({ field: control.name, before, after });
+	}
+	if (!displayChanges.length) {
+		showPanelSaveStatus("#minecraft-config-status", "Minecraft 配置没有变化。", false);
+		notify("Minecraft 配置没有变化");
+		return;
+	}
+	const confirmed = await confirmImportantSettings({
+		changes: displayChanges,
+		warnings: [
+			"保存前会自动备份当前 server.properties。",
+			"大部分配置需要重启 Minecraft 后才生效。",
+		],
+		requiresServiceRestart: true,
+		requiresManagerRestart: false,
+		requiresRestart: false,
+		important: true,
+	});
+	if (!confirmed) {
+		showPanelSaveStatus("#minecraft-config-status", "已取消保存，server.properties 未修改。", false);
+		return;
+	}
+	if (button) button.disabled = true;
+	try {
+		const result = await post("/api/v1/minecraft/config", changes);
+		minecraftConfigSnapshot = result;
+		fillMinecraftConfigForm(result.values);
+		showPanelSaveStatus(
+			"#minecraft-config-status",
+			`已保存 ${result.updated?.length || 0} 项 Minecraft 配置并备份原文件；重启 Minecraft 后生效。`,
+			false,
+		);
+		notify("Minecraft 配置保存成功");
+		await loadPortStatus();
+	} catch (error) {
+		showPanelSaveStatus("#minecraft-config-status", `Minecraft 配置保存失败：${error.message}`, true);
+		notify(error.message, true);
+	} finally {
+		if (button) button.disabled = false;
+	}
+});
+
+$("#minecraft-startup-form").addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const form = event.currentTarget;
+	const button = $("#save-minecraft-startup");
+	const beforeJvm = String(minecraftStartupSnapshot?.extraJvmArgs || "").trim();
+	const beforeServer = String(minecraftStartupSnapshot?.extraServerArgs || "").trim();
+	const afterJvm = form.elements.extraJvmArgs.value.trim();
+	const afterServer = form.elements.extraServerArgs.value.trim();
+	const displayChanges = [];
+	if (beforeJvm !== afterJvm) {
+		displayChanges.push({ field: "extraJvmArgs", before: beforeJvm, after: afterJvm });
+	}
+	if (beforeServer !== afterServer) {
+		displayChanges.push({ field: "extraServerArgs", before: beforeServer, after: afterServer });
+	}
+	if (!displayChanges.length) {
+		showPanelSaveStatus("#minecraft-startup-status", "Minecraft 启动参数没有变化。", false);
+		notify("Minecraft 启动参数没有变化");
+		return;
+	}
+	const confirmed = await confirmImportantSettings({
+		changes: displayChanges,
+		warnings: [
+			"保存前会自动备份当前 MCDR config.yml。",
+			"启动参数修改后必须重启 MCDR 与 Minecraft 才会生效。",
+		],
+		requiresServiceRestart: true,
+		requiresManagerRestart: false,
+		requiresRestart: false,
+		important: true,
+	});
+	if (!confirmed) {
+		showPanelSaveStatus("#minecraft-startup-status", "已取消保存，启动参数未修改。", false);
+		return;
+	}
+	if (button) button.disabled = true;
+	try {
+		const result = await post("/api/v1/minecraft/startup", {
+			extraJvmArgs: afterJvm,
+			extraServerArgs: afterServer,
+		});
+		minecraftStartupSnapshot = result;
+		$("#minecraft-startup-command").textContent = result.commandDisplay || "（当前启动命令为空）";
+		form.elements.extraJvmArgs.value = result.extraJvmArgs || "";
+		form.elements.extraServerArgs.value = result.extraServerArgs || "";
+		showPanelSaveStatus(
+			"#minecraft-startup-status",
+			`Minecraft 启动参数保存成功；请重启 MCDR 与 Minecraft 后生效。`,
+			false,
+		);
+		notify("Minecraft 启动参数保存成功");
+	} catch (error) {
+		showPanelSaveStatus("#minecraft-startup-status", `Minecraft 启动参数保存失败：${error.message}`, true);
+		notify(error.message, true);
+	} finally {
+		if (button) button.disabled = false;
 	}
 });
 
@@ -3293,7 +4883,7 @@ $("#install-runtime").addEventListener("click", async () => {
 		notify("请填写运行时包路径", true);
 		return;
 	}
-	const backend = $("#settings-form").elements.runtimeBackend.value;
+	const backend = document.querySelector('[form="settings-form"][name="runtimeBackend"]')?.value || "BUNDLED_CPYTHON";
 	try {
 		await post("/api/v1/runtime/install", { path, backend });
 		notify("运行时包已安装");
@@ -3303,6 +4893,74 @@ $("#install-runtime").addEventListener("click", async () => {
 	}
 });
 
+$$("[data-settings-tab]").forEach((button) => {
+	button.addEventListener("click", () => setSettingsTab(button.dataset.settingsTab));
+});
+
+$("#theme-toggle")?.addEventListener("click", () => {
+	const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+	setTheme(current === "dark" ? "light" : "dark");
+});
+
+$$("[data-theme-choice]").forEach((button) => {
+	button.addEventListener("click", () => setTheme(button.dataset.themeChoice));
+});
+
+$("#reset-theme-system")?.addEventListener("click", () => {
+	setTheme("system");
+	notify("主题已恢复为跟随系统");
+});
+
+$("#reduce-motion-setting")?.addEventListener("change", (event) => {
+	const enabled = Boolean(event.target.checked);
+	try {
+		localStorage.setItem(motionStorageKey, String(enabled));
+	} catch {
+		// Preference still applies for this session.
+	}
+	setReduceMotion(enabled);
+});
+
+$("#overview-open-console")?.addEventListener("click", () => setActiveView("console"));
+$("#overview-open-settings")?.addEventListener("click", () => setActiveView("settings"));
+$("#overview-open-messages")?.addEventListener("click", () => setActiveView("messages"));
+$("#overview-create-backup")?.addEventListener("click", () => $("#create-backup")?.click());
+
+$("#settings-key-file")?.addEventListener("change", async (event) => {
+	const file = event.target.files?.[0];
+	if (!file) return;
+	try {
+		$("#settings-key-text").value = await file.text();
+		await previewSettingsPublicKey();
+	} catch (error) {
+		notify(`读取公钥文件失败：${error.message}`, true);
+	}
+});
+
+$("#settings-key-text")?.addEventListener("input", () => {
+	clearTimeout(settingsKeyPreviewTimer);
+	settingsKeyPreviewTimer = setTimeout(() => previewSettingsPublicKey(), 350);
+});
+
+$("#settings-key-user")?.addEventListener("change", () => {
+	if ($("#settings-key-text")?.value.trim()) previewSettingsPublicKey();
+});
+
+$("#settings-key-upload")?.addEventListener("click", uploadSettingsPublicKey);
+$("#copy-authorized-keys-path")?.addEventListener("click", () => {
+	copyTextValue($("#authorized-keys-path")?.textContent, "已复制合并公钥文件路径");
+});
+$("#copy-ssh-command")?.addEventListener("click", () => {
+	copyTextValue($("#ssh-tunnel-command")?.textContent, "已复制 SSH 隧道命令");
+});
+
+try {
+	activeSettingsTab = localStorage.getItem(settingsTabStorageKey) || "general";
+} catch {
+	activeSettingsTab = "general";
+}
+initAppearancePreferences();
+
 const requestedView = location.hash.replace(/^#/, "");
 if (requestedView && viewTitles[requestedView]) {
 	setActiveView(requestedView);
@@ -3310,11 +4968,14 @@ if (requestedView && viewTitles[requestedView]) {
 
 applyVersionPresentation();
 renderIcons();
+updateConsoleRouteHint();
 connectEvents();
 loadStatus();
 loadBackups();
 loadMessages();
 loadUpdateStatus();
+loadSystemInfo();
+loadIdentityStatus();
 setTimeout(openFirstRunGuide, 250);
 
 setInterval(renderConsoleStatus, 1000);

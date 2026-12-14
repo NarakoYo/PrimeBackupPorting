@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Exposes the versioned authenticated HTTP API, web UI assets, and security headers.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import com.google.gson.Gson;
@@ -74,6 +80,10 @@ final class ManagerHttpApi implements AutoCloseable {
 				sendUi(exchange, "login.js", "text/javascript; charset=utf-8");
 				return;
 			}
+			if (path.equals("/boot-theme.js")) {
+				sendUi(exchange, "boot-theme.js", "text/javascript; charset=utf-8");
+				return;
+			}
 			if (path.equals("/style.css")) {
 				sendUi(exchange, "style.css", "text/css; charset=utf-8");
 				return;
@@ -137,12 +147,24 @@ final class ManagerHttpApi implements AutoCloseable {
 				sendUi(exchange, "app.js", "text/javascript; charset=utf-8");
 				return;
 			}
+			if (path.equals("/api-client.js")) {
+				sendUi(exchange, "api-client.js", "text/javascript; charset=utf-8");
+				return;
+			}
 			if (path.equals("/lucide.min.js")) {
 				sendUi(exchange, "lucide.min.js", "text/javascript; charset=utf-8");
 				return;
 			}
 			if (path.equals("/api/v1/events") && events.isWebSocketRequest(exchange)) {
-				if (!authorized(exchange)) {
+				if (!auth.isAuthenticated(exchange)) {
+					sendJson(exchange, 401, Map.of("error", "unauthorized"));
+					return;
+				}
+				String ticket = query(exchange).get("ticket");
+				boolean accepted = ticket != null
+						? events.consumeTicket(ticket)
+						: tokenMatches(exchange.getRequestHeaders().getFirst("X-PrimeBackup-Token"));
+				if (!accepted) {
 					sendJson(exchange, 401, Map.of("error", "unauthorized"));
 					return;
 				}
@@ -178,6 +200,16 @@ final class ManagerHttpApi implements AutoCloseable {
 		String method = exchange.getRequestMethod();
 		switch (path) {
 			case "/api/v1/status" -> get(exchange, method, () -> service.status());
+			case "/api/v1/system/info" -> get(exchange, method, () -> systemInfo(exchange));
+			case "/api/v1/events/ticket" -> {
+				if (!requirePost(exchange, method)) {
+					return;
+				}
+				sendJson(exchange, 200, Map.of(
+						"ticket", events.issueTicket(),
+						"expiresInSeconds", 30
+				));
+			}
 			case "/api/v1/manager/shutdown" -> {
 				if (!requirePost(exchange, method)) {
 					return;
@@ -316,6 +348,23 @@ final class ManagerHttpApi implements AutoCloseable {
 				));
 			}
 			case "/api/v1/auth/users" -> get(exchange, method, this::authUsersPayload);
+			case "/api/v1/auth/public-keys/preview" -> {
+				if (!requirePost(exchange, method)) {
+					return;
+				}
+				Map<String, Object> body = readBody(exchange);
+				List<Map<String, Object>> keys = new ArrayList<>();
+				for (ManagerUsers.PublicKeyPreview preview
+						: service.users().previewPublicKeys(stringValue(body.get("keyText")))) {
+					Map<String, Object> item = new LinkedHashMap<>();
+					item.put("algorithm", preview.algorithm());
+					item.put("fingerprint", preview.fingerprint());
+					item.put("comment", preview.comment());
+					item.put("owner", preview.owner());
+					keys.add(item);
+				}
+				sendJson(exchange, 200, Map.of("keys", keys));
+			}
 			case "/api/v1/auth/settings" -> {
 				if (!requirePost(exchange, method)) {
 					return;
@@ -535,6 +584,61 @@ final class ManagerHttpApi implements AutoCloseable {
 				return service.process().logsPayload(source);
 			});
 			case "/api/v1/runtime" -> get(exchange, method, () -> service.runtime().status());
+			case "/api/v1/minecraft/config" -> {
+				if (method.equals("GET")) {
+					sendJson(exchange, 200, service.runtime().minecraftConfigSnapshot());
+				} else if (method.equals("POST")) {
+					Map<String, Object> body = readBody(exchange);
+					Map<String, Object> result = service.runtime().updateMinecraftConfig(body);
+					@SuppressWarnings("unchecked")
+					List<String> updated = (List<String>) result.get("updated");
+					service.publishMessage(
+							"config",
+							"warning",
+							"Minecraft 服务端配置已更新",
+							actorLabel(exchange) + " 更新了 " + updated.size() + " 项 server.properties 配置",
+							"修改已保存到当前实例的 server.properties 并自动备份原文件。部分配置需要重启 Minecraft 后生效。",
+							List.of(
+									Map.of("label", "配置文件", "value",
+											String.valueOf(result.get("propertiesPath"))),
+									Map.of("label", "更新项", "value", String.join(", ", updated)),
+									Map.of("label", "操作者", "value", actorLabel(exchange))
+							),
+							null
+					);
+					sendJson(exchange, 200, result);
+				} else {
+					methodNotAllowed(exchange);
+				}
+			}
+			case "/api/v1/minecraft/startup" -> {
+				if (method.equals("GET")) {
+					sendJson(exchange, 200, service.runtime().minecraftStartupSnapshot());
+				} else if (method.equals("POST")) {
+					Map<String, Object> body = readBody(exchange);
+					Map<String, Object> result = service.runtime().updateMinecraftStartup(body);
+					service.publishMessage(
+							"config",
+							"warning",
+							"Minecraft 启动参数已更新",
+							actorLabel(exchange) + " 更新了 MCDR start_command 的附加参数",
+							"MCDR 配置文件已自动备份并更新。请重启 MCDR 与 Minecraft 后使用新的启动参数。",
+							List.of(
+									Map.of("label", "MCDR 配置", "value",
+											String.valueOf(result.get("configPath"))),
+									Map.of("label", "附加 JVM 参数", "value",
+											String.valueOf(result.get("extraJvmArgs"))),
+									Map.of("label", "附加服务端参数", "value",
+											String.valueOf(result.get("extraServerArgs"))),
+									Map.of("label", "操作者", "value", actorLabel(exchange))
+							),
+							null
+					);
+					sendJson(exchange, 200, result);
+				} else {
+					methodNotAllowed(exchange);
+				}
+			}
 			case "/api/v1/ports" -> get(exchange, method, () -> service.runtime().portStatus(
 					port(),
 					service.bridge().healthy(),
@@ -622,6 +726,7 @@ final class ManagerHttpApi implements AutoCloseable {
 			case "/api/v1/backups/delete" -> proxyPost(exchange, method, "/api/v1/backups/delete");
 			case "/api/v1/pb/command" -> proxyPost(exchange, method, "/api/v1/pb/command");
 			case "/api/v1/database/overview" -> proxyGet(exchange, method, "/api/v1/database/overview");
+			case "/api/v1/database/validate/status" -> proxyGet(exchange, method, "/api/v1/database/validate/status");
 			case "/api/v1/database/validate" -> proxyPostDirect(exchange, method, "/api/v1/database/validate");
 			case "/api/v1/plugins" -> proxyGet(exchange, method, "/api/v1/plugins");
 			case "/api/v1/plugins/reload" -> proxyPostDirect(exchange, method, "/api/v1/plugins/reload");
@@ -649,6 +754,8 @@ final class ManagerHttpApi implements AutoCloseable {
 				}
 			}
 			case "/api/v1/mcdr/plugins" -> proxyGet(exchange, method, "/api/v1/mcdr/plugins");
+			case "/api/v1/mcdr/plugins/freeze" ->
+					proxyGet(exchange, method, "/api/v1/mcdr/plugins/freeze");
 			case "/api/v1/mcdr/plugins/action" ->
 					proxyPostDirect(exchange, method, "/api/v1/mcdr/plugins/action");
 			case "/api/v1/mcdr/plugins/catalogue" ->
@@ -764,6 +871,41 @@ final class ManagerHttpApi implements AutoCloseable {
 			}
 			output.put("user", user);
 		}
+		return output;
+	}
+
+	private Map<String, Object> systemInfo(HttpExchange exchange) {
+		Map<String, Object> output = new LinkedHashMap<>();
+		String hostname;
+		try {
+			hostname = java.net.InetAddress.getLocalHost().getHostName();
+		} catch (Exception e) {
+			hostname = "unknown";
+		}
+		output.put("hostname", hostname);
+		output.put("osName", System.getProperty("os.name", "unknown"));
+		output.put("osVersion", System.getProperty("os.version", ""));
+		output.put("osArch", System.getProperty("os.arch", ""));
+		output.put("javaVersion", System.getProperty("java.version", ""));
+		output.put("javaVendor", System.getProperty("java.vendor", ""));
+		output.put("processors", Runtime.getRuntime().availableProcessors());
+		output.put("maxMemoryMb", Runtime.getRuntime().maxMemory() / (1024L * 1024L));
+		output.put("version", ManagerMain.VERSION);
+		output.put("host", service.config().host());
+		output.put("port", port());
+		output.put("publicUrl", service.config().publicUrl());
+		output.put("mode", service.config().mode().name());
+		output.put("effectiveMode", service.config().attachedBootstrap()
+				? "ATTACHED_BOOTSTRAP"
+				: service.config().mode().name());
+		output.put("attachedBootstrap", service.config().attachedBootstrap());
+		output.put("localAccess", auth.isLocal(exchange));
+		output.put("remoteAddress", exchange.getRemoteAddress() != null
+				&& exchange.getRemoteAddress().getAddress() != null
+				? exchange.getRemoteAddress().getAddress().getHostAddress()
+				: "unknown");
+		output.put("serverDirectory", service.config().serverDirectory().toString());
+		output.put("workspaceDirectory", service.config().workspaceDirectory().toString());
 		return output;
 	}
 
@@ -1278,10 +1420,10 @@ final class ManagerHttpApi implements AutoCloseable {
 		if (!auth.isAuthenticated(exchange)) {
 			return false;
 		}
-		String supplied = exchange.getRequestHeaders().getFirst("X-PrimeBackup-Token");
-		if (supplied == null) {
-			supplied = query(exchange).get("token");
-		}
+		return tokenMatches(exchange.getRequestHeaders().getFirst("X-PrimeBackup-Token"));
+	}
+
+	private boolean tokenMatches(String supplied) {
 		return supplied != null && MessageDigest.isEqual(
 				supplied.getBytes(StandardCharsets.UTF_8),
 				service.config().token().getBytes(StandardCharsets.UTF_8)
@@ -1356,9 +1498,15 @@ final class ManagerHttpApi implements AutoCloseable {
 			headers.set("Expires", "0");
 			headers.set("X-Content-Type-Options", "nosniff");
 			headers.set("X-Frame-Options", "DENY");
+			headers.set("Referrer-Policy", "no-referrer");
+			headers.set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+			headers.set("Cross-Origin-Resource-Policy", "same-origin");
+			headers.set("Cross-Origin-Opener-Policy", "same-origin");
+			headers.set("X-Permitted-Cross-Domain-Policies", "none");
 			headers.set("Content-Security-Policy",
 					"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-							+ "connect-src 'self' ws: wss:; frame-ancestors 'none'");
+							+ "connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; "
+							+ "form-action 'self'; frame-ancestors 'none'");
 			exchange.sendResponseHeaders(200, bytes.length);
 			try (OutputStream output = exchange.getResponseBody()) {
 				output.write(bytes);
@@ -1366,14 +1514,20 @@ final class ManagerHttpApi implements AutoCloseable {
 		}
 	}
 
-	private static void sendJson(HttpExchange exchange, int status, Object payload) throws IOException {
+	private void sendJson(HttpExchange exchange, int status, Object payload) throws IOException {
 		sendRawJson(exchange, status, GSON.toJson(payload));
 	}
 
-	private static void sendRawJson(HttpExchange exchange, int status, String json) throws IOException {
-		byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+	private void sendRawJson(HttpExchange exchange, int status, String json) throws IOException {
+		String sanitized = PathPrivacy.sanitizeJson(json, service.config());
+		byte[] bytes = sanitized.getBytes(StandardCharsets.UTF_8);
 		exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
-		exchange.getResponseHeaders().set("Cache-Control", "no-store");
+		exchange.getResponseHeaders().set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+		exchange.getResponseHeaders().set("X-Frame-Options", "DENY");
+		exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+		exchange.getResponseHeaders().set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+		exchange.getResponseHeaders().set("X-Permitted-Cross-Domain-Policies", "none");
 		exchange.sendResponseHeaders(status, bytes.length);
 		try (OutputStream output = exchange.getResponseBody()) {
 			output.write(bytes);

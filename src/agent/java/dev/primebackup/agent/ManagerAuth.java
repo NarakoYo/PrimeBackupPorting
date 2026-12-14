@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Handles loopback trust checks, remote password sessions, throttling, and session revocation.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import com.sun.net.httpserver.HttpExchange;
@@ -7,6 +13,7 @@ import java.net.InetSocketAddress;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -36,7 +43,49 @@ final class ManagerAuth {
 		return !proxied
 				&& remote != null
 				&& remote.getAddress() != null
-				&& remote.getAddress().isLoopbackAddress();
+				&& remote.getAddress().isLoopbackAddress()
+				&& isLoopbackHost(exchange);
+	}
+
+	private static boolean isLoopbackHost(HttpExchange exchange) {
+		String header = exchange.getRequestHeaders().getFirst("Host");
+		if (header == null || header.isBlank()) {
+			return false;
+		}
+		String host = header.trim().toLowerCase(Locale.ROOT);
+		if (host.startsWith("[")) {
+			int end = host.indexOf(']');
+			return end > 1 && host.substring(1, end).equals("::1");
+		}
+		int colon = host.indexOf(':');
+		if (colon >= 0) {
+			if (host.indexOf(':', colon + 1) >= 0) {
+				return false;
+			}
+			host = host.substring(0, colon);
+		}
+		if (host.equals("localhost")) {
+			return true;
+		}
+		String[] parts = host.split("\\.", -1);
+		if (parts.length != 4 || !parts[0].equals("127")) {
+			return false;
+		}
+		for (String part : parts) {
+			if (part.isEmpty() || part.length() > 3) {
+				return false;
+			}
+			int octet;
+			try {
+				octet = Integer.parseInt(part);
+			} catch (NumberFormatException e) {
+				return false;
+			}
+			if (octet < 0 || octet > 255) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	boolean isAuthenticated(HttpExchange exchange) {

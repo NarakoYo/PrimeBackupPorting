@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Serves authenticated browser event channels and single-use WebSocket connection tickets.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import com.sun.net.httpserver.Headers;
@@ -8,13 +14,62 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.util.Base64;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 final class EventHub {
 	private static final String WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+	private static final long TICKET_TTL_MILLIS = 30_000L;
+	private static final int MAX_PENDING_TICKETS = 256;
+	private static final SecureRandom RANDOM = new SecureRandom();
+	private final ManagerConfig config;
 	private final Set<Client> clients = ConcurrentHashMap.newKeySet();
+	private final Map<String, Long> tickets = new LinkedHashMap<>();
+
+	EventHub() {
+		this(null);
+	}
+
+	EventHub(ManagerConfig config) {
+		this.config = config;
+	}
+
+	synchronized String issueTicket() {
+		long now = System.currentTimeMillis();
+		purgeExpiredTickets(now);
+		while (tickets.size() >= MAX_PENDING_TICKETS) {
+			Iterator<String> iterator = tickets.keySet().iterator();
+			if (!iterator.hasNext()) {
+				break;
+			}
+			iterator.next();
+			iterator.remove();
+		}
+		byte[] random = new byte[24];
+		RANDOM.nextBytes(random);
+		String ticket = Base64.getUrlEncoder().withoutPadding().encodeToString(random);
+		tickets.put(ticket, now + TICKET_TTL_MILLIS);
+		return ticket;
+	}
+
+	synchronized boolean consumeTicket(String ticket) {
+		if (ticket == null || ticket.isBlank()) {
+			return false;
+		}
+		long now = System.currentTimeMillis();
+		purgeExpiredTickets(now);
+		Long expiresAt = tickets.remove(ticket);
+		return expiresAt != null && expiresAt >= now;
+	}
+
+	private void purgeExpiredTickets(long now) {
+		tickets.entrySet().removeIf(entry -> entry.getValue() < now);
+	}
 
 	boolean isWebSocketRequest(HttpExchange exchange) {
 		return "websocket".equalsIgnoreCase(exchange.getRequestHeaders().getFirst("Upgrade"));
@@ -83,8 +138,9 @@ final class EventHub {
 	}
 
 	void broadcast(String json) {
+		String safeJson = PathPrivacy.sanitizeJson(json, config);
 		for (Client client : clients) {
-			if (!send(client, json)) {
+			if (!send(client, safeJson)) {
 				clients.remove(client);
 			}
 		}

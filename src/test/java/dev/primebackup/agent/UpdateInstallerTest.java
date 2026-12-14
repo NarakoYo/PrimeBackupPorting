@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Automated regression tests for the corresponding PrimeBackup Porting component.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import com.sun.net.httpserver.HttpServer;

@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Loads, validates, migrates, and persists isolated manager configuration.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import java.io.IOException;
@@ -364,7 +370,7 @@ final class ManagerConfig {
 				} else {
 					proposedServerDirectory = Path.of(value).toAbsolutePath().normalize();
 					if (!Files.isDirectory(proposedServerDirectory)) {
-						errors.add("服务器目录不存在或不是文件夹：" + proposedServerDirectory);
+						errors.add("服务器目录不存在或不是文件夹");
 					}
 					if (proposedWorkspace != null
 							&& proposedWorkspace.equals(proposedServerDirectory)) {
@@ -384,9 +390,12 @@ final class ManagerConfig {
 				if (value == null || value.isBlank()) {
 					proposedServerJar = null;
 				} else {
-					proposedServerJar = Path.of(value).toAbsolutePath().normalize();
+					Path configured = Path.of(value.trim());
+					proposedServerJar = (configured.isAbsolute()
+							? configured
+							: proposedServerDirectory.resolve(configured)).toAbsolutePath().normalize();
 					if (!Files.isRegularFile(proposedServerJar)) {
-						errors.add("服务器 JAR 不存在：" + proposedServerJar);
+						errors.add("服务器 JAR 不存在：" + proposedServerJar.getFileName());
 					} else if (!proposedServerJar.getFileName().toString().toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
 						errors.add("服务器 JAR 必须是 .jar 文件");
 					}
@@ -556,7 +565,15 @@ final class ManagerConfig {
 			serverDirectory = path(changes.get("serverDirectory"), serverDirectory);
 		}
 		if (changes.containsKey("serverJar")) {
-			serverJar = path(changes.get("serverJar"), serverJar);
+			String value = changes.get("serverJar");
+			if (value == null || value.isBlank()) {
+				serverJar = null;
+			} else {
+				Path configured = Path.of(value.trim());
+				serverJar = (configured.isAbsolute() ? configured : serverDirectory.resolve(configured))
+						.toAbsolutePath()
+						.normalize();
+			}
 		}
 		if (changes.containsKey("pythonCommand")) {
 			pythonCommand = changes.get("pythonCommand");

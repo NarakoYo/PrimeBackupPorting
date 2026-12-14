@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Fabric mod entrypoint that registers lifecycle hooks and reports the loaded version.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.porting;
 
 import net.fabricmc.api.ModInitializer;

@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Defines managed and attached operating modes.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 enum RunMode {

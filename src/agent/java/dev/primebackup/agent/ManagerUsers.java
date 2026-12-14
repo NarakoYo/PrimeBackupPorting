@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Manages salted password hashes, remote accounts, OpenSSH public keys, and authorized_keys export.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import com.google.gson.Gson;
@@ -169,23 +175,7 @@ final class ManagerUsers {
 			String keyText
 	) throws IOException {
 		User user = requireUser(username);
-		if (keyText == null || keyText.isBlank()) {
-			throw new IllegalArgumentException("请上传或粘贴 SSH 公钥");
-		}
-		List<String> keyLines = new ArrayList<>();
-		for (String line : keyText.replace("\r\n", "\n").replace('\r', '\n').split("\n")) {
-			String trimmed = line.trim();
-			if (trimmed.isEmpty() || trimmed.startsWith("#")) {
-				continue;
-			}
-			keyLines.add(trimmed);
-			if (keyLines.size() > MAX_PUBLIC_KEYS_PER_UPLOAD) {
-				throw new IllegalArgumentException("一次最多上传 " + MAX_PUBLIC_KEYS_PER_UPLOAD + " 个 SSH 公钥");
-			}
-		}
-		if (keyLines.isEmpty()) {
-			throw new IllegalArgumentException("请上传或粘贴 SSH 公钥");
-		}
+		List<String> keyLines = extractPublicKeyLines(keyText);
 
 		String cleanLabel = cleanOptionalText(label, 80);
 		for (String line : keyLines) {
@@ -216,6 +206,48 @@ final class ManagerUsers {
 		saveUnlocked();
 		exportAuthorizedKeysUnlocked();
 		return view(user);
+	}
+
+	synchronized List<PublicKeyPreview> previewPublicKeys(String keyText) {
+		List<PublicKeyPreview> previews = new ArrayList<>();
+		for (String line : extractPublicKeyLines(keyText)) {
+			ParsedPublicKey parsed = parsePublicKeyLine(line);
+			String owner = null;
+			for (User user : state.users) {
+				if (containsFingerprint(user, parsed.fingerprint)) {
+					owner = user.username;
+					break;
+				}
+			}
+			previews.add(new PublicKeyPreview(
+					parsed.algorithm,
+					parsed.fingerprint,
+					parsed.comment,
+					owner
+			));
+		}
+		return previews;
+	}
+
+	private static List<String> extractPublicKeyLines(String keyText) {
+		if (keyText == null || keyText.isBlank()) {
+			throw new IllegalArgumentException("请上传或粘贴 SSH 公钥");
+		}
+		List<String> keyLines = new ArrayList<>();
+		for (String line : keyText.replace("\r\n", "\n").replace('\r', '\n').split("\n")) {
+			String trimmed = line.trim();
+			if (trimmed.isEmpty() || trimmed.startsWith("#")) {
+				continue;
+			}
+			keyLines.add(trimmed);
+			if (keyLines.size() > MAX_PUBLIC_KEYS_PER_UPLOAD) {
+				throw new IllegalArgumentException("一次最多上传 " + MAX_PUBLIC_KEYS_PER_UPLOAD + " 个 SSH 公钥");
+			}
+		}
+		if (keyLines.isEmpty()) {
+			throw new IllegalArgumentException("请上传或粘贴 SSH 公钥");
+		}
+		return keyLines;
 	}
 
 	synchronized UserSummary removePublicKey(String username, String keyId) throws IOException {
@@ -518,6 +550,9 @@ final class ManagerUsers {
 	}
 
 	private void exportAuthorizedKeysUnlocked() throws IOException {
+		if (Files.isSymbolicLink(authorizedKeysPath)) {
+			throw new IOException("Refusing to overwrite symbolic link authorized_keys");
+		}
 		Path parent = authorizedKeysPath.getParent();
 		if (parent != null) {
 			Files.createDirectories(parent);
@@ -572,6 +607,14 @@ final class ManagerUsers {
 			String base64Blob,
 			String comment,
 			String fingerprint
+	) {
+	}
+
+	record PublicKeyPreview(
+			String algorithm,
+			String fingerprint,
+			String comment,
+			String owner
 	) {
 	}
 

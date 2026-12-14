@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Calls the authenticated local MCDR Bridge HTTP API from the isolated manager.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import com.google.gson.Gson;

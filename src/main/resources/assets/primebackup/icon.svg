@@ -1,12 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="PrimeBackup">
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="#10251f"/>
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="none" stroke="#31584d" stroke-width="12"/>
-  <path d="M104 306 256 396 408 306V352L256 442 104 352Z" fill="#1a5e50"/>
-  <path d="M104 276 256 366 408 276V304L256 394 104 324Z" fill="#287f6b"/>
-  <path d="M256 86 408 170 256 254 104 170Z" fill="#58bea2"/>
-  <path d="M256 86 104 170 256 254Z" fill="#86e4c9"/>
-  <path d="M256 126 356 177 256 228 156 177Z" fill="#10251f"/>
-  <path d="M256 143 189 177 256 211Z" fill="#f8cb74"/>
-  <path d="M256 143 323 177 256 211Z" fill="#e9a63c"/>
-  <path d="M104 276 256 366V394L104 304Z" fill="#49ad93"/>
+  <rect x="148" y="124" width="216" height="68" rx="34" fill="#9bdcff"/>
+  <rect x="112" y="222" width="288" height="68" rx="34" fill="#4eb2f3"/>
+  <rect x="148" y="320" width="216" height="68" rx="34" fill="#2285cc"/>
 </svg>

@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Safely inspects existing server launch scripts to recover original Java arguments.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import java.io.IOException;

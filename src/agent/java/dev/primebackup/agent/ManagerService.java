@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Coordinates managed and attached lifecycle, heartbeat state, backups, updates, and safe shutdown.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import java.io.IOException;
@@ -34,6 +40,7 @@ final class ManagerService implements AutoCloseable {
 	private volatile String lastStartupError;
 	private volatile long lastStopMessageAt;
 	private volatile boolean shuttingDown;
+	private volatile String shutdownError;
 
 	ManagerService(ManagerConfig config, EventHub events) throws IOException {
 		this.config = config;
@@ -219,21 +226,29 @@ final class ManagerService implements AutoCloseable {
 				return error("lifecycle_busy", "另一个服务生命周期操作正在执行，请稍后再关闭管理服务");
 			}
 			shuttingDown = true;
+			shutdownError = null;
 		}
 		Thread.ofPlatform()
 				.name("primebackup-manager-shutdown-request")
 				.daemon(true)
 				.start(() -> {
 					try {
-						if (process.state() != ProcessSupervisor.State.STOPPED) {
-							process.stopAllForUpdate(60);
+						boolean alreadyClean = process.state() == ProcessSupervisor.State.STOPPED
+								&& !(process.status().get("orphanProcesses") instanceof Number orphan
+								&& orphan.intValue() > 0);
+						boolean stopped = alreadyClean || process.stopAllForUpdate(60);
+						if (!stopped) {
+							failManagerShutdown(
+									"Minecraft 或 MCDR 未能完全退出，管理服务保持运行。请查看控制台后重试关闭。"
+							);
+							return;
 						}
 					} catch (Exception e) {
-						lastStartupError = rootMessage(e);
-					} finally {
-						markOffline();
-						ManagerMain.requestShutdown();
+						failManagerShutdown("关闭管理服务失败：" + rootMessage(e));
+						return;
 					}
+					markOffline();
+					ManagerMain.requestShutdown();
 				});
 		Map<String, Object> output = new LinkedHashMap<>();
 		output.put("accepted", true);
@@ -241,6 +256,21 @@ final class ManagerService implements AutoCloseable {
 				? "正在安全停止 Minecraft 与 MCDR，并关闭管理服务"
 				: "正在关闭管理服务");
 		return output;
+	}
+
+	private void failManagerShutdown(String message) {
+		shutdownError = message;
+		lastStartupError = message;
+		shuttingDown = false;
+		publishMessage(
+				"system",
+				"error",
+				"管理服务未能安全关闭",
+				message,
+				"为避免留下无人管理的 Minecraft 或 MCDR 进程，管理后台已保持运行。请检查进程状态后重试关闭。",
+				List.of(Map.of("label", "错误", "value", message)),
+				null
+		);
 	}
 
 	private void publishUpdateDownloadedMessage(Map<String, Object> pending) {
@@ -337,6 +367,8 @@ final class ManagerService implements AutoCloseable {
 		output.put("autoSaveSuspended", autoSaveSuspended);
 		output.put("lastAttachedResult", lastAttachedResult);
 		output.put("lastStartupError", lastStartupError);
+		output.put("managerShuttingDown", shuttingDown);
+		output.put("shutdownError", shutdownError);
 		output.put("unreadMessages", messages.unreadCount());
 		return output;
 	}

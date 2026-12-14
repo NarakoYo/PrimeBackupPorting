@@ -1,4 +1,9 @@
 <!doctype html>
+<!--
+ * PrimeBackup Porting - Authenticated management dashboard shell and accessible dialogs.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+-->
 <html lang="zh-CN">
 <head>
 	<meta charset="utf-8">
@@ -12,6 +17,7 @@
 	<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
 	<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
 	<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+	<script src="/boot-theme.js?v=__PRIME_BACKUP_VERSION__"></script>
 	<link rel="stylesheet" href="/style.css?v=__PRIME_BACKUP_VERSION__">
 </head>
 <body>
@@ -26,41 +32,52 @@
 				</div>
 			</div>
 			<nav class="nav" aria-label="主导航">
-				<button class="nav-item active" data-view="overview">
-					<i data-lucide="layout-dashboard"></i><span>概览</span>
-				</button>
-				<button class="nav-item" data-view="messages">
-					<i data-lucide="mail"></i><span>消息</span>
-					<span class="nav-badge hidden" id="message-unread-badge">0</span>
-				</button>
-				<button class="nav-item" data-view="backups">
-					<i data-lucide="archive-restore"></i><span>备份</span>
-				</button>
-				<button class="nav-item" data-view="players">
-					<i data-lucide="users"></i><span>玩家</span>
-				</button>
-				<button class="nav-item" data-view="permissions">
-					<i data-lucide="shield-check"></i><span>权限</span>
-				</button>
-				<button class="nav-item" data-view="console">
-					<i data-lucide="terminal"></i><span>控制台</span>
-				</button>
-				<button class="nav-item" data-view="audit">
-					<i data-lucide="scroll-text"></i><span>命令审计</span>
-				</button>
-				<button class="nav-item" data-view="plugins">
-					<i data-lucide="blocks"></i><span>MCDR 插件</span>
-				</button>
-				<button class="nav-item" data-view="mods">
-					<i data-lucide="package"></i><span>Fabric Mod</span>
-				</button>
-				<button class="nav-item" data-view="database">
-					<i data-lucide="database"></i><span>数据库</span>
-				</button>
-				<button class="nav-item" data-view="settings">
-					<i data-lucide="settings"></i><span>设置</span>
-				</button>
+				<div class="nav-group">
+					<span class="nav-group-label">工作台</span>
+					<button class="nav-item active" data-view="overview">
+						<i data-lucide="layout-dashboard"></i><span>概览</span>
+					</button>
+					<button class="nav-item" data-view="messages">
+						<i data-lucide="mail"></i><span>消息</span>
+						<span class="nav-badge hidden" id="message-unread-badge">0</span>
+					</button>
+					<button class="nav-item" data-view="console">
+						<i data-lucide="terminal"></i><span>控制台</span>
+					</button>
+				</div>
+				<div class="nav-group">
+					<span class="nav-group-label">备份与数据</span>
+					<button class="nav-item" data-view="backups">
+						<i data-lucide="archive-restore"></i><span>备份</span>
+					</button>
+					<button class="nav-item" data-view="database">
+						<i data-lucide="database"></i><span>数据库</span>
+					</button>
+				</div>
+				<div class="nav-group">
+					<span class="nav-group-label">游戏与权限</span>
+					<button class="nav-item" data-view="players">
+						<i data-lucide="users"></i><span>玩家</span>
+					</button>
+					<button class="nav-item" data-view="permissions">
+						<i data-lucide="shield-check"></i><span>权限</span>
+					</button>
+					<button class="nav-item" data-view="plugins">
+						<i data-lucide="blocks"></i><span>MCDR 插件</span>
+					</button>
+					<button class="nav-item" data-view="mods">
+						<i data-lucide="package"></i><span>Fabric Mod</span>
+					</button>
+					<button class="nav-item" data-view="audit">
+						<i data-lucide="scroll-text"></i><span>命令审计</span>
+					</button>
+				</div>
 			</nav>
+			<div class="sidebar-settings">
+				<button class="nav-item nav-settings-item" data-view="settings">
+					<i data-lucide="settings"></i><span>系统设置</span>
+				</button>
+			</div>
 			<div class="sidebar-foot">
 				<div class="sidebar-connection">
 					<span class="status-dot" id="bridge-dot"></span>
@@ -80,6 +97,9 @@
 					<h1 id="view-title">运行概览</h1>
 				</div>
 				<div class="server-actions">
+					<button class="icon-button theme-toggle-button" id="theme-toggle" type="button" title="切换明暗主题" aria-label="切换明暗主题">
+						<i data-lucide="moon"></i>
+					</button>
 					<a class="icon-button repo-button" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer" title="打开 GitHub 仓库" aria-label="打开 GitHub 仓库">
 						<i data-lucide="github"></i>
 					</a>
@@ -106,17 +126,17 @@
 							<button class="service-menu-item danger" id="service-toggle-mcdr" type="button" role="menuitem">
 								<i data-lucide="power"></i><span id="service-toggle-mcdr-label">关闭 MCDR 与 Minecraft</span>
 							</button>
-							<button class="service-menu-item danger" id="shutdown-manager" type="button" role="menuitem">
-								<i data-lucide="power-off"></i><span>关闭管理服务</span>
-							</button>
 						</div>
 					</div>
+					<button class="button danger manager-shutdown-button" id="shutdown-manager" type="button" title="安全停止 Minecraft 与 MCDR 后关闭管理后台">
+						<i data-lucide="power-off"></i><span>关闭管理后台</span>
+					</button>
 				</div>
 			</header>
 
 			<div class="prerelease-banner hidden" id="prerelease-banner" role="status">
 				<i data-lucide="triangle-alert"></i>
-				<strong id="prerelease-title">ALPHA 测试版</strong>
+				<strong id="prerelease-title">早期测试版</strong>
 				<span id="prerelease-text">当前为预发布测试版本，功能与数据格式可能继续调整，请先备份。</span>
 			</div>
 			<div class="pending-update-banner hidden" id="pending-update-banner" role="status">
@@ -142,6 +162,29 @@
 			<div id="notice" class="notice hidden" role="status"></div>
 
 			<section class="view active" data-panel="overview">
+				<section class="overview-banner panel">
+					<div class="overview-banner-copy">
+						<p class="eyebrow">当前实例</p>
+						<h2 id="overview-instance-name">Minecraft Server</h2>
+						<p id="overview-summary">正在读取实例状态...</p>
+						<div class="overview-pills">
+							<span class="tag" id="overview-version-pill">v__PRIME_BACKUP_VERSION__</span>
+							<span class="tag" id="overview-mode-pill">-</span>
+							<span class="tag" id="overview-request-pill">-</span>
+						</div>
+					</div>
+					<div class="overview-actions">
+						<button class="button primary" id="overview-open-console" type="button">
+							<i data-lucide="terminal"></i>打开控制台
+						</button>
+						<button class="button secondary" id="overview-create-backup" type="button">
+							<i data-lucide="archive"></i>立即备份
+						</button>
+						<button class="button secondary" id="overview-open-settings" type="button">
+							<i data-lucide="sliders-horizontal"></i>实例设置
+						</button>
+					</div>
+				</section>
 				<div class="metrics">
 					<div class="metric">
 						<span>服务器</span>
@@ -165,6 +208,49 @@
 					</div>
 				</div>
 
+				<div class="overview-grid overview-grid-top">
+					<section class="panel">
+						<div class="panel-head">
+							<div>
+								<h2>运行状态</h2>
+								<p>MCDR、Minecraft 与 Fabric 心跳</p>
+							</div>
+						</div>
+						<div class="overview-state-grid">
+							<div class="overview-state-card">
+								<span class="status-dot" id="overview-mcdr-dot"></span>
+								<div><small>MCDR 管理进程</small><strong id="overview-mcdr-state">-</strong></div>
+							</div>
+							<div class="overview-state-card">
+								<span class="status-dot" id="overview-minecraft-dot"></span>
+								<div><small>Minecraft 服务端</small><strong id="overview-minecraft-state">-</strong></div>
+							</div>
+							<div class="overview-state-card">
+								<span class="status-dot" id="overview-bridge-dot"></span>
+								<div><small>Fabric 心跳</small><strong id="overview-bridge-state">-</strong></div>
+							</div>
+							<div class="overview-state-card">
+								<span class="state-icon"><i data-lucide="timer"></i></span>
+								<div><small>运行时长</small><strong id="overview-uptime">-</strong></div>
+							</div>
+						</div>
+					</section>
+					<section class="panel">
+						<div class="panel-head">
+							<div>
+								<h2>当前身份与本机</h2>
+								<p>访问权限、会话与运行环境</p>
+							</div>
+						</div>
+						<dl class="detail-list">
+							<div><dt>当前身份</dt><dd id="overview-identity-name">-</dd></div>
+							<div><dt>访问方式</dt><dd id="overview-identity-mode">-</dd></div>
+							<div><dt>会话状态</dt><dd id="overview-identity-detail">-</dd></div>
+							<div><dt>本机环境</dt><dd id="overview-system-info">-</dd></div>
+						</dl>
+					</section>
+				</div>
+
 				<div class="overview-grid">
 					<section class="panel">
 						<div class="panel-head">
@@ -184,15 +270,29 @@
 					<section class="panel">
 						<div class="panel-head">
 							<div>
-								<h2>最近活动</h2>
-								<p>服务端和备份任务的最新状态</p>
+								<h2>最近消息</h2>
+								<p>未读 <span id="overview-unread-count">0</span> 条 · 点击可查看详情</p>
 							</div>
+							<button class="button secondary" id="overview-open-messages" type="button">
+								<i data-lucide="mail"></i>全部消息
+							</button>
 						</div>
-						<ol class="activity-list" id="activity-list">
-							<li class="empty">暂无活动</li>
-						</ol>
+						<div class="overview-message-list" id="overview-message-list">
+							<div class="empty">正在读取消息</div>
+						</div>
 					</section>
 				</div>
+				<section class="panel">
+					<div class="panel-head">
+						<div>
+							<h2>最近活动</h2>
+							<p>服务端和备份任务的最新状态</p>
+						</div>
+					</div>
+					<ol class="activity-list" id="activity-list">
+						<div class="empty">暂无活动</div>
+					</ol>
+				</section>
 			</section>
 
 			<section class="view" data-panel="messages">
@@ -292,7 +392,22 @@
 						<div><small>最近同步</small><strong id="console-last-update">-</strong></div>
 					</div>
 				</div>
-				<div class="command-catalog" id="command-catalog"></div>
+				<div class="command-catalog-shell">
+					<div class="command-catalog-toolbar">
+						<label class="command-search">
+							<i data-lucide="search"></i>
+							<input id="command-catalog-search" type="search" placeholder="搜索命令、功能或插件" autocomplete="off" aria-label="搜索命令">
+						</label>
+						<select id="command-catalog-filter" aria-label="命令来源">
+							<option value="all">全部来源</option>
+						</select>
+						<button class="button secondary icon-button" id="refresh-command-catalog" type="button" title="刷新命令列表" aria-label="刷新命令列表">
+							<i data-lucide="refresh-cw"></i>
+						</button>
+						<span class="command-catalog-count" id="command-catalog-count">0 条命令</span>
+					</div>
+					<div class="command-catalog" id="command-catalog"></div>
+				</div>
 				<div class="rcon-panel" id="rcon-panel">
 					<div>
 						<strong>RCON</strong>
@@ -316,13 +431,14 @@
 				</div>
 				<div class="console" id="console-output" aria-live="polite"></div>
 				<form class="console-input" id="console-form">
-					<select id="command-kind" aria-label="命令类型">
-						<option value="server">Minecraft 控制台</option>
-						<option value="mcdr">MCDR 控制台命令</option>
-						<option value="mcdr-player">MCDR 玩家身份</option>
-					</select>
+					<div class="console-route" id="command-route-hint" data-destination="auto" aria-live="polite">
+						<i data-lucide="route"></i><span>自动识别</span>
+					</div>
+					<input id="console-command" list="command-suggestions" autocomplete="off" spellcheck="false" placeholder="!! 开头由 MCDR 执行，其余发送到 Minecraft">
+					<button class="button secondary console-player-toggle" id="command-player-toggle" type="button" aria-pressed="false" title="以指定玩家身份执行 MCDR 命令">
+						<i data-lucide="user-round"></i><span>玩家身份</span>
+					</button>
 					<input id="command-player" autocomplete="off" spellcheck="false" placeholder="玩家 ID" hidden>
-					<input id="console-command" list="command-suggestions" autocomplete="off" spellcheck="false" placeholder="输入服务器或 MCDR 命令">
 					<button class="button primary" type="submit">发送</button>
 				</form>
 				<datalist id="command-suggestions"></datalist>
@@ -490,8 +606,12 @@
 						<button class="button secondary" id="reload-all-plugins">
 							<i data-lucide="rotate-ccw"></i>重载全部
 						</button>
+						<button class="button secondary" id="copy-plugin-freeze">
+							<i data-lucide="clipboard-copy"></i>复制冻结清单
+						</button>
 					</div>
 				</div>
+				<div class="field-note plugin-action-feedback hidden" id="plugin-action-feedback" role="status"></div>
 				<section class="plugin-catalogue-panel" aria-labelledby="plugin-catalogue-heading">
 					<div class="plugin-catalogue-head">
 						<div>
@@ -555,264 +675,649 @@
 						<i data-lucide="shield-check"></i>验证备份
 					</button>
 				</div>
+				<div class="database-action-feedback hidden" id="database-action-feedback" role="status" aria-live="polite"></div>
 				<div class="metrics compact" id="database-metrics"></div>
 			</section>
 
-			<section class="view" data-panel="settings">
-				<div class="section-toolbar">
+						<section class="view" data-panel="settings">
+				<div class="section-toolbar settings-header">
 					<div>
-						<h2>服务设置</h2>
-						<p>修改运行模式、运行时和服务器路径</p>
+						<h2>系统设置</h2>
+						<p>按类别管理实例、Minecraft 服务端、网络、外观、账号、MCDR 与维护选项</p>
+					</div>
+					<div class="settings-quick-info">
+						<span class="tag" id="settings-header-version">v__PRIME_BACKUP_VERSION__</span>
+						<span class="tag" id="settings-header-identity">-</span>
 					</div>
 				</div>
-				<form class="settings-form" id="settings-form">
-					<div class="settings-save-status full-span hidden" id="settings-save-status" role="status"></div>
-					<label>实例名称
-						<input name="instanceName" placeholder="用于区分同一台电脑上的多个 Minecraft 服务器">
-					</label>
-					<label>运行模式
-						<select name="mode">
-							<option value="MANAGED">托管模式（MCDR 启动服务器）</option>
-							<option value="ATTACHED">旁挂模式（现有方式启动服务器）</option>
-						</select>
-					</label>
-					<label>Python 运行时
-						<select name="runtimeBackend">
-							<option value="BUNDLED_CPYTHON">内置 CPython venv（推荐）</option>
-							<option value="SYSTEM_PYTHON">系统 Python</option>
-							<option value="GRAALPY">GraalPy（实验性）</option>
-						</select>
-					</label>
-					<label>管理监听地址
-						<input name="host" placeholder="127.0.0.1、0.0.0.0 或指定网卡 IP">
-					</label>
-					<label>管理端口
-						<input name="port" type="number" min="1" max="65535">
-					</label>
-					<label>外部访问 URL
-						<input name="publicUrl" placeholder="留空自动生成，例如 http://192.168.1.20:25580/">
-					</label>
-					<label>MCDR Bridge 端口
-						<input name="bridgePort" type="number" min="1" max="65535">
-					</label>
-					<div class="field-note full-span" id="network-listener-note">
-						管理服务默认只监听本机。若 Minecraft 运行在另一台机器，请在服务器主机上把监听地址设为私有网卡 IP 或
-						<code>0.0.0.0</code>，并配置外部访问 URL。端口冲突时不会自动修改配置；管理端口和 Bridge 端口修改后需重启 Manager。
-					</div>
-					<label class="full-span">Minecraft 服务端端口
-						<span class="inline-field">
-							<input id="minecraft-server-port" type="number" min="1" max="65535" placeholder="25565">
-							<button class="button secondary" id="save-minecraft-port" type="button">
-								<i data-lucide="save"></i>保存端口
-							</button>
-						</span>
-					</label>
-					<div class="field-note full-span" id="port-status-note">
-						正在读取实例端口信息...
-					</div>
-					<label>系统 Python 命令
-						<input name="pythonCommand" placeholder="py 或 /usr/bin/python3">
-					</label>
-					<label>可选运行时替换包
-						<span class="inline-field">
-							<input id="runtime-pack-path" placeholder="选择或填写运行时 ZIP 路径">
-							<button class="button secondary" id="install-runtime" type="button">
-								<i data-lucide="package-plus"></i>安装
-							</button>
-						</span>
-					</label>
-					<label>服务器目录
-						<input name="serverDirectory">
-					</label>
-					<label>服务器 JAR
-						<input name="serverJar">
-					</label>
-					<label>工作区目录
-						<input name="workspaceDirectory">
-					</label>
-					<label>Minecraft 版本
-						<input name="minecraftVersion">
-					</label>
-					<label>Java 内存上限（MiB）
-						<input name="memoryMb" type="number" min="512" max="65536">
-					</label>
-					<label class="checkbox-row">
-						<input name="autoStartServer" type="checkbox">
-						<span>服务启动时自动启动 Minecraft</span>
-					</label>
-					<label class="checkbox-row">
-						<input name="trustedNetworkAdmin" type="checkbox">
-						<span>回环/RFC1918/ULA 内网玩家自动获得 MCDR owner 与 OP</span>
-					</label>
-					<div class="form-actions">
-						<button class="button primary" id="save-settings" type="submit">
-							<i data-lucide="save"></i>保存设置
+				<div class="settings-layout">
+					<nav class="settings-nav" aria-label="设置分类">
+						<button class="settings-nav-item active" data-settings-tab="general" type="button">
+							<i data-lucide="sliders-horizontal"></i><span>基础运行</span>
 						</button>
+						<button class="settings-nav-item" data-settings-tab="minecraft" type="button">
+							<i data-lucide="server-cog"></i><span>Minecraft 服务器</span>
+						</button>
+						<button class="settings-nav-item" data-settings-tab="network" type="button">
+							<i data-lucide="network"></i><span>网络与端口</span>
+						</button>
+						<button class="settings-nav-item" data-settings-tab="appearance" type="button">
+							<i data-lucide="palette"></i><span>外观与动画</span>
+						</button>
+						<button class="settings-nav-item" data-settings-tab="accounts" type="button">
+							<i data-lucide="shield-check"></i><span>用户与公钥</span>
+						</button>
+						<button class="settings-nav-item" data-settings-tab="mcdr" type="button">
+							<i data-lucide="blocks"></i><span>MCDR 与插件</span>
+						</button>
+						<button class="settings-nav-item" data-settings-tab="updates" type="button">
+							<i data-lucide="refresh-cw"></i><span>更新与维护</span>
+						</button>
+						<button class="settings-nav-item" data-settings-tab="service" type="button">
+							<i data-lucide="power-off"></i><span>管理服务</span>
+						</button>
+					</nav>
+					<div class="settings-content">
+						<div class="settings-save-status hidden" id="settings-save-status" role="status"></div>
+						<form id="settings-form" class="settings-form-anchor" novalidate></form>
+
+						<section class="settings-section active" data-settings-section="general">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">General</p>
+									<h3>基础运行</h3>
+									<p>实例名称、运行模式、服务器目录和 Java 内存。</p>
+								</div>
+							</div>
+							<div class="panel settings-panel">
+								<div class="settings-grid">
+									<label>实例名称
+										<input name="instanceName" form="settings-form" placeholder="用于区分同一台电脑上的多个 Minecraft 服务器">
+									</label>
+									<label>运行模式
+										<select name="mode" form="settings-form">
+											<option value="MANAGED">托管模式（MCDR 启动服务器）</option>
+											<option value="ATTACHED">旁挂模式（现有方式启动服务器）</option>
+										</select>
+									</label>
+									<label>Python 运行时
+										<select name="runtimeBackend" form="settings-form">
+											<option value="BUNDLED_CPYTHON">内置 CPython venv（推荐）</option>
+											<option value="SYSTEM_PYTHON">系统 Python</option>
+											<option value="GRAALPY">GraalPy（实验性）</option>
+										</select>
+									</label>
+									<label>Minecraft 版本
+										<input name="minecraftVersion" form="settings-form">
+									</label>
+									<label>Java 内存上限（MiB）
+										<input name="memoryMb" type="number" min="512" max="65536" form="settings-form">
+									</label>
+									<label>服务器 JAR
+										<input name="serverJar" form="settings-form" placeholder="例如 fabric-server-mc.26.3-loader.jar">
+									</label>
+									<label class="settings-wide">服务器目录（只读）
+										<input name="serverDirectory" form="settings-form" readonly>
+									</label>
+									<label class="settings-wide">工作区目录（只读）
+										<input name="workspaceDirectory" form="settings-form" readonly>
+									</label>
+								</div>
+								<div class="settings-check-grid">
+									<label class="checkbox-row">
+										<input name="autoStartServer" type="checkbox" form="settings-form">
+										<span>服务启动时自动启动 Minecraft</span>
+									</label>
+									<label class="checkbox-row">
+										<input name="trustedNetworkAdmin" type="checkbox" form="settings-form">
+										<span>回环 / RFC1918 / ULA 内网玩家自动获得 MCDR owner 与 OP</span>
+									</label>
+								</div>
+								<div class="field-note">
+									网页只显示实例相对路径，不暴露本机绝对目录。服务器 JAR 可填写服务器目录内的相对文件名；如需移动服务器目录或工作区，请在 <code>config/primebackup/manager.properties</code> 中维护。
+								</div>
+								<div class="form-actions">
+									<button class="button primary" id="save-settings" type="submit" form="settings-form">
+										<i data-lucide="save"></i>保存设置
+									</button>
+								</div>
+							</div>
+							<section class="panel eula-panel">
+								<div>
+									<h2>Minecraft EULA</h2>
+									<p>只有确认接受 Minecraft 最终用户许可协议后，才能启动服务器。</p>
+								</div>
+								<button class="button secondary" id="accept-eula">确认已接受 EULA</button>
+							</section>
+						</section>
+
+						<section class="settings-section" data-settings-section="minecraft">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">Minecraft Server</p>
+									<h3>Minecraft 服务器</h3>
+									<p>查看并自定义启动命令，管理 server.properties 常用配置。</p>
+								</div>
+							</div>
+							<section class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>服务端配置</h2>
+										<p>保存前自动备份 server.properties；多数配置需要重启 Minecraft 后生效。</p>
+									</div>
+								</div>
+								<form id="minecraft-config-form" class="settings-form embedded">
+									<div class="settings-grid full-span">
+										<label>Minecraft 服务端端口
+											<span class="inline-field">
+												<input id="minecraft-server-port" type="number" min="1" max="65535" placeholder="25565">
+												<button class="button secondary" id="save-minecraft-port" type="button">
+													<i data-lucide="save"></i>保存端口
+												</button>
+											</span>
+										</label>
+										<label>服务端监听地址（server-ip）
+											<input name="server-ip" placeholder="留空监听所有网卡">
+										</label>
+										<label>世界目录名（已有世界时只读）
+											<input name="level-name" placeholder="world">
+										</label>
+										<label>世界种子（只读）
+											<input name="level-seed" readonly placeholder="世界创建后无法修改种子">
+										</label>
+										<label class="settings-wide">服务器 MOTD
+											<input name="motd" maxlength="256" placeholder="A Minecraft Server">
+										</label>
+										<label>默认游戏模式
+											<select name="gamemode">
+												<option value="survival">生存</option>
+												<option value="creative">创造</option>
+												<option value="adventure">冒险</option>
+												<option value="spectator">旁观</option>
+											</select>
+										</label>
+										<label>难度
+											<select name="difficulty">
+												<option value="peaceful">和平</option>
+												<option value="easy">简单</option>
+												<option value="normal">普通</option>
+												<option value="hard">困难</option>
+											</select>
+										</label>
+										<label>最大玩家数
+											<input name="max-players" type="number" min="1" max="10000">
+										</label>
+										<label>视距（3-32）
+											<input name="view-distance" type="number" min="3" max="32">
+										</label>
+										<label>模拟距离（3-32）
+											<input name="simulation-distance" type="number" min="3" max="32">
+										</label>
+										<label>出生点保护半径
+											<input name="spawn-protection" type="number" min="0" max="1000">
+										</label>
+										<label>空服暂停时间（秒）
+											<input name="pause-when-empty-seconds" type="number" min="0" max="86400">
+										</label>
+									</div>
+									<div class="settings-check-grid full-span">
+										<label class="checkbox-row">
+											<input name="online-mode" type="checkbox">
+											<span>开启正版验证（online-mode）</span>
+										</label>
+										<label class="checkbox-row">
+											<input name="white-list" type="checkbox">
+											<span>开启白名单（white-list）</span>
+										</label>
+										<label class="checkbox-row">
+											<input name="pvp" type="checkbox">
+											<span>允许玩家对战（pvp）</span>
+										</label>
+										<label class="checkbox-row">
+											<input name="allow-flight" type="checkbox">
+											<span>允许飞行（allow-flight）</span>
+										</label>
+										<label class="checkbox-row">
+											<input name="hardcore" type="checkbox">
+											<span>极限模式（hardcore）</span>
+										</label>
+										<label class="checkbox-row">
+											<input name="enforce-whitelist" type="checkbox">
+											<span>白名单外在线玩家立即踢出</span>
+										</label>
+									</div>
+									<div class="field-note full-span" id="port-status-note">正在读取实例端口信息...</div>
+									<div class="field-note full-span" id="minecraft-config-note">
+										配置会直接写入当前实例的 <code>server.properties</code>，保存前自动保留原文件备份。端口修改仍要求先停止 Minecraft。
+									</div>
+									<div class="form-actions">
+										<button class="button primary" id="save-minecraft-config" type="submit">
+											<i data-lucide="save"></i>保存 Minecraft 配置
+										</button>
+									</div>
+								</form>
+								<div class="settings-save-status hidden" id="minecraft-config-status" role="status"></div>
+							</section>
+							<section class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>当前启动命令与自定义参数</h2>
+										<p>启动命令来自当前实例 MCDR 的 config.yml。</p>
+									</div>
+								</div>
+								<pre class="startup-command-preview" id="minecraft-startup-command">正在读取当前启动命令...</pre>
+								<div class="field-note" id="minecraft-startup-note">加载中...</div>
+								<form id="minecraft-startup-form" class="settings-form embedded">
+									<label>附加 JVM 参数（插入到 -jar 前）
+										<input name="extraJvmArgs" placeholder="例如 -XX:+UseG1GC -Dfile.encoding=UTF-8">
+									</label>
+									<label>附加服务端参数（插入到 JAR 与 nogui 之间）
+										<input name="extraServerArgs" placeholder="例如 --port 25565">
+									</label>
+									<div class="field-note full-span">
+										参数按空白分隔，带空格的值请使用双引号。禁止覆盖 <code>-jar</code>、类路径或通过此项修改 <code>-Xms/-Xmx</code>。
+									</div>
+									<div class="form-actions">
+										<button class="button primary" id="save-minecraft-startup" type="submit">
+											<i data-lucide="save"></i>保存启动参数
+										</button>
+									</div>
+								</form>
+								<div class="settings-save-status hidden" id="minecraft-startup-status" role="status"></div>
+							</section>
+						</section>
+
+						<section class="settings-section" data-settings-section="network">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">Network</p>
+									<h3>网络与端口</h3>
+									<p>管理监听、外部访问、Bridge 端口和运行时命令。</p>
+								</div>
+							</div>
+							<div class="panel settings-panel">
+								<div class="settings-grid">
+									<label>管理监听地址
+										<input name="host" form="settings-form" placeholder="127.0.0.1、0.0.0.0 或指定网卡 IP">
+									</label>
+									<label>管理端口
+										<input name="port" type="number" min="1" max="65535" form="settings-form">
+									</label>
+									<label>外部访问 URL
+										<input name="publicUrl" form="settings-form" placeholder="留空自动生成，例如 http://192.168.1.20:25580/">
+									</label>
+									<label>MCDR Bridge 端口
+										<input name="bridgePort" type="number" min="1" max="65535" form="settings-form">
+									</label>
+									<label>系统 Python 命令
+										<input name="pythonCommand" form="settings-form" placeholder="py 或 /usr/bin/python3">
+									</label>
+									<label class="settings-wide">可选运行时替换包
+										<span class="inline-field">
+											<input id="runtime-pack-path" placeholder="选择或填写运行时 ZIP 路径">
+											<button class="button secondary" id="install-runtime" type="button">
+												<i data-lucide="package-plus"></i>安装
+											</button>
+										</span>
+									</label>
+								</div>
+								<div class="field-note" id="runtime-platform-note">正在读取当前平台的 Python 运行时状态...</div>
+								<div class="field-note" id="network-listener-note">
+									管理服务默认只监听本机。若 Minecraft 运行在另一台机器，请在服务器主机上把监听地址设为私有网卡 IP 或
+									<code>0.0.0.0</code>，并配置外部访问 URL。端口冲突时不会自动修改配置；管理端口和 Bridge 端口修改后需重启 Manager。
+								</div>
+								<div class="field-note">
+									<strong>同机多实例：</strong>为每个服务器使用独立目录和独立 <code>config/primebackup/manager.properties</code>，并分别设置不同的
+									<code>port</code>、<code>bridgePort</code> 与 <code>server-port</code>。启动锁按实例目录隔离，不同实例可以同时运行，同一实例重复启动会被阻止。
+								</div>
+								<div class="form-actions">
+									<button class="button primary" id="save-settings-network" type="submit" form="settings-form">
+										<i data-lucide="save"></i>保存网络设置
+									</button>
+								</div>
+							</div>
+						</section>
+
+						<section class="settings-section" data-settings-section="appearance">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">Appearance</p>
+									<h3>外观与动画</h3>
+									<p>选择明暗主题和界面动画偏好，设置保存在当前浏览器。</p>
+								</div>
+							</div>
+							<div class="panel settings-panel">
+								<div class="appearance-theme-grid">
+									<button class="theme-choice" data-theme-choice="system" type="button">
+										<i data-lucide="monitor"></i>
+										<strong>跟随系统 <span class="theme-default-badge">默认</span></strong>
+										<small>自动使用系统明暗主题</small>
+									</button>
+									<button class="theme-choice" data-theme-choice="light" type="button">
+										<i data-lucide="sun"></i>
+										<strong>白色主题</strong>
+										<small>明亮、清晰的浅色界面</small>
+									</button>
+									<button class="theme-choice" data-theme-choice="dark" type="button">
+										<i data-lucide="moon"></i>
+										<strong>黑色主题</strong>
+										<small>低亮度、护眼的深色界面</small>
+									</button>
+								</div>
+								<div class="appearance-actions">
+									<button class="button secondary" id="reset-theme-system" type="button">
+										<i data-lucide="monitor"></i>恢复跟随系统
+									</button>
+								</div>
+								<div class="settings-check-grid">
+									<label class="checkbox-row">
+										<input id="reduce-motion-setting" type="checkbox">
+										<span>减少界面动画</span>
+									</label>
+								</div>
+								<div class="field-note">主题、动画偏好保存在当前浏览器，不会影响服务器配置，也不会写入日志或同步到其他用户。</div>
+							</div>
+						</section>
+
+						<section class="settings-section" data-settings-section="accounts">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">Accounts</p>
+									<h3>用户、身份与公钥</h3>
+									<p>查看当前访问身份，管理远程账号和 SSH 公钥合并文件。</p>
+								</div>
+							</div>
+							<section class="panel identity-settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>当前访问身份与本机</h2>
+										<p>本机回环访问免登录，远程访问必须通过账号密码会话。</p>
+									</div>
+								</div>
+								<dl class="detail-list">
+									<div><dt>当前身份</dt><dd id="settings-identity-name">-</dd></div>
+									<div><dt>访问方式</dt><dd id="settings-identity-mode">-</dd></div>
+									<div><dt>会话状态</dt><dd id="settings-identity-detail">-</dd></div>
+									<div><dt>本机环境</dt><dd id="settings-system-info">-</dd></div>
+									<div><dt>实例目录</dt><dd id="settings-instance-directory">-</dd></div>
+								</dl>
+							</section>
+							<section class="panel auth-management-panel">
+								<div class="panel-head auth-panel-head">
+									<div>
+										<h2>远程访问与用户管理</h2>
+										<p>本机回环访问免登录；外部登录默认关闭，密码使用 PBKDF2 哈希保存。</p>
+									</div>
+									<div class="panel-head-actions">
+										<button class="button secondary" id="logout-admin" type="button"><i data-lucide="log-out"></i>退出当前会话</button>
+										<button class="button primary" id="auth-add-user" type="button"><i data-lucide="user-plus"></i>新增用户</button>
+									</div>
+								</div>
+								<div class="auth-toggle-row">
+									<label class="checkbox-row auth-toggle-copy">
+										<input id="remote-login-enabled" type="checkbox">
+										<span>
+											<strong>开放外部用户登录</strong>
+											<small>关闭时仅允许本机或 SSH 隧道访问后台</small>
+										</span>
+									</label>
+									<button class="button secondary" id="save-remote-login" type="button"><i data-lucide="save"></i>保存开关</button>
+								</div>
+								<div class="auth-status-note" id="auth-status-note">正在读取用户</div>
+								<div class="auth-user-list" id="auth-user-list">
+									<div class="empty">正在读取用户</div>
+								</div>
+							</section>
+							<section class="panel ssh-key-settings-panel">
+								<div class="panel-head auth-panel-head">
+									<div>
+										<h2>SSH 公钥合并与新增</h2>
+										<p>公钥用于 OpenSSH 隧道登录；私钥始终留在客户端，网页不会接收或上传私钥。</p>
+									</div>
+								</div>
+								<div class="ssh-key-guide">
+									<div class="field-note">
+										<strong>合并文件：</strong><code id="authorized-keys-path">-</code>
+										<button class="button secondary" id="copy-authorized-keys-path" type="button"><i data-lucide="copy"></i>复制路径</button>
+									</div>
+									<p>将该文件配置到 OpenSSH 服务的 <code>AuthorizedKeysFile</code>（或复制其中公钥内容），即可用对应私钥执行下方命令建立本地隧道；隧道建立后访问本机回环地址即可免登录打开后台。</p>
+									<pre class="ssh-command" id="ssh-tunnel-command">ssh -i &lt;私钥路径&gt; -L 25580:127.0.0.1:25580 &lt;服务器用户&gt;@&lt;服务器地址&gt;</pre>
+									<button class="button secondary" id="copy-ssh-command" type="button"><i data-lucide="copy"></i>复制 SSH 命令</button>
+								</div>
+								<div class="ssh-key-form">
+									<div class="settings-grid">
+										<label>绑定用户
+											<select id="settings-key-user"></select>
+										</label>
+										<label>公钥备注
+											<input id="settings-key-label" maxlength="80" placeholder="例如 我的工作站 / 笔记本">
+										</label>
+										<label class="settings-wide">选择公钥文件（.pub / .txt）
+											<input id="settings-key-file" type="file" accept=".pub,.txt,text/plain">
+										</label>
+									</div>
+									<label>或粘贴 OpenSSH 公钥
+										<textarea id="settings-key-text" rows="4" spellcheck="false" placeholder="ssh-ed25519 AAAA... user@host"></textarea>
+									</label>
+									<div class="key-preview" id="settings-key-preview">选择文件或粘贴公钥后显示识别结果、指纹和重复状态。</div>
+									<div class="form-actions">
+										<button class="button primary" id="settings-key-upload" type="button"><i data-lucide="key-round"></i>识别并添加公钥</button>
+									</div>
+								</div>
+								<div class="settings-key-list" id="settings-key-list">
+									<div class="empty">尚未上传 SSH 公钥</div>
+								</div>
+							</section>
+						</section>
+
+						<section class="settings-section" data-settings-section="mcdr">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">MCDR</p>
+									<h3>MCDR 与插件</h3>
+									<p>管理 MCDR 运行状态、控制台配置、调试开关和语言偏好。</p>
+								</div>
+							</div>
+							<section class="panel mcdr-config-panel">
+								<div class="panel-head">
+									<div><h2>MCDR 运行状态</h2><p>来自 MCDR ServerInterface 与命令控制器</p></div>
+								</div>
+								<div class="metrics compact embedded-metrics" id="mcdr-status-metrics"></div>
+								<div class="advanced-actions">
+									<button class="button secondary" id="mcdr-check-update">检查 MCDR 更新</button>
+									<button class="button secondary" id="mcdr-reload-config">重载配置</button>
+									<button class="button secondary" id="mcdr-reload-plugins">重载变更插件</button>
+									<button class="button secondary" id="mcdr-refresh-meta">刷新插件目录</button>
+									<button class="button secondary" id="mcdr-diagnostics">采集诊断</button>
+									<button class="button danger" id="mcdr-server-kill">强制结束 Minecraft</button>
+									<button class="button danger" id="mcdr-exit">关闭 Minecraft 与 MCDR</button>
+								</div>
+								<div class="field-note mcdr-action-feedback hidden" id="mcdr-action-feedback" role="status"></div>
+								<pre class="diagnostics-output hidden" id="mcdr-diagnostics-output"></pre>
+							</section>
+							<section class="panel mcdr-config-panel">
+								<div class="panel-head">
+									<div><h2>MCDR 配置</h2><p>修改会立即写入 MCDR 配置并重新加载</p></div>
+								</div>
+								<form class="settings-form embedded" id="mcdr-config-form">
+									<label>语言
+										<select name="language">
+											<option value="zh_cn">简体中文</option>
+											<option value="en_us">English</option>
+											<option value="zh_tw">繁體中文</option>
+										</select>
+									</label>
+									<label>服务端 Handler
+										<select name="handler">
+											<option value="vanilla_handler">vanilla_handler</option>
+											<option value="bukkit_handler">bukkit_handler</option>
+											<option value="bukkit14_handler">bukkit14_handler</option>
+											<option value="forge_handler">forge_handler</option>
+											<option value="arclight_handler">arclight_handler</option>
+											<option value="cat_server_handler">cat_server_handler</option>
+											<option value="bungeecord_handler">bungeecord_handler</option>
+											<option value="waterfall_handler">waterfall_handler</option>
+											<option value="velocity_handler">velocity_handler</option>
+											<option value="beta18_handler">beta18_handler</option>
+										</select>
+									</label>
+									<label class="checkbox-row"><input name="check_update" type="checkbox"><span>检查 MCDR 更新</span></label>
+									<label class="checkbox-row"><input name="telemetry" type="checkbox"><span>匿名遥测</span></label>
+									<label class="checkbox-row"><input name="advanced_console" type="checkbox"><span>高级控制台</span></label>
+									<label class="checkbox-row"><input name="environment_inherit" type="checkbox"><span>继承启动环境变量</span></label>
+									<label class="checkbox-row"><input name="handler_detection" type="checkbox"><span>自动检测服务端 Handler</span></label>
+									<label class="checkbox-row"><input name="write_server_output_to_log_file" type="checkbox"><span>服务端输出写入 MCDR 日志</span></label>
+									<label class="checkbox-row"><input name="disable_console_thread" type="checkbox"><span>禁用 MCDR 控制台输入线程</span></label>
+									<label class="checkbox-row"><input name="disable_console_color" type="checkbox"><span>禁用控制台颜色</span></label>
+									<label>输入编码<input name="encoding" placeholder="utf8"></label>
+									<label>输出解码<input name="decoding" placeholder="utf8"></label>
+									<label>Watchdog 阈值（秒）<input name="watchdog_threshold" type="number" min="0"></label>
+									<label class="checkbox-row"><input name="rcon.enable" type="checkbox"><span>启用 RCON</span></label>
+									<label>RCON 地址<input name="rcon.address" placeholder="127.0.0.1"></label>
+									<label>RCON 端口<input name="rcon.port" type="number" min="1" max="65535"></label>
+									<label>RCON 密码<input name="rcon.password" type="password" placeholder="留空不修改"></label>
+									<label class="full-span">MCDR 插件目录（每行一个相对路径）
+										<textarea name="plugin_directories" rows="2" spellcheck="false" placeholder="plugins"></textarea>
+									</label>
+									<label>插件目录缓存 TTL（秒）
+										<input name="catalogue_meta_cache_ttl" type="number" min="0" max="604800">
+									</label>
+									<label>插件目录拉取超时（秒）
+										<input name="catalogue_meta_fetch_timeout" type="number" min="0.1" max="300" step="0.1">
+									</label>
+									<label>插件下载超时（秒）
+										<input name="plugin_download_timeout" type="number" min="0.1" max="300" step="0.1">
+									</label>
+									<label>插件 pip 额外参数
+										<input name="plugin_pip_install_extra_args" placeholder="例如 -i https://pypi.org/simple">
+									</label>
+									<label class="full-span">插件目录元数据 URL
+										<input name="catalogue_meta_url" type="url" placeholder="留空使用 MCDR 官方插件目录">
+									</label>
+									<label class="full-span">插件下载地址 URL
+										<input name="plugin_download_url" type="url" placeholder="留空使用 MCDR 官方下载地址">
+									</label>
+									<label class="full-span">自定义 Handler 类（每行一个）
+										<textarea name="custom_handlers" rows="2" spellcheck="false" placeholder="由插件提供的自定义 Handler 类路径"></textarea>
+									</label>
+									<label class="full-span">自定义信息反应器类（每行一个）
+										<textarea name="custom_info_reactors" rows="2" spellcheck="false" placeholder="由插件提供的自定义 Info Reactor 类路径"></textarea>
+									</label>
+									<fieldset class="debug-grid">
+										<legend>调试选项</legend>
+										<label class="checkbox-row"><input name="debug.all" type="checkbox"><span>全部调试</span></label>
+										<label class="checkbox-row"><input name="debug.mcdr" type="checkbox"><span>MCDR</span></label>
+										<label class="checkbox-row"><input name="debug.process" type="checkbox"><span>进程</span></label>
+										<label class="checkbox-row"><input name="debug.handler" type="checkbox"><span>Handler</span></label>
+										<label class="checkbox-row"><input name="debug.reactor" type="checkbox"><span>Reactor</span></label>
+										<label class="checkbox-row"><input name="debug.plugin" type="checkbox"><span>插件</span></label>
+										<label class="checkbox-row"><input name="debug.permission" type="checkbox"><span>权限</span></label>
+										<label class="checkbox-row"><input name="debug.command" type="checkbox"><span>命令</span></label>
+										<label class="checkbox-row"><input name="debug.task_executor" type="checkbox"><span>任务执行器</span></label>
+										<label class="checkbox-row"><input name="debug.telemetry" type="checkbox"><span>遥测</span></label>
+									</fieldset>
+									<div class="form-actions">
+										<button class="button primary" type="submit"><i data-lucide="save"></i>保存 MCDR 配置</button>
+									</div>
+								</form>
+							</section>
+							<section class="panel mcdr-config-panel">
+								<div class="panel-head">
+									<div><h2>MCDR 偏好</h2><p>控制台与玩家各自的语言偏好</p></div>
+								</div>
+								<form class="settings-form embedded" id="mcdr-preference-form">
+									<label>控制台语言
+										<select name="consoleLanguage">
+											<option value="zh_cn">简体中文</option>
+											<option value="en_us">English</option>
+											<option value="zh_tw">繁體中文</option>
+										</select>
+									</label>
+									<label>玩家 ID
+										<input name="player" placeholder="留空则设置控制台">
+									</label>
+									<label>玩家语言
+										<select name="playerLanguage">
+											<option value="zh_cn">简体中文</option>
+											<option value="en_us">English</option>
+											<option value="zh_tw">繁體中文</option>
+										</select>
+									</label>
+									<div class="form-actions">
+										<button class="button secondary" value="console" id="save-console-preference" type="button">保存控制台偏好</button>
+										<button class="button primary" value="player" id="save-player-preference" type="button">保存玩家偏好</button>
+										<button class="button secondary" id="reset-console-preference" type="button">恢复控制台默认</button>
+										<button class="button secondary" id="reset-player-preference" type="button">恢复玩家默认</button>
+									</div>
+								</form>
+							</section>
+						</section>
+
+						<section class="settings-section" data-settings-section="updates">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">Updates</p>
+									<h3>更新与维护</h3>
+									<p>检查 GitHub Release、下载并暂存更新包，或查看当前版本信息。</p>
+								</div>
+							</div>
+							<section class="panel update-panel" id="update-panel">
+								<div class="panel-head auth-panel-head">
+									<div>
+										<h2>项目仓库与 GitHub 更新</h2>
+										<p>通过 GitHub Release 检查新版本，自动下载并校验安装包。</p>
+									</div>
+									<div class="panel-head-actions">
+										<a class="button secondary" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">
+											<i data-lucide="github"></i>GitHub 仓库
+										</a>
+										<button class="button primary" id="check-update" type="button">
+											<i data-lucide="refresh-cw"></i>检查更新
+										</button>
+									</div>
+								</div>
+								<div class="version-summary">
+									<div><span>当前版本</span><strong id="update-current-version">v__PRIME_BACKUP_VERSION__</strong></div>
+									<div><span>发布渠道</span><strong id="update-channel">-</strong></div>
+									<div><span>上传仓库</span><a id="update-repository-link" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">__PRIME_BACKUP_REPOSITORY_URL__</a></div>
+								</div>
+								<div class="update-result" id="update-result">点击“检查更新”访问 GitHub Release 获取最新版本信息。</div>
+							</section>
+						</section>
+
+						<section class="settings-section" data-settings-section="service">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">Manager</p>
+									<h3>管理服务</h3>
+									<p>查看后台状态并安全关闭独立 Manager。</p>
+								</div>
+							</div>
+							<section class="panel eula-panel">
+								<div>
+									<h2>关闭管理后台</h2>
+									<p>将安全停止 Minecraft 与 MCDR，然后退出独立网页管理服务；浏览器会显示服务已关闭。</p>
+								</div>
+								<button class="button danger" id="shutdown-manager-settings" type="button">
+									<i data-lucide="power-off"></i>关闭管理后台
+								</button>
+							</section>
+							<section class="panel settings-panel">
+								<div class="settings-section-head">
+									<div>
+										<h3>同机多实例说明</h3>
+										<p>同一台电脑运行多个 Minecraft 服务器、多个 MCDR 和多个管理后台时，每个实例互相隔离。</p>
+									</div>
+								</div>
+								<div class="field-note">
+									为每个服务器保留独立目录和独立工作区，并分别配置不同的 <code>port</code>（管理后台）、
+									<code>bridgePort</code>（MCDR Bridge）和 <code>server-port</code>（Minecraft）。启动锁基于实例目录隔离，
+									不同实例可以同时运行；只有同一实例重复启动时才会被互斥锁阻止。
+								</div>
+							</section>
+						</section>
 					</div>
-				</form>
-				<section class="panel mcdr-config-panel auth-management-panel">
-					<div class="panel-head auth-panel-head">
-						<div>
-							<h2>远程访问与用户管理</h2>
-							<p>本机回环访问免登录；外部登录默认关闭，SSH 公钥只保存公钥内容。</p>
-						</div>
-						<div class="panel-head-actions">
-							<button class="button secondary" id="logout-admin" type="button"><i data-lucide="log-out"></i>退出当前会话</button>
-							<button class="button primary" id="auth-add-user" type="button"><i data-lucide="user-plus"></i>新增用户</button>
-						</div>
-					</div>
-					<div class="auth-toggle-row">
-						<label class="checkbox-row auth-toggle-copy">
-							<input id="remote-login-enabled" type="checkbox">
-							<span>
-								<strong>开放外部用户登录</strong>
-								<small>关闭时仅允许本机或 SSH 隧道访问后台</small>
-							</span>
-						</label>
-						<button class="button secondary" id="save-remote-login" type="button"><i data-lucide="save"></i>保存开关</button>
-					</div>
-					<div class="auth-status-note" id="auth-status-note">正在读取用户</div>
-					<div class="auth-user-list" id="auth-user-list">
-						<div class="empty">正在读取用户</div>
-					</div>
-				</section>
-				<section class="panel eula-panel">
-					<div>
-						<h2>Minecraft EULA</h2>
-						<p>只有确认接受 Minecraft 最终用户许可协议后，才能启动服务器。</p>
-					</div>
-					<button class="button secondary" id="accept-eula">确认已接受 EULA</button>
-				</section>
-				<section class="panel eula-panel">
-					<div>
-						<h2>管理服务生命周期</h2>
-						<p>安全停止 Minecraft 与 MCDR，并关闭独立网页管理服务。</p>
-					</div>
-					<button class="button danger" id="shutdown-manager-settings" type="button">
-						<i data-lucide="power-off"></i>关闭管理服务
-					</button>
-				</section>
-				<section class="panel update-panel" id="update-panel">
-					<div class="panel-head auth-panel-head">
-						<div>
-							<h2>项目仓库与 GitHub 更新</h2>
-							<p>查看当前版本、打开上传仓库，并通过 GitHub Release 检查是否有新版本。</p>
-						</div>
-						<div class="panel-head-actions">
-							<a class="button secondary" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">
-								<i data-lucide="github"></i>GitHub 仓库
-							</a>
-							<button class="button primary" id="check-update" type="button">
-								<i data-lucide="refresh-cw"></i>检查更新
-							</button>
-						</div>
-					</div>
-					<div class="version-summary">
-						<div><span>当前版本</span><strong id="update-current-version">v__PRIME_BACKUP_VERSION__</strong></div>
-						<div><span>发布渠道</span><strong id="update-channel">-</strong></div>
-						<div><span>上传仓库</span><a id="update-repository-link" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">__PRIME_BACKUP_REPOSITORY_URL__</a></div>
-					</div>
-					<div class="update-result" id="update-result">点击“检查更新”访问 GitHub Release 获取最新版本信息。</div>
-				</section>
-				<section class="panel mcdr-config-panel">
-					<div class="panel-head">
-						<div><h2>MCDR 运行状态</h2><p>来自 MCDR ServerInterface 与命令控制器</p></div>
-					</div>
-					<div class="metrics compact embedded-metrics" id="mcdr-status-metrics"></div>
-					<div class="advanced-actions">
-						<button class="button secondary" id="mcdr-check-update">检查 MCDR 更新</button>
-						<button class="button secondary" id="mcdr-reload-config">重载配置</button>
-						<button class="button secondary" id="mcdr-reload-plugins">重载变更插件</button>
-						<button class="button secondary" id="mcdr-refresh-meta">刷新插件目录</button>
-						<button class="button secondary" id="mcdr-diagnostics">采集诊断</button>
-						<button class="button danger" id="mcdr-server-kill">强制结束 Minecraft</button>
-						<button class="button danger" id="mcdr-exit">关闭 Minecraft 与 MCDR</button>
-					</div>
-					<pre class="diagnostics-output hidden" id="mcdr-diagnostics-output"></pre>
-				</section>
-				<section class="panel mcdr-config-panel">
-					<div class="panel-head">
-						<div><h2>MCDR 配置</h2><p>修改会立即写入 MCDR 配置并重新加载</p></div>
-					</div>
-					<form class="settings-form embedded" id="mcdr-config-form">
-						<label>语言
-							<select name="language">
-								<option value="zh_cn">简体中文</option>
-								<option value="en_us">English</option>
-								<option value="zh_tw">繁體中文</option>
-							</select>
-						</label>
-						<label>服务端 Handler
-							<select name="handler">
-								<option value="vanilla_handler">vanilla_handler</option>
-								<option value="bukkit_handler">bukkit_handler</option>
-								<option value="bukkit14_handler">bukkit14_handler</option>
-								<option value="forge_handler">forge_handler</option>
-							</select>
-						</label>
-						<label class="checkbox-row"><input name="check_update" type="checkbox"><span>检查 MCDR 更新</span></label>
-						<label class="checkbox-row"><input name="telemetry" type="checkbox"><span>匿名遥测</span></label>
-						<label class="checkbox-row"><input name="advanced_console" type="checkbox"><span>高级控制台</span></label>
-						<label class="checkbox-row"><input name="environment_inherit" type="checkbox"><span>继承启动环境变量</span></label>
-						<label class="checkbox-row"><input name="handler_detection" type="checkbox"><span>自动检测服务端 Handler</span></label>
-						<label class="checkbox-row"><input name="write_server_output_to_log_file" type="checkbox"><span>服务端输出写入 MCDR 日志</span></label>
-						<label class="checkbox-row"><input name="disable_console_thread" type="checkbox"><span>禁用 MCDR 控制台输入线程</span></label>
-						<label class="checkbox-row"><input name="disable_console_color" type="checkbox"><span>禁用控制台颜色</span></label>
-						<label>输入编码<input name="encoding" placeholder="utf8"></label>
-						<label>输出解码<input name="decoding" placeholder="utf8"></label>
-						<label>Watchdog 阈值（秒）<input name="watchdog_threshold" type="number" min="0"></label>
-						<label class="checkbox-row"><input name="rcon.enable" type="checkbox"><span>启用 RCON</span></label>
-						<label>RCON 地址<input name="rcon.address" placeholder="127.0.0.1"></label>
-						<label>RCON 端口<input name="rcon.port" type="number" min="1" max="65535"></label>
-						<label>RCON 密码<input name="rcon.password" type="password" placeholder="留空不修改"></label>
-						<fieldset class="debug-grid">
-							<legend>调试选项</legend>
-							<label class="checkbox-row"><input name="debug.all" type="checkbox"><span>全部调试</span></label>
-							<label class="checkbox-row"><input name="debug.mcdr" type="checkbox"><span>MCDR</span></label>
-							<label class="checkbox-row"><input name="debug.process" type="checkbox"><span>进程</span></label>
-							<label class="checkbox-row"><input name="debug.handler" type="checkbox"><span>Handler</span></label>
-							<label class="checkbox-row"><input name="debug.reactor" type="checkbox"><span>Reactor</span></label>
-							<label class="checkbox-row"><input name="debug.plugin" type="checkbox"><span>插件</span></label>
-							<label class="checkbox-row"><input name="debug.permission" type="checkbox"><span>权限</span></label>
-							<label class="checkbox-row"><input name="debug.command" type="checkbox"><span>命令</span></label>
-							<label class="checkbox-row"><input name="debug.task_executor" type="checkbox"><span>任务执行器</span></label>
-							<label class="checkbox-row"><input name="debug.telemetry" type="checkbox"><span>遥测</span></label>
-						</fieldset>
-						<div class="form-actions">
-							<button class="button primary" type="submit"><i data-lucide="save"></i>保存 MCDR 配置</button>
-						</div>
-					</form>
-				</section>
-				<section class="panel mcdr-config-panel">
-					<div class="panel-head">
-						<div><h2>MCDR 偏好</h2><p>控制台与玩家各自的语言偏好</p></div>
-					</div>
-					<form class="settings-form embedded" id="mcdr-preference-form">
-						<label>控制台语言
-							<select name="consoleLanguage">
-								<option value="zh_cn">简体中文</option>
-								<option value="en_us">English</option>
-								<option value="zh_tw">繁體中文</option>
-							</select>
-						</label>
-						<label>玩家 ID
-							<input name="player" placeholder="留空则设置控制台">
-						</label>
-						<label>玩家语言
-							<select name="playerLanguage">
-								<option value="zh_cn">简体中文</option>
-								<option value="en_us">English</option>
-								<option value="zh_tw">繁體中文</option>
-							</select>
-						</label>
-						<div class="form-actions">
-							<button class="button secondary" value="console" id="save-console-preference" type="button">保存控制台偏好</button>
-							<button class="button primary" value="player" id="save-player-preference" type="button">保存玩家偏好</button>
-							<button class="button secondary" id="reset-console-preference" type="button">恢复控制台默认</button>
-							<button class="button secondary" id="reset-player-preference" type="button">恢复玩家默认</button>
-						</div>
-					</form>
-				</section>
+				</div>
 			</section>
 		</main>
 	</div>
@@ -1304,7 +1809,7 @@
 	</dialog>
 
 	<script src="/lucide.min.js?v=__PRIME_BACKUP_VERSION__"></script>
-	<script src="/app.js?v=__PRIME_BACKUP_VERSION__"></script>
+	<script type="module" src="/app.js?v=__PRIME_BACKUP_VERSION__"></script>
 </body>
 </html>
 

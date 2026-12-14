@@ -1,3 +1,7 @@
+# PrimeBackup Porting - Builds the embedded Windows CPython runtime used by the universal mod.
+# Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+# SPDX-License-Identifier: LGPL-3.0-only
+
 param(
 	[string]$Output = ''
 )
@@ -29,12 +33,15 @@ $buildTools = Join-Path $PSScriptRoot 'cache\build-tools'
 $requirements = Join-Path $PSScriptRoot 'requirements.lock'
 $mcdrSource = Join-Path $root 'vendor\MCDReforged'
 
-New-Item -ItemType Directory -Force (Split-Path -Parent $download), $base, (Split-Path -Parent $Output) | Out-Null
+New-Item -ItemType Directory -Force (Split-Path -Parent $download), (Split-Path -Parent $base), (Split-Path -Parent $Output) | Out-Null
 if (-not (Test-Path -LiteralPath $download)) {
 	Invoke-WebRequest "https://www.python.org/ftp/python/$version/python-$version-embed-amd64.zip" -OutFile $download -UseBasicParsing
 }
 if (-not (Test-Path -LiteralPath (Join-Path $base 'python.exe'))) {
-	Expand-Archive -LiteralPath $download -DestinationPath $base -Force
+	if (Test-Path -LiteralPath $base) {
+		Remove-Item -LiteralPath $base -Recurse -Force
+	}
+	Expand-Archive -LiteralPath $download -DestinationPath $base
 }
 
 $venvPython = Join-Path $venv 'Scripts\python.exe'

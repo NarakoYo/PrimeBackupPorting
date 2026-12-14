@@ -1,3 +1,7 @@
+// PrimeBackup Porting - Gradle and Fabric build definition for the universal mod, embedded agent, vendor archive, and runtime.
+// Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+// SPDX-License-Identifier: LGPL-3.0-only
+
 plugins {
 	id 'net.fabricmc.fabric-loom' version "${loom_version}"
 	id 'maven-publish'
@@ -65,20 +69,32 @@ tasks.register('vendorZip', Zip) {
 }
 
 def embeddedRuntimeArchive = layout.buildDirectory.file('runtime/primebackup-venv.zip')
+def windowsBuildHost = System.getProperty('os.name', '').toLowerCase().contains('win')
+def embeddedRuntimeScript = windowsBuildHost
+		? file('runtime/build-embedded-venv.ps1')
+		: file('runtime/build-embedded-venv.sh')
 tasks.register('embeddedVenvRuntime', Exec) {
 	group = 'build'
 	description = 'Builds the embedded CPython virtual environment runtime.'
 	inputs.file('runtime/requirements.lock')
-	inputs.file('runtime/build-embedded-venv.ps1')
+	inputs.file(embeddedRuntimeScript)
 	inputs.dir('vendor/MCDReforged')
 	outputs.file(embeddedRuntimeArchive)
-	commandLine(
-			'powershell.exe',
-			'-NoProfile',
-			'-ExecutionPolicy', 'Bypass',
-			'-File', file('runtime/build-embedded-venv.ps1').absolutePath,
-			'-Output', embeddedRuntimeArchive.get().asFile.absolutePath
-	)
+	if (windowsBuildHost) {
+		commandLine(
+				'powershell.exe',
+				'-NoProfile',
+				'-ExecutionPolicy', 'Bypass',
+				'-File', embeddedRuntimeScript.absolutePath,
+				'-Output', embeddedRuntimeArchive.get().asFile.absolutePath
+		)
+	} else {
+		commandLine(
+				'bash',
+				embeddedRuntimeScript.absolutePath,
+				embeddedRuntimeArchive.get().asFile.absolutePath
+		)
+	}
 }
 
 tasks.register('agentJar', Jar) {

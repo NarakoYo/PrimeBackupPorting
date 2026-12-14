@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Small JSON serialization helper for manager events and status payloads.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import java.lang.reflect.Array;

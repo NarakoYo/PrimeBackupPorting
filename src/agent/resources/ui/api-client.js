@@ -1,0 +1,44 @@
+/*
+ * PrimeBackup Porting
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ *
+ * Shared authenticated JSON client for the management web interface.
+ */
+
+export const token = document.querySelector('meta[name="primebackup-token"]')?.content || "";
+export const appVersion = document.querySelector('meta[name="primebackup-version"]')?.content || "";
+export const repositoryUrl = document.querySelector('meta[name="primebackup-repository"]')?.content || "";
+
+export async function api(path, options = {}) {
+	const response = await fetch(path, {
+		...options,
+		credentials: "same-origin",
+		headers: {
+			"Content-Type": "application/json",
+			"X-PrimeBackup-Token": token,
+			...(options.headers || {}),
+		},
+	});
+	const text = await response.text();
+	let payload = {};
+	if (text) {
+		try {
+			payload = JSON.parse(text);
+		} catch {
+			payload = { message: text };
+		}
+	}
+	if (response.status === 401) {
+		location.replace("/login");
+		throw new Error("登录会话已失效，请重新登录");
+	}
+	if (!response.ok) {
+		throw new Error(payload.message || payload.error || `HTTP ${response.status}`);
+	}
+	return payload;
+}
+
+export function post(path, body = {}) {
+	return api(path, { method: "POST", body: JSON.stringify(body) });
+}

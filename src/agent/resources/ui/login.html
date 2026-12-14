@@ -1,4 +1,9 @@
 <!doctype html>
+<!--
+ * PrimeBackup Porting - Remote password login and SSH private-key tunnel guidance page.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+-->
 <html lang="zh-CN">
 <head>
 	<meta charset="utf-8">
@@ -11,6 +16,7 @@
 	<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
 	<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
 	<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+	<script src="/boot-theme.js?v=__PRIME_BACKUP_VERSION__"></script>
 	<link rel="stylesheet" href="/style.css?v=__PRIME_BACKUP_VERSION__">
 </head>
 <body class="login-page">
@@ -19,20 +25,46 @@
 			<span class="brand-mark"><img src="/icon.svg" alt="PrimeBackup"></span>
 			<div><strong>PrimeBackup</strong><small>远程管理登录</small></div>
 		</div>
-		<form id="login-form" class="login-form">
-			<h1>账号登录</h1>
-			<p>当前连接不是服务器本机回环地址，需要验证已授权账号。</p>
-			<label>账号<input id="login-username" name="username" autocomplete="username" required></label>
-			<label>密码<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
-			<div id="login-error" class="login-error hidden"></div>
-			<button class="button primary" id="login-submit" type="submit">登录管理后台</button>
-		</form>
-		<p class="login-hint">SSH 隧道：<code>ssh -L 25580:127.0.0.1:25580 用户@服务器</code></p>
+		<div class="login-tabs" role="tablist" aria-label="登录方式">
+			<button class="login-tab active" id="login-tab-password" data-login-tab="password" type="button" role="tab" aria-selected="true">
+				<i data-lucide="key-round"></i>账号密码
+			</button>
+			<button class="login-tab" id="login-tab-ssh" data-login-tab="ssh" type="button" role="tab" aria-selected="false">
+				<i data-lucide="terminal"></i>SSH 私钥
+			</button>
+		</div>
+		<div id="login-error" class="login-error hidden"></div>
+		<div class="login-panel active" id="login-password-panel" data-login-panel="password">
+			<form id="login-form" class="login-form">
+				<h1>账号登录</h1>
+				<p>当前连接不是服务器本机回环地址，需要验证已授权账号。密码由服务端 PBKDF2 哈希校验。</p>
+				<label>账号<input id="login-username" name="username" autocomplete="username" required></label>
+				<label>密码<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
+				<button class="button primary" id="login-submit" type="submit">登录管理后台</button>
+			</form>
+		</div>
+		<div class="login-panel" id="login-ssh-panel" data-login-panel="ssh">
+			<h1>SSH 私钥登录</h1>
+			<p>为保护私钥，网页不会接收或上传私钥文件。私钥只由本机 OpenSSH 客户端验证，验证通过后建立到管理端口的本地隧道。</p>
+			<div class="login-ssh-form">
+				<label>SSH 用户名<input id="login-ssh-user" placeholder="服务器系统用户" autocomplete="username"></label>
+				<label>服务器地址<input id="login-ssh-host" placeholder="服务器 IP 或域名"></label>
+				<label>私钥路径<input id="login-ssh-key" placeholder="~/.ssh/id_ed25519"></label>
+			</div>
+			<pre class="login-ssh-command" id="login-ssh-command">ssh -i ~/.ssh/id_ed25519 -L 25580:127.0.0.1:25580 user@server</pre>
+			<button class="button secondary" id="login-ssh-copy" type="button"><i data-lucide="copy"></i>复制 SSH 命令</button>
+			<ol class="login-steps">
+				<li>请管理员在本机后台“设置 → 用户与公钥”上传你的 OpenSSH 公钥。</li>
+				<li>确认 OpenSSH 服务已配置读取合并公钥文件，且你的私钥仅保存在可信客户端。</li>
+				<li>运行上方命令后，在浏览器打开 <code>http://127.0.0.1:25580/</code>，本机回环连接无需密码。</li>
+			</ol>
+		</div>
 		<div class="login-release">
 			<span class="version-channel" id="login-version-channel">v__PRIME_BACKUP_VERSION__</span>
 			<a href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">GitHub 仓库</a>
 		</div>
 	</main>
+	<script src="/lucide.min.js?v=__PRIME_BACKUP_VERSION__"></script>
 	<script src="/login.js?v=__PRIME_BACKUP_VERSION__"></script>
 </body>
 </html>

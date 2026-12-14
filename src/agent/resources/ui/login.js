@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Client-side password login, SSH tunnel command guidance, theme loading, and error states.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 const form = document.getElementById("login-form");
 const errorBox = document.getElementById("login-error");
 const usernameInput = document.getElementById("login-username");
@@ -5,23 +11,97 @@ const passwordInput = document.getElementById("login-password");
 const submitButton = document.getElementById("login-submit");
 const versionMeta = document.querySelector('meta[name="primebackup-version"]')?.content || "";
 const versionChannel = document.getElementById("login-version-channel");
+
+function applySavedTheme() {
+	let mode = "system";
+	try {
+		mode = localStorage.getItem("primebackup.theme") || "system";
+	} catch {
+		// Storage can be unavailable in hardened browsers.
+	}
+	const resolved = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
+		? "dark"
+		: "light";
+	document.documentElement.dataset.theme = resolved;
+}
+applySavedTheme();
+
 if (versionChannel && versionMeta) {
 	const lower = versionMeta.toLowerCase();
-	const channel = lower.includes("alpha") || lower.includes("阿尔法")
-		? "ALPHA 测试版"
+	const channel = lower.includes("alpha")
+		? "早期测试版"
 		: lower.includes("beta") || lower.includes("β")
-			? "BETA 测试版"
+			? "公开测试版"
 			: "稳定版";
 	versionChannel.textContent = `v${versionMeta} · ${channel}`;
-	versionChannel.classList.toggle("alpha", channel.startsWith("ALPHA"));
-	versionChannel.classList.toggle("beta", channel.startsWith("BETA"));
+	versionChannel.classList.toggle("alpha", channel === "早期测试版");
+	versionChannel.classList.toggle("beta", channel === "公开测试版");
 }
+
+if (window.lucide) window.lucide.createIcons({ attrs: { "stroke-width": 1.8 } });
 
 function setFormEnabled(enabled) {
 	usernameInput.disabled = !enabled;
 	passwordInput.disabled = !enabled;
 	submitButton.disabled = !enabled;
 }
+
+function setLoginTab(tab) {
+	const selected = tab === "ssh" ? "ssh" : "password";
+	document.querySelectorAll("[data-login-tab]").forEach((button) => {
+		const active = button.dataset.loginTab === selected;
+		button.classList.toggle("active", active);
+		button.setAttribute("aria-selected", active ? "true" : "false");
+	});
+	document.querySelectorAll("[data-login-panel]").forEach((panel) => {
+		panel.classList.toggle("active", panel.dataset.loginPanel === selected);
+	});
+}
+
+document.querySelectorAll("[data-login-tab]").forEach((button) => {
+	button.addEventListener("click", () => setLoginTab(button.dataset.loginTab));
+});
+
+function shellQuote(value) {
+	const text = String(value || "").trim();
+	if (!text) return "";
+	if (/^[A-Za-z0-9_./:@%~-]+$/.test(text)) return text;
+	return "'" + text.replace(/'/g, "'\"'\"'") + "'";
+}
+
+function updateSshCommand() {
+	const port = location.port || "25580";
+	const key = shellQuote(document.getElementById("login-ssh-key").value || "~/.ssh/id_ed25519");
+	const user = shellQuote(document.getElementById("login-ssh-user").value || "user");
+	const host = shellQuote(document.getElementById("login-ssh-host").value || location.hostname || "server");
+	document.getElementById("login-ssh-command").textContent =
+		`ssh -i ${key} -L ${port}:127.0.0.1:${port} ${user}@${host}`;
+}
+
+for (const id of ["login-ssh-user", "login-ssh-host", "login-ssh-key"]) {
+	document.getElementById(id).addEventListener("input", updateSshCommand);
+}
+updateSshCommand();
+
+document.getElementById("login-ssh-copy").addEventListener("click", async () => {
+	const command = document.getElementById("login-ssh-command").textContent;
+	try {
+		await navigator.clipboard.writeText(command);
+		errorBox.classList.add("hidden");
+		document.getElementById("login-ssh-copy").innerHTML = '<i data-lucide="check"></i>已复制';
+		if (window.lucide) window.lucide.createIcons({ attrs: { "stroke-width": 1.8 } });
+		setTimeout(() => {
+			const button = document.getElementById("login-ssh-copy");
+			if (button) {
+				button.innerHTML = '<i data-lucide="copy"></i>复制 SSH 命令';
+				if (window.lucide) window.lucide.createIcons({ attrs: { "stroke-width": 1.8 } });
+			}
+		}, 1600);
+	} catch {
+		errorBox.textContent = "复制失败，请手动选择上方命令文本复制";
+		errorBox.classList.remove("hidden");
+	}
+});
 
 fetch("/api/v1/auth/status")
 	.then((response) => response.json())
@@ -32,7 +112,7 @@ fetch("/api/v1/auth/status")
 		}
 		if (!status.remoteLoginEnabled) {
 			setFormEnabled(false);
-			errorBox.textContent = "外部用户登录未开放。请从服务器本机访问，或通过 SSH 隧道进入。";
+			errorBox.textContent = "外部账号密码登录未开放。请从服务器本机访问，或使用 SSH 私钥登录页建立本地隧道。";
 			errorBox.classList.remove("hidden");
 		} else if (!status.configured) {
 			setFormEnabled(false);

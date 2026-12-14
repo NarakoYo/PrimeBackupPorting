@@ -1,3 +1,7 @@
+// PrimeBackup Porting - Gradle repository and project naming configuration.
+// Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+// SPDX-License-Identifier: LGPL-3.0-only
+
 pluginManagement {
 	repositories {
 		maven {

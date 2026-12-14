@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Supervises MCDR and Minecraft processes, console streams, descendant cleanup, and lifecycle timeouts.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import java.io.BufferedReader;
@@ -15,8 +21,11 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -38,6 +47,7 @@ final class ProcessSupervisor implements AutoCloseable {
 	private final Deque<LogEntry> allLogs = new ArrayDeque<>();
 	private final Deque<LogEntry> mcdrLogs = new ArrayDeque<>();
 	private final Deque<LogEntry> minecraftLogs = new ArrayDeque<>();
+	private final Set<ProcessHandle> trackedDescendants = ConcurrentHashMap.newKeySet();
 	private final Consumer<String> eventSink;
 	private final BooleanSupplier minecraftActiveProbe;
 	private final BooleanSupplier minecraftStartingProbe;
@@ -84,6 +94,8 @@ final class ProcessSupervisor implements AutoCloseable {
 		output.put("lastError", lastError);
 		output.put("lifecyclePending", operationPending.get());
 		output.put("pendingOperation", pendingOperation);
+		pruneTrackedDescendants();
+		output.put("orphanProcesses", trackedDescendants.size());
 		return output;
 	}
 
@@ -206,8 +218,7 @@ final class ProcessSupervisor implements AutoCloseable {
 			operationPending.set(true);
 		}
 		try {
-			stopAllNow(timeoutSeconds);
-			return state() == State.STOPPED;
+			return stopAllNow(timeoutSeconds);
 		} finally {
 			finishOperation();
 		}
@@ -410,14 +421,15 @@ final class ProcessSupervisor implements AutoCloseable {
 		}
 	}
 
-	private void stopAllNow(int timeoutSeconds) {
+	private boolean stopAllNow(int timeoutSeconds) {
 		Process current = process;
 		if (current == null || !current.isAlive()) {
 			process = null;
 			stdin = null;
 			state = State.STOPPED;
-			return;
+			return terminateTrackedDescendants(5);
 		}
+		captureDescendants(current);
 		if (config.usesManagedRuntime()) {
 			try {
 				command("!!MCDR server stop_exit");
@@ -436,21 +448,21 @@ final class ProcessSupervisor implements AutoCloseable {
 			if (!config.usesManagedRuntime()) {
 				log("[manager] stopping standalone bridge process");
 				current.destroy();
-				if (!current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
-					current.descendants().forEach(ProcessHandle::destroyForcibly);
+				if (!current.waitFor(5, TimeUnit.SECONDS)) {
+					terminateTrackedDescendants(5);
 					current.destroyForcibly();
-					current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+					current.waitFor(5, TimeUnit.SECONDS);
 				}
 			} else {
 				long deadlineNanos = System.nanoTime()
-						+ java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSeconds);
+						+ TimeUnit.SECONDS.toNanos(timeoutSeconds);
 				long nextRetryNanos = System.nanoTime()
-						+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+						+ TimeUnit.SECONDS.toNanos(3);
 				while (current.isAlive() && System.nanoTime() < deadlineNanos) {
 					try {
 						if (current.waitFor(
 								500L,
-								java.util.concurrent.TimeUnit.MILLISECONDS
+								TimeUnit.MILLISECONDS
 						)) {
 							break;
 						}
@@ -458,6 +470,7 @@ final class ProcessSupervisor implements AutoCloseable {
 						Thread.currentThread().interrupt();
 						break;
 					}
+					captureDescendants(current);
 					boolean starting = false;
 					if (minecraftStartingProbe != null) {
 						try {
@@ -473,21 +486,21 @@ final class ProcessSupervisor implements AutoCloseable {
 							break;
 						}
 						nextRetryNanos = System.nanoTime()
-								+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+								+ TimeUnit.SECONDS.toNanos(3);
 					}
 				}
 				if (current.isAlive()) {
 					long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
-					current.waitFor(remainingNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+					current.waitFor(remainingNanos, TimeUnit.NANOSECONDS);
 				}
 				if (current.isAlive()) {
 					log("[manager] full stop timed out; terminating MCDR process tree");
-					current.descendants().forEach(ProcessHandle::destroy);
+					terminateTrackedDescendants(8);
 					current.destroy();
-					if (!current.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
-						current.descendants().forEach(ProcessHandle::destroyForcibly);
+					if (!current.waitFor(10, TimeUnit.SECONDS)) {
+						terminateTrackedDescendants(5);
 						current.destroyForcibly();
-						current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+						current.waitFor(5, TimeUnit.SECONDS);
 					}
 				}
 			}
@@ -498,12 +511,27 @@ final class ProcessSupervisor implements AutoCloseable {
 			lastError = rootMessage(e);
 			log("[manager] full stop failed: " + lastError);
 		} finally {
-			lastExitCode = current.isAlive() ? Integer.MIN_VALUE : current.exitValue();
-			process = null;
-			stdin = null;
-			state = State.STOPPED;
-			eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\"}");
+			pruneTrackedDescendants();
+			boolean processAlive = current.isAlive();
+			lastExitCode = processAlive ? Integer.MIN_VALUE : current.exitValue();
+			if (processAlive) {
+				process = current;
+				state = State.RUNNING;
+			} else {
+				process = null;
+				stdin = null;
+				state = State.STOPPED;
+				eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\"}");
+			}
 		}
+		pruneTrackedDescendants();
+		if (current.isAlive() || !trackedDescendants.isEmpty()) {
+			lastError = "Minecraft 或 MCDR 未能完全退出";
+			log("[manager] full stop incomplete; remaining child processes: "
+					+ trackedDescendants.size());
+			return false;
+		}
+		return true;
 	}
 
 	private List<String> managedCommand() throws IOException {
@@ -560,7 +588,14 @@ final class ProcessSupervisor implements AutoCloseable {
 			return;
 		}
 		try {
-			int code = current.waitFor();
+			while (current.isAlive()) {
+				captureDescendants(current);
+				if (current.waitFor(1, TimeUnit.SECONDS)) {
+					break;
+				}
+			}
+			int code = current.isAlive() ? 1 : current.exitValue();
+			terminateTrackedDescendants(15);
 			lastExitCode = code;
 			process = null;
 			stdin = null;
@@ -570,6 +605,62 @@ final class ProcessSupervisor implements AutoCloseable {
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 		}
+	}
+
+	private void captureDescendants(Process root) {
+		try {
+			root.descendants()
+					.filter(ProcessHandle::isAlive)
+					.forEach(trackedDescendants::add);
+		} catch (RuntimeException ignored) {
+		}
+	}
+
+	private boolean terminateTrackedDescendants(long graceSeconds) {
+		pruneTrackedDescendants();
+		if (trackedDescendants.isEmpty()) {
+			return true;
+		}
+		long deadline = System.nanoTime()
+				+ TimeUnit.SECONDS.toNanos(Math.max(0L, graceSeconds));
+		while (System.nanoTime() < deadline
+				&& trackedDescendants.stream().anyMatch(ProcessHandle::isAlive)) {
+			try {
+				Thread.sleep(250);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				break;
+			}
+			pruneTrackedDescendants();
+		}
+		if (!trackedDescendants.isEmpty()) {
+			trackedDescendants.forEach(ProcessHandle::destroy);
+			waitForTrackedDescendants(5);
+		}
+		if (!trackedDescendants.isEmpty()) {
+			trackedDescendants.forEach(ProcessHandle::destroyForcibly);
+			waitForTrackedDescendants(5);
+		}
+		pruneTrackedDescendants();
+		return trackedDescendants.isEmpty();
+	}
+
+	private void waitForTrackedDescendants(long seconds) {
+		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(seconds);
+		while (System.nanoTime() < deadline
+				&& trackedDescendants.stream().anyMatch(ProcessHandle::isAlive)) {
+			try {
+				Thread.sleep(200);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return;
+			}
+			pruneTrackedDescendants();
+		}
+	}
+
+	private void pruneTrackedDescendants() {
+		trackedDescendants.removeIf(handle -> !handle.isAlive());
 	}
 
 	private void updateState() {
@@ -631,6 +722,7 @@ final class ProcessSupervisor implements AutoCloseable {
 	public void close() {
 		Process current = process;
 		if (current != null && current.isAlive()) {
+			captureDescendants(current);
 			if (config.usesManagedRuntime()) {
 				try {
 					command("!!MCDR server stop");
@@ -655,6 +747,7 @@ final class ProcessSupervisor implements AutoCloseable {
 				current.destroyForcibly();
 			}
 		}
+		terminateTrackedDescendants(5);
 		lifecycleExecutor.shutdownNow();
 	}
 

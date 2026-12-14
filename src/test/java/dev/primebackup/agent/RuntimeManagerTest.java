@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Automated regression tests for the corresponding PrimeBackup Porting component.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import org.junit.jupiter.api.Test;
@@ -7,7 +13,10 @@ import java.net.ServerSocket;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -83,6 +92,8 @@ class RuntimeManagerTest {
 		assertTrue(shellOpen > 0);
 		assertTrue(shellWait > shellOpen);
 		assertTrue(shell.contains(".primebackup-launch.lock"));
+		assertTrue(!shell.contains("seq "));
+		assertTrue(shell.contains("wget"));
 		assertTrue(Files.readString(server.resolve("START-HERE.txt")).contains("#console"));
 		assertTrue(Files.readString(tempDirectory.resolve("start-primebackup.ps1"))
 				.contains("$managerPort"));
@@ -90,6 +101,143 @@ class RuntimeManagerTest {
 				.contains("manager_port"));
 		assertPowerShellParses(server.resolve("Start-PrimeBackup.ps1"));
 		assertPowerShellParses(tempDirectory.resolve("start-primebackup.ps1"));
+	}
+
+	@Test
+	void rejectsRuntimePackForAnotherPlatform() throws Exception {
+		Path workspace = tempDirectory.resolve("workspace");
+		ManagerConfig config = ManagerConfig.load(tempDirectory.resolve("manager.properties"));
+		config.update(Map.of("workspaceDirectory", workspace.toString()));
+		RuntimeManager runtime = new RuntimeManager(config);
+		Path archive = tempDirectory.resolve("wrong-platform.zip");
+		try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
+			zip.putNextEntry(new ZipEntry("primebackup-runtime.json"));
+			zip.write((
+					"{\"platform\":\"unsupported-platform\","
+							+ "\"entrypoint\":\"python/bin/python3\"}"
+			).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			zip.closeEntry();
+			zip.putNextEntry(new ZipEntry("python/bin/python3"));
+			zip.write(new byte[] { 1 });
+			zip.closeEntry();
+		}
+		assertThrows(java.io.IOException.class,
+				() -> runtime.installRuntimePack(archive, RuntimeBackend.BUNDLED_CPYTHON));
+	}
+
+	@Test
+	void managesMinecraftPropertiesAndCustomStartupArguments() throws Exception {
+		Path server = tempDirectory.resolve("server");
+		Path workspace = tempDirectory.resolve("workspace");
+		Path mcdr = workspace.resolve("mcdr");
+		Files.createDirectories(server);
+		Files.createDirectories(mcdr);
+		Files.writeString(
+				server.resolve("server.properties"),
+				"# keep this comment\nmotd=Old MOTD\nmax-players=20\nonline-mode=true\ncustom-key=keep-me\n"
+		);
+		Files.writeString(
+				mcdr.resolve("config.yml"),
+				"language: zh_cn\n"
+						+ "start_command:\n"
+						+ "  - 'java'\n"
+						+ "  - '-Xms512M'\n"
+						+ "  - '-Xmx1024M'\n"
+						+ "  - '-jar'\n"
+						+ "  - 'server.jar'\n"
+						+ "  - 'nogui'\n"
+						+ "handler: vanilla_handler\n"
+		);
+		ManagerConfig config = ManagerConfig.load(tempDirectory.resolve("manager.properties"));
+		config.update(Map.of(
+				"serverDirectory", server.toString(),
+				"workspaceDirectory", workspace.toString()
+		));
+		RuntimeManager runtime = new RuntimeManager(config);
+
+		Map<String, Object> updatedConfig = runtime.updateMinecraftConfig(Map.of(
+				"motd", "中文服务器",
+				"max-players", "30",
+				"online-mode", "false"
+		));
+		@SuppressWarnings("unchecked")
+		Map<String, Object> values = (Map<String, Object>) updatedConfig.get("values");
+		assertEquals("中文服务器", values.get("motd"));
+		assertEquals(30, values.get("max-players"));
+		assertEquals(false, values.get("online-mode"));
+		String savedProperties = Files.readString(server.resolve("server.properties"));
+		assertTrue(savedProperties.contains("# keep this comment"));
+		assertTrue(savedProperties.contains("custom-key=keep-me"));
+		assertTrue(savedProperties.contains("motd=\\u4e2d\\u6587\\u670d\\u52a1\\u5668"));
+		try (var stream = Files.walk(workspace.resolve("backups"))) {
+			assertTrue(stream.anyMatch(path -> path.getFileName().toString().endsWith("-server.properties")));
+		}
+
+		runtime.updateMinecraftStartup(Map.of(
+				"extraJvmArgs", "-Dfile.encoding=UTF-8 -XX:+UseG1GC",
+				"extraServerArgs", "--port 25565"
+		));
+		Map<String, Object> startup = runtime.minecraftStartupSnapshot();
+		@SuppressWarnings("unchecked")
+		List<String> command = (List<String>) startup.get("command");
+		int jarIndex = command.indexOf("-jar");
+		assertTrue(jarIndex > 0);
+		assertEquals("-Dfile.encoding=UTF-8", command.get(jarIndex - 2));
+		assertEquals("-XX:+UseG1GC", command.get(jarIndex - 1));
+		assertEquals("--port", command.get(command.size() - 3));
+		assertEquals("25565", command.get(command.size() - 2));
+		assertEquals("nogui", command.get(command.size() - 1));
+
+		runtime.updateMinecraftStartup(Map.of(
+				"extraJvmArgs", "-Dfile.encoding=UTF-8",
+				"extraServerArgs", ""
+		));
+		@SuppressWarnings("unchecked")
+		List<String> commandAfter = (List<String>) runtime.minecraftStartupSnapshot().get("command");
+		assertEquals(0, commandAfter.stream().filter("-XX:+UseG1GC"::equals).count());
+		assertEquals(1, commandAfter.stream().filter("-Dfile.encoding=UTF-8"::equals).count());
+		assertTrue(!commandAfter.contains("--port 25565"));
+		assertThrows(IllegalArgumentException.class,
+				() -> runtime.updateMinecraftStartup(Map.of("extraJvmArgs", "-Xmx4096M")));
+		assertThrows(IllegalArgumentException.class,
+				() -> runtime.updateMinecraftStartup(Map.of("extraJvmArgs", "-jar other.jar")));
+		assertThrows(IllegalArgumentException.class,
+				() -> runtime.updateMinecraftConfig(Map.of("level-name", "../escape")));
+	}
+
+	@Test
+	void normalizesUnknownMinecraftPropertiesAndLocksSeedForExistingWorld() throws Exception {
+		Path server = tempDirectory.resolve("server");
+		Path workspace = tempDirectory.resolve("workspace");
+		Files.createDirectories(server.resolve("world"));
+		Files.writeString(
+				server.resolve("server.properties"),
+				"difficulty=unknown\n"
+						+ "gamemode=invalid\n"
+						+ "max-players=999999\n"
+						+ "level-name=world\n"
+						+ "level-seed=existing-seed\n"
+		);
+		ManagerConfig config = ManagerConfig.load(tempDirectory.resolve("manager.properties"));
+		config.update(Map.of(
+				"serverDirectory", server.toString(),
+				"workspaceDirectory", workspace.toString()
+		));
+		RuntimeManager runtime = new RuntimeManager(config);
+		Map<String, Object> snapshot = runtime.minecraftConfigSnapshot();
+		@SuppressWarnings("unchecked")
+		Map<String, Object> values = (Map<String, Object>) snapshot.get("values");
+		assertEquals("easy", values.get("difficulty"));
+		assertEquals("survival", values.get("gamemode"));
+		assertEquals(20, values.get("max-players"));
+		@SuppressWarnings("unchecked")
+		List<String> locked = (List<String>) snapshot.get("lockedFields");
+		assertTrue(locked.contains("level-seed"));
+		assertTrue(locked.contains("level-name"));
+		assertThrows(IllegalArgumentException.class,
+				() -> runtime.updateMinecraftConfig(Map.of("level-seed", "different-seed")));
+		assertThrows(IllegalArgumentException.class,
+				() -> runtime.updateMinecraftConfig(Map.of("level-name", "another-world")));
 	}
 
 	private static void assertPowerShellParses(Path script) throws Exception {

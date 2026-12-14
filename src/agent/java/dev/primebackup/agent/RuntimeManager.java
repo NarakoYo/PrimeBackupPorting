@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Prepares isolated workspaces, Python runtimes, MCDR/PB configuration, and cross-platform start scripts.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import java.io.IOException;
@@ -9,11 +15,13 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -77,20 +85,21 @@ final class RuntimeManager {
 	}
 
 	List<String> pythonCommand() throws IOException {
-		List<String> command = switch (config.runtimeBackend()) {
+		List<String> command = switch (effectiveRuntimeBackend()) {
 			case BUNDLED_CPYTHON -> bundledPython();
 			case SYSTEM_PYTHON -> parseCommand(config.pythonCommand().isBlank() ? defaultSystemPython() : config.pythonCommand());
 			case GRAALPY -> graalPython();
 		};
 		if (command.isEmpty()) {
-			throw new IOException("No Python command configured for " + config.runtimeBackend());
+			throw new IOException(pythonUnavailableMessage());
 		}
 		return command;
 	}
 
 	Map<String, String> pythonEnvironment() {
 		Map<String, String> environment = new LinkedHashMap<>();
-		if (config.runtimeBackend() == RuntimeBackend.SYSTEM_PYTHON) {
+		RuntimeBackend effectiveBackend = effectiveRuntimeBackend();
+		if (effectiveBackend == RuntimeBackend.SYSTEM_PYTHON) {
 			environment.put("PYTHONPATH", pythonLibraries().toString());
 		}
 		environment.put("PYTHONUTF8", "1");
@@ -103,19 +112,29 @@ final class RuntimeManager {
 		environment.put("PRIMEBACKUP_DATA_ROOT", config.serverDirectory().resolve("pb_files").toString());
 		environment.put("PRIMEBACKUP_PB_SOURCE", vendorRoot.resolve("PrimeBackup").toString());
 		environment.put("PRIMEBACKUP_PORTABLE_MODE",
-				config.runtimeBackend() == RuntimeBackend.GRAALPY ? "1" : "0");
+				effectiveBackend == RuntimeBackend.GRAALPY ? "1" : "0");
 		return environment;
 	}
 
 	Map<String, Object> status() {
 		Map<String, Object> output = new LinkedHashMap<>();
+		RuntimeBackend effectiveBackend = effectiveRuntimeBackend();
 		output.put("backend", config.runtimeBackend().name());
+		output.put("configuredBackend", config.runtimeBackend().name());
+		output.put("effectiveBackend", effectiveBackend.name());
+		output.put("fallbackActive", effectiveBackend != config.runtimeBackend());
+		output.put("hostPlatform", hostPlatform());
 		output.put("workspace", workspace.toString());
 		output.put("vendor", vendorRoot.toString());
 		output.put("mcdrDirectory", mcdrDirectory().toString());
 		output.put("pythonLibraries", pythonLibraries().toString());
 		output.put("embeddedVenv", embeddedVenvDirectory().toString());
-		output.put("portableMode", config.runtimeBackend() == RuntimeBackend.GRAALPY);
+		output.put("portableMode", effectiveBackend == RuntimeBackend.GRAALPY);
+		if (effectiveBackend != config.runtimeBackend()) {
+			output.put("fallbackReason",
+					"当前平台 " + hostPlatform()
+							+ " 没有匹配 JAR 的内置运行时，已回退到系统 Python；也可在设置中安装对应平台的运行时包。");
+		}
 		output.put("startupDiscovery", startupDiscovery());
 		try {
 			output.put("pythonCommand", String.join(" ", pythonCommand()));
@@ -261,14 +280,28 @@ final class RuntimeManager {
 			com.google.gson.JsonObject manifest = com.google.gson.JsonParser.parseString(
 					Files.readString(staging.resolve("primebackup-runtime.json"), StandardCharsets.UTF_8)
 			).getAsJsonObject();
+			String platform = manifest.has("platform")
+					? manifest.get("platform").getAsString()
+					: "";
+			if (!hostPlatform().equals(platform)) {
+				throw new IOException(
+						"Runtime pack platform '" + platform
+								+ "' does not match current host '" + hostPlatform()
+								+ "'. Download or build the runtime pack for this operating system."
+				);
+			}
 			String entrypoint = manifest.get("entrypoint").getAsString();
 			Path executable = staging.resolve(entrypoint).normalize();
 			if (!executable.startsWith(staging) || !Files.isRegularFile(executable)) {
 				throw new IOException("Runtime pack entrypoint is invalid: " + entrypoint);
 			}
+			markRuntimeExecutable(executable);
 		} catch (RuntimeException e) {
 			deleteTree(staging);
 			throw new IOException("Runtime pack manifest is invalid", e);
+		} catch (IOException e) {
+			deleteTree(staging);
+			throw e;
 		}
 		Files.createDirectories(runtimeRoot);
 		if (Files.exists(target)) {
@@ -289,9 +322,21 @@ final class RuntimeManager {
 		Path target = embeddedRuntimeRoot();
 		Path marker = target.resolve(".primebackup-venv");
 		String markerValue = "venv-" + ManagerMain.VERSION;
-		if (Files.isRegularFile(marker)
-				&& markerValue.equals(Files.readString(marker, StandardCharsets.UTF_8).trim())
-				&& Files.isRegularFile(embeddedPythonExecutable())) {
+		String incompatibleMarker = "incompatible:" + markerValue + ":" + hostPlatform();
+		if (Files.isRegularFile(marker)) {
+			String existingMarker = Files.readString(marker, StandardCharsets.UTF_8).trim();
+			if (markerValue.equals(existingMarker)
+					&& Files.isRegularFile(embeddedPythonExecutable())) {
+				return;
+			}
+			if (incompatibleMarker.equals(existingMarker)) {
+				return;
+			}
+		}
+		String embeddedPlatform = embeddedRuntimePlatform();
+		if (embeddedPlatform != null && !hostPlatform().equals(embeddedPlatform)) {
+			Files.createDirectories(target);
+			Files.writeString(marker, incompatibleMarker + "\n", StandardCharsets.UTF_8);
 			return;
 		}
 		Path runtimeRoot = workspace.resolve("runtime");
@@ -328,6 +373,7 @@ final class RuntimeManager {
 			if (!Files.isRegularFile(embeddedPythonExecutable())) {
 				throw new IOException("Embedded venv Python executable is missing");
 			}
+			markRuntimeExecutable(embeddedPythonExecutable());
 			Files.writeString(marker, markerValue + "\n", StandardCharsets.UTF_8);
 		} finally {
 			if (Files.exists(staging)) {
@@ -337,10 +383,37 @@ final class RuntimeManager {
 	}
 
 	private Path embeddedPythonExecutable() {
-		if (System.getProperty("os.name").toLowerCase().contains("win")) {
+		Path installed = installedRuntimeEntrypoint(embeddedRuntimeRoot());
+		if (installed != null) {
+			return installed;
+		}
+		if (isWindows()) {
 			return embeddedVenvDirectory().resolve("Scripts").resolve("python.exe");
 		}
 		return embeddedVenvDirectory().resolve("bin").resolve("python3");
+	}
+
+	private static String embeddedRuntimePlatform() throws IOException {
+		try (InputStream resource = RuntimeManager.class.getResourceAsStream(EMBEDDED_RUNTIME_RESOURCE)) {
+			if (resource == null) {
+				throw new IOException("Embedded venv runtime archive is missing: " + EMBEDDED_RUNTIME_RESOURCE);
+			}
+			try (ZipInputStream zip = new ZipInputStream(resource, StandardCharsets.UTF_8)) {
+				ZipEntry entry;
+				while ((entry = zip.getNextEntry()) != null) {
+					if (!"primebackup-runtime.json".equals(normalizedZipEntryName(entry))) {
+						continue;
+					}
+					com.google.gson.JsonObject manifest = com.google.gson.JsonParser.parseString(
+							new String(zip.readAllBytes(), StandardCharsets.UTF_8)
+					).getAsJsonObject();
+					return manifest.has("platform") ? manifest.get("platform").getAsString() : "";
+				}
+			}
+		} catch (RuntimeException e) {
+			throw new IOException("Embedded runtime manifest is invalid", e);
+		}
+		return null;
 	}
 
 	private static String normalizedZipEntryName(ZipEntry entry) {
@@ -483,6 +556,689 @@ final class RuntimeManager {
 		}
 		yaml.append("write_server_output_to_log_file: false\n");
 		Files.writeString(target, yaml, StandardCharsets.UTF_8);
+	}
+
+	synchronized Map<String, Object> minecraftConfigSnapshot() throws IOException {
+		Path propertiesPath = config.serverDirectory().resolve("server.properties");
+		Map<String, String> raw = readServerProperties(propertiesPath);
+		String levelName = propertyLevelName(raw.get("level-name"));
+		Map<String, Object> values = new LinkedHashMap<>();
+		values.put("motd", raw.getOrDefault("motd", "A Minecraft Server"));
+		values.put("difficulty", propertyChoice(
+				raw.get("difficulty"),
+				List.of("peaceful", "easy", "normal", "hard"),
+				"easy"
+		));
+		values.put("gamemode", propertyChoice(
+				raw.get("gamemode"),
+				List.of("survival", "creative", "adventure", "spectator"),
+				"survival"
+		));
+		values.put("max-players", propertyIntegerInRange(raw, "max-players", 20, 1, 10000));
+		values.put("view-distance", propertyIntegerInRange(raw, "view-distance", 10, 3, 32));
+		values.put("simulation-distance", propertyIntegerInRange(raw, "simulation-distance", 10, 3, 32));
+		values.put("spawn-protection", propertyIntegerInRange(raw, "spawn-protection", 16, 0, 1000));
+		values.put("server-port", propertyIntegerInRange(raw, "server-port", 25565, 1, 65535));
+		values.put("server-ip", raw.getOrDefault("server-ip", ""));
+		values.put("level-name", levelName);
+		values.put("level-seed", raw.getOrDefault("level-seed", ""));
+		values.put("pause-when-empty-seconds",
+				propertyIntegerInRange(raw, "pause-when-empty-seconds", 60, 0, 86400));
+		values.put("online-mode", propertyBoolean(raw, "online-mode", true));
+		values.put("white-list", propertyBoolean(raw, "white-list", false));
+		values.put("pvp", propertyBoolean(raw, "pvp", true));
+		values.put("allow-flight", propertyBoolean(raw, "allow-flight", false));
+		values.put("hardcore", propertyBoolean(raw, "hardcore", false));
+		values.put("enforce-whitelist", propertyBoolean(raw, "enforce-whitelist", false));
+		List<String> lockedFields = new ArrayList<>();
+		Map<String, String> lockedReasons = new LinkedHashMap<>();
+		lockedFields.add("level-seed");
+		lockedReasons.put("level-seed", "世界种子在已有世界创建后不能通过 server.properties 安全修改");
+		Path worldDirectory = config.serverDirectory().resolve(levelName);
+		if (Files.exists(worldDirectory)) {
+			lockedFields.add("level-name");
+			lockedReasons.put("level-name", "当前世界目录已存在，切换目录可能创建新世界；请在确认后手动调整");
+		}
+		Map<String, Object> output = new LinkedHashMap<>();
+		output.put("propertiesPath", propertiesPath.toString());
+		output.put("mcdrConfigPath", mcdrDirectory().resolve("config.yml").toString());
+		output.put("exists", Files.isRegularFile(propertiesPath));
+		output.put("values", values);
+		output.put("lockedFields", lockedFields);
+		output.put("lockedReasons", lockedReasons);
+		return output;
+	}
+
+	synchronized Map<String, Object> updateMinecraftConfig(Map<String, Object> body) throws IOException {
+		Map<String, Object> before = minecraftConfigSnapshot();
+		@SuppressWarnings("unchecked")
+		Map<String, Object> currentValues = (Map<String, Object>) before.get("values");
+		@SuppressWarnings("unchecked")
+		Map<String, String> lockedReasons = (Map<String, String>) before.get("lockedReasons");
+		for (String lockedField : lockedReasons.keySet()) {
+			if (!body.containsKey(lockedField)) {
+				continue;
+			}
+			String requested = stringValue(body.get(lockedField));
+			String current = stringValue(currentValues.get(lockedField));
+			if (!requested.equals(current)) {
+				throw new IllegalArgumentException(
+						"该配置不可在网页中修改：" + lockedReasons.get(lockedField)
+				);
+			}
+		}
+		Map<String, String> updates = validateMinecraftConfigChanges(body);
+		if (updates.isEmpty()) {
+			Map<String, Object> unchanged = minecraftConfigSnapshot();
+			unchanged.put("updated", List.of());
+			return unchanged;
+		}
+		Path propertiesPath = config.serverDirectory().resolve("server.properties");
+		backupFile(propertiesPath);
+		List<String> lines = Files.isRegularFile(propertiesPath)
+				? new ArrayList<>(Files.readAllLines(propertiesPath, StandardCharsets.UTF_8))
+				: new ArrayList<>();
+		Set<String> applied = new HashSet<>();
+		for (int i = 0; i < lines.size(); i++) {
+			String line = lines.get(i);
+			String trimmed = line.trim();
+			if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) {
+				continue;
+			}
+			int separator = line.indexOf('=');
+			if (separator < 1) {
+				separator = line.indexOf(':');
+			}
+			if (separator < 1) {
+				continue;
+			}
+			String key = line.substring(0, separator).trim();
+			if (updates.containsKey(key)) {
+				lines.set(i, key + "=" + escapePropertyValue(updates.get(key)));
+				applied.add(key);
+			}
+		}
+		for (Map.Entry<String, String> entry : updates.entrySet()) {
+			if (!applied.contains(entry.getKey())) {
+				lines.add(entry.getKey() + "=" + escapePropertyValue(entry.getValue()));
+			}
+		}
+		writeUtf8Atomic(propertiesPath, String.join("\n", lines) + "\n");
+		Map<String, Object> snapshot = minecraftConfigSnapshot();
+		snapshot.put("updated", new ArrayList<>(updates.keySet()));
+		return snapshot;
+	}
+
+	synchronized Map<String, Object> minecraftStartupSnapshot() throws IOException {
+		List<String> command = readMcdrStartCommand();
+		StartupExtras extras = readStartupExtras();
+		Map<String, Object> output = new LinkedHashMap<>();
+		output.put("configPath", mcdrDirectory().resolve("config.yml").toString());
+		output.put("command", command);
+		output.put("commandDisplay", formatArgumentList(command));
+		output.put("extraJvmArgs", formatArgumentList(extras.jvmArgs()));
+		output.put("extraServerArgs", formatArgumentList(extras.serverArgs()));
+		output.put("startupDiscovery", startupDiscovery());
+		return output;
+	}
+
+	synchronized Map<String, Object> updateMinecraftStartup(Map<String, Object> body) throws IOException {
+		List<String> newJvmArgs = validateStartupTokens(
+				"附加 JVM 参数",
+				parseStartupArguments(stringValue(body.get("extraJvmArgs"))),
+				true
+		);
+		List<String> newServerArgs = validateStartupTokens(
+				"附加服务端参数",
+				parseStartupArguments(stringValue(body.get("extraServerArgs"))),
+				false
+		);
+		List<String> command = new ArrayList<>(readMcdrStartCommand());
+		StartupExtras previous = readStartupExtras();
+		removeSequence(command, previous.jvmArgs());
+		removeSequence(command, previous.serverArgs());
+		int jarIndex = command.indexOf("-jar");
+		if (jarIndex < 0 || jarIndex + 1 >= command.size()) {
+			throw new IOException("当前 MCDR start_command 缺少 '-jar <服务器 JAR>'，无法安全追加参数");
+		}
+		int serverInsertIndex = jarIndex + 2;
+		if (!command.isEmpty() && command.get(command.size() - 1).equalsIgnoreCase("nogui")) {
+			serverInsertIndex = command.size() - 1;
+		}
+		command.addAll(jarIndex, newJvmArgs);
+		serverInsertIndex += newJvmArgs.size();
+		command.addAll(serverInsertIndex, newServerArgs);
+		writeMcdrStartCommand(command);
+		writeStartupExtras(new StartupExtras(newJvmArgs, newServerArgs));
+		Map<String, Object> snapshot = minecraftStartupSnapshot();
+		snapshot.put("updated", true);
+		return snapshot;
+	}
+
+	private Map<String, String> validateMinecraftConfigChanges(Map<String, Object> body) {
+		Set<String> allowed = Set.of(
+				"motd", "difficulty", "gamemode", "max-players", "view-distance",
+				"simulation-distance", "spawn-protection", "server-port", "server-ip",
+				"level-name", "level-seed", "pause-when-empty-seconds", "online-mode",
+				"white-list", "pvp", "allow-flight", "hardcore", "enforce-whitelist"
+		);
+		Map<String, String> updates = new LinkedHashMap<>();
+		for (Map.Entry<String, Object> entry : body.entrySet()) {
+			String key = entry.getKey();
+			if (!allowed.contains(key)) {
+				throw new IllegalArgumentException("未知的 Minecraft 配置项: " + key);
+			}
+			Object value = entry.getValue();
+			switch (key) {
+				case "motd" -> {
+					String text = strictPropertyText(value, "MOTD", 256, true);
+					updates.put(key, text);
+				}
+				case "level-seed" -> updates.put(key, strictPropertyText(value, "世界种子", 256, true));
+				case "server-ip" -> {
+					String text = strictPropertyText(value, "服务端监听地址", 255, true).trim();
+					if (!text.isEmpty() && !text.matches("[A-Za-z0-9._:%-]+")) {
+						throw new IllegalArgumentException("服务端监听地址格式无效");
+					}
+					updates.put(key, text);
+				}
+				case "level-name" -> {
+					String text = strictPropertyText(value, "世界目录名", 128, false);
+					if (text.equals(".") || text.equals("..")
+							|| text.contains("/") || text.contains("\\") || text.contains("..")) {
+						throw new IllegalArgumentException("世界目录名不能包含路径分隔符或 ..");
+					}
+					updates.put(key, text);
+				}
+				case "difficulty" -> {
+					String text = strictPropertyText(value, "难度", 16, false).toLowerCase(Locale.ROOT);
+					if (!List.of("peaceful", "easy", "normal", "hard").contains(text)) {
+						throw new IllegalArgumentException("难度只能是 peaceful、easy、normal 或 hard");
+					}
+					updates.put(key, text);
+				}
+				case "gamemode" -> {
+					String text = strictPropertyText(value, "默认游戏模式", 16, false).toLowerCase(Locale.ROOT);
+					if (!List.of("survival", "creative", "adventure", "spectator").contains(text)) {
+						throw new IllegalArgumentException("游戏模式只能是 survival、creative、adventure 或 spectator");
+					}
+					updates.put(key, text);
+				}
+				case "max-players" -> updates.put(key, Integer.toString(
+						strictPropertyInteger(value, "最大玩家数", 1, 10000)));
+				case "view-distance", "simulation-distance" -> updates.put(key, Integer.toString(
+						strictPropertyInteger(value, "视距", 3, 32)));
+				case "spawn-protection" -> updates.put(key, Integer.toString(
+						strictPropertyInteger(value, "出生点保护半径", 0, 1000)));
+				case "server-port" -> updates.put(key, Integer.toString(
+						strictPropertyInteger(value, "Minecraft 服务端端口", 1, 65535)));
+				case "pause-when-empty-seconds" -> updates.put(key, Integer.toString(
+						strictPropertyInteger(value, "空服暂停时间", 0, 86400)));
+				default -> updates.put(key, Boolean.toString(strictPropertyBoolean(value, key)));
+			}
+		}
+		return updates;
+	}
+
+	private static boolean strictPropertyBoolean(Object value, String key) {
+		if (value instanceof Boolean bool) {
+			return bool;
+		}
+		String text = String.valueOf(value == null ? "" : value).trim().toLowerCase(Locale.ROOT);
+		if (text.equals("true") || text.equals("on") || text.equals("1")) {
+			return true;
+		}
+		if (text.equals("false") || text.equals("off") || text.equals("0")) {
+			return false;
+		}
+		throw new IllegalArgumentException("配置项 " + key + " 必须是 true 或 false");
+	}
+
+	private static int strictPropertyInteger(Object value, String label, int minimum, int maximum) {
+		int parsed;
+		try {
+			parsed = value instanceof Number number
+					? number.intValue()
+					: Integer.parseInt(String.valueOf(value).trim());
+		} catch (RuntimeException e) {
+			throw new IllegalArgumentException(label + "必须是整数");
+		}
+		if (parsed < minimum || parsed > maximum) {
+			throw new IllegalArgumentException(label + "必须在 " + minimum + "-" + maximum + " 之间");
+		}
+		return parsed;
+	}
+
+	private static String strictPropertyText(Object value, String label, int maxLength, boolean allowEmpty) {
+		String text = String.valueOf(value == null ? "" : value);
+		if (text.indexOf('\0') >= 0 || text.indexOf('\r') >= 0 || text.indexOf('\n') >= 0) {
+			throw new IllegalArgumentException(label + "不能包含控制字符或换行");
+		}
+		if (text.length() > maxLength) {
+			throw new IllegalArgumentException(label + "长度不能超过 " + maxLength);
+		}
+		if (!allowEmpty && text.isBlank()) {
+			throw new IllegalArgumentException(label + "不能为空");
+		}
+		return text;
+	}
+
+	private static Map<String, String> readServerProperties(Path file) throws IOException {
+		Map<String, String> values = new LinkedHashMap<>();
+		values.put("motd", "A Minecraft Server");
+		values.put("difficulty", "easy");
+		values.put("gamemode", "survival");
+		values.put("max-players", "20");
+		values.put("view-distance", "10");
+		values.put("simulation-distance", "10");
+		values.put("spawn-protection", "16");
+		values.put("server-port", "25565");
+		values.put("server-ip", "");
+		values.put("level-name", "world");
+		values.put("level-seed", "");
+		values.put("pause-when-empty-seconds", "60");
+		values.put("online-mode", "true");
+		values.put("white-list", "false");
+		values.put("pvp", "true");
+		values.put("allow-flight", "false");
+		values.put("hardcore", "false");
+		values.put("enforce-whitelist", "false");
+		if (!Files.isRegularFile(file)) {
+			return values;
+		}
+		for (String line : Files.readAllLines(file, StandardCharsets.UTF_8)) {
+			String trimmed = line.trim();
+			if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("!")) {
+				continue;
+			}
+			int separator = line.indexOf('=');
+			if (separator < 1) {
+				separator = line.indexOf(':');
+			}
+			if (separator < 1) {
+				continue;
+			}
+			String key = line.substring(0, separator).trim();
+			if (!values.containsKey(key)) {
+				continue;
+			}
+			String raw = line.substring(separator + 1).stripLeading();
+			values.put(key, unescapePropertyValue(raw));
+		}
+		return values;
+	}
+
+	private static int propertyIntegerInRange(
+			Map<String, String> values,
+			String key,
+			int fallback,
+			int minimum,
+			int maximum
+	) {
+		try {
+			int parsed = Integer.parseInt(values.getOrDefault(key, Integer.toString(fallback)).trim());
+			return parsed >= minimum && parsed <= maximum ? parsed : fallback;
+		} catch (RuntimeException e) {
+			return fallback;
+		}
+	}
+
+	private static String propertyChoice(String value, List<String> allowed, String fallback) {
+		String normalized = String.valueOf(value == null ? "" : value).trim().toLowerCase(Locale.ROOT);
+		return allowed.contains(normalized) ? normalized : fallback;
+	}
+
+	private static String propertyLevelName(String value) {
+		String text = String.valueOf(value == null ? "" : value).trim();
+		if (text.isEmpty()
+				|| text.equals(".")
+				|| text.equals("..")
+				|| text.contains("/")
+				|| text.contains("\\")
+				|| text.contains("..")) {
+			return "world";
+		}
+		return text.length() > 128 ? "world" : text;
+	}
+
+	private static boolean propertyBoolean(Map<String, String> values, String key, boolean fallback) {
+		String value = values.get(key);
+		if (value == null) {
+			return fallback;
+		}
+		return switch (value.trim().toLowerCase(Locale.ROOT)) {
+			case "true", "on", "1" -> true;
+			case "false", "off", "0" -> false;
+			default -> fallback;
+		};
+	}
+
+	private static String escapePropertyValue(String value) {
+		StringBuilder output = new StringBuilder();
+		for (int i = 0; i < value.length(); i++) {
+			char character = value.charAt(i);
+			switch (character) {
+				case '\\' -> output.append("\\\\");
+				case '\t' -> output.append("\\t");
+				case '\f' -> output.append("\\f");
+				case '\r' -> output.append("\\r");
+				case '\n' -> output.append("\\n");
+				case ' ' -> {
+					if (i == 0 || i == value.length() - 1) {
+						output.append("\\ ");
+					} else {
+						output.append(' ');
+					}
+				}
+				default -> {
+					if (character < 0x20 || character > 0x7e) {
+						output.append(String.format("\\u%04x", (int) character));
+					} else {
+						output.append(character);
+					}
+				}
+			}
+		}
+		return output.toString();
+	}
+
+	private static String unescapePropertyValue(String value) {
+		StringBuilder output = new StringBuilder();
+		for (int i = 0; i < value.length(); i++) {
+			char character = value.charAt(i);
+			if (character != '\\' || i + 1 >= value.length()) {
+				output.append(character);
+				continue;
+			}
+			char next = value.charAt(++i);
+			switch (next) {
+				case 't' -> output.append('\t');
+				case 'n' -> output.append('\n');
+				case 'r' -> output.append('\r');
+				case 'f' -> output.append('\f');
+				case 'u' -> {
+					if (i + 4 < value.length()) {
+						try {
+							output.append((char) Integer.parseInt(value.substring(i + 1, i + 5), 16));
+							i += 4;
+						} catch (NumberFormatException e) {
+							output.append("\\u");
+						}
+					} else {
+						output.append("\\u");
+					}
+				}
+				default -> output.append(next);
+			}
+		}
+		return output.toString();
+	}
+
+	private List<String> readMcdrStartCommand() throws IOException {
+		Path file = mcdrDirectory().resolve("config.yml");
+		if (!Files.isRegularFile(file)) {
+			return config.serverJar() == null ? List.of() : defaultStartCommand();
+		}
+		List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+		List<String> command = new ArrayList<>();
+		boolean found = false;
+		for (int i = 0; i < lines.size(); i++) {
+			String trim = lines.get(i).trim();
+			if (!trim.equals("start_command:") && !trim.startsWith("start_command:")) {
+				continue;
+			}
+			if (!trim.equals("start_command:")) {
+				String inline = trim.substring("start_command:".length()).trim();
+				if (!inline.isEmpty() && !inline.equals("[]")) {
+					throw new IOException("暂不支持内联 YAML start_command，请使用列表格式");
+				}
+			}
+			found = true;
+			for (int j = i + 1; j < lines.size(); j++) {
+				String item = lines.get(j).trim();
+				if (item.isEmpty()) {
+					continue;
+				}
+				if (!item.startsWith("-")) {
+					break;
+				}
+				command.add(parseYamlScalar(item.substring(1).trim()));
+			}
+			break;
+		}
+		return found ? command : List.of();
+	}
+
+	private void writeMcdrStartCommand(List<String> command) throws IOException {
+		Path file = mcdrDirectory().resolve("config.yml");
+		backupFile(file);
+		List<String> lines = Files.isRegularFile(file)
+				? new ArrayList<>(Files.readAllLines(file, StandardCharsets.UTF_8))
+				: new ArrayList<>();
+		List<String> block = new ArrayList<>();
+		block.add("start_command:");
+		for (String part : command) {
+			block.add("  - " + yamlQuote(part));
+		}
+		int start = -1;
+		for (int i = 0; i < lines.size(); i++) {
+			String trim = lines.get(i).trim();
+			if (trim.equals("start_command:") || trim.startsWith("start_command:")) {
+				start = i;
+				break;
+			}
+		}
+		if (start < 0) {
+			lines.addAll(block);
+		} else {
+			int end = start + 1;
+			while (end < lines.size()) {
+				String trim = lines.get(end).trim();
+				if (trim.startsWith("-")) {
+					end++;
+					continue;
+				}
+				if (trim.isEmpty()) {
+					int next = end + 1;
+					while (next < lines.size() && lines.get(next).trim().isEmpty()) {
+						next++;
+					}
+					if (next < lines.size() && lines.get(next).trim().startsWith("-")) {
+						end++;
+						continue;
+					}
+				}
+				break;
+			}
+			lines.subList(start, end).clear();
+			lines.addAll(start, block);
+		}
+		writeUtf8Atomic(file, String.join("\n", lines) + "\n");
+	}
+
+	private StartupExtras readStartupExtras() {
+		Path file = workspace.resolve("minecraft-startup.json");
+		if (!Files.isRegularFile(file)) {
+			return new StartupExtras(List.of(), List.of());
+		}
+		try {
+			com.google.gson.JsonObject root = com.google.gson.JsonParser.parseString(
+					Files.readString(file, StandardCharsets.UTF_8)
+			).getAsJsonObject();
+			return new StartupExtras(
+					jsonStringList(root, "jvmArgs"),
+					jsonStringList(root, "serverArgs")
+			);
+		} catch (Exception e) {
+			return new StartupExtras(List.of(), List.of());
+		}
+	}
+
+	private static List<String> jsonStringList(com.google.gson.JsonObject root, String key) {
+		if (!root.has(key) || !root.get(key).isJsonArray()) {
+			return List.of();
+		}
+		List<String> result = new ArrayList<>();
+		for (com.google.gson.JsonElement element : root.getAsJsonArray(key)) {
+			if (element != null && element.isJsonPrimitive()) {
+				result.add(element.getAsString());
+			}
+		}
+		return result;
+	}
+
+	private void writeStartupExtras(StartupExtras extras) throws IOException {
+		Map<String, Object> output = new LinkedHashMap<>();
+		output.put("jvmArgs", extras.jvmArgs());
+		output.put("serverArgs", extras.serverArgs());
+		output.put("updatedAt", java.time.Instant.now().toString());
+		String json = new com.google.gson.GsonBuilder()
+				.setPrettyPrinting()
+				.create()
+				.toJson(output) + "\n";
+		writeUtf8Atomic(workspace.resolve("minecraft-startup.json"), json);
+	}
+
+	private static List<String> parseStartupArguments(String value) {
+		if (value == null || value.isBlank()) {
+			return List.of();
+		}
+		List<String> tokens = new ArrayList<>();
+		StringBuilder current = new StringBuilder();
+		char quote = 0;
+		boolean tokenStarted = false;
+		for (int i = 0; i < value.length(); i++) {
+			char character = value.charAt(i);
+			if (quote != 0) {
+				if (character == quote) {
+					quote = 0;
+				} else if (character == '\\' && quote == '"' && i + 1 < value.length()
+						&& (value.charAt(i + 1) == '"' || value.charAt(i + 1) == '\\')) {
+					current.append(value.charAt(++i));
+				} else {
+					current.append(character);
+				}
+				continue;
+			}
+			if (character == '"' || character == '\'') {
+				quote = character;
+				tokenStarted = true;
+			} else if (Character.isWhitespace(character)) {
+				if (tokenStarted) {
+					tokens.add(current.toString());
+					current.setLength(0);
+					tokenStarted = false;
+				}
+			} else {
+				current.append(character);
+				tokenStarted = true;
+			}
+		}
+		if (quote != 0) {
+			throw new IllegalArgumentException("启动参数中的引号未闭合");
+		}
+		if (tokenStarted) {
+			tokens.add(current.toString());
+		}
+		return tokens;
+	}
+
+	private static List<String> validateStartupTokens(String label, List<String> tokens, boolean jvm) {
+		if (tokens.size() > 64) {
+			throw new IllegalArgumentException(label + "最多允许 64 个参数");
+		}
+		int totalLength = 0;
+		for (String token : tokens) {
+			if (token.indexOf('\0') >= 0 || token.indexOf('\r') >= 0 || token.indexOf('\n') >= 0) {
+				throw new IllegalArgumentException(label + "不能包含控制字符或换行");
+			}
+			totalLength += token.length() + 1;
+			if (totalLength > 4096) {
+				throw new IllegalArgumentException(label + "总长度不能超过 4096");
+			}
+		}
+		if (jvm) {
+			for (String token : tokens) {
+				String lower = token.toLowerCase(Locale.ROOT);
+				if (lower.equals("-jar") || lower.equals("-cp") || lower.equals("-classpath")
+						|| lower.equals("--class-path") || lower.equals("-m") || lower.equals("--module")) {
+					throw new IllegalArgumentException("附加 JVM 参数不能覆盖 -jar 或类路径参数");
+				}
+				if (lower.startsWith("-xms") || lower.startsWith("-xmx")) {
+					throw new IllegalArgumentException("请在基础运行设置中调整 Java 内存，不要重复填写 -Xms/-Xmx");
+				}
+			}
+		}
+		return List.copyOf(tokens);
+	}
+
+	private static boolean removeSequence(List<String> values, List<String> sequence) {
+		if (sequence.isEmpty() || values.size() < sequence.size()) {
+			return false;
+		}
+		for (int i = 0; i <= values.size() - sequence.size(); i++) {
+			if (values.subList(i, i + sequence.size()).equals(sequence)) {
+				values.subList(i, i + sequence.size()).clear();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static String formatArgumentList(List<String> values) {
+		List<String> formatted = new ArrayList<>();
+		for (String value : values) {
+			if (value.isEmpty()) {
+				formatted.add("\"\"");
+			} else if (value.chars().anyMatch(Character::isWhitespace) || value.indexOf('"') >= 0) {
+				formatted.add("\"" + value.replace("\"", "\\\"") + "\"");
+			} else {
+				formatted.add(value);
+			}
+		}
+		return String.join(" ", formatted);
+	}
+
+	private static String parseYamlScalar(String value) {
+		if (value.length() >= 2 && value.startsWith("'") && value.endsWith("'")) {
+			return value.substring(1, value.length() - 1).replace("''", "'");
+		}
+		if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
+			return value.substring(1, value.length() - 1)
+					.replace("\\\"", "\"")
+					.replace("\\\\", "\\");
+		}
+		return value;
+	}
+
+	private static String stringValue(Object value) {
+		return value == null ? "" : String.valueOf(value);
+	}
+
+	private static void writeUtf8Atomic(Path target, String content) throws IOException {
+		Path parent = target.getParent();
+		if (parent != null) {
+			Files.createDirectories(parent);
+		}
+		Path temporary = target.resolveSibling(target.getFileName() + ".primebackup.tmp");
+		try {
+			Files.writeString(temporary, content, StandardCharsets.UTF_8);
+			try {
+				Files.move(
+						temporary,
+						target,
+						StandardCopyOption.REPLACE_EXISTING,
+						StandardCopyOption.ATOMIC_MOVE
+				);
+			} catch (java.nio.file.AtomicMoveNotSupportedException e) {
+				Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+			}
+		} finally {
+			Files.deleteIfExists(temporary);
+		}
+	}
+
+	private record StartupExtras(List<String> jvmArgs, List<String> serverArgs) {
 	}
 
 	private List<String> defaultStartCommand() {
@@ -662,13 +1418,19 @@ final class RuntimeManager {
 
 	private void ensurePythonDependencies() throws IOException, InterruptedException {
 		List<String> python = pythonCommand();
+		RuntimeBackend effectiveBackend = effectiveRuntimeBackend();
 		List<String> check = new ArrayList<>(python);
 		check.add("-c");
 		check.add("import mcdreforged, sqlalchemy, pydantic, pathspec, psutil, ruamel.yaml");
 		ProcessBuilder builder = new ProcessBuilder(check);
 		builder.environment().putAll(pythonEnvironment());
 		builder.redirectErrorStream(true);
-		Process process = builder.start();
+		Process process;
+		try {
+			process = builder.start();
+		} catch (IOException e) {
+			throw new IOException(pythonUnavailableMessage(), e);
+		}
 		String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
 		if (process.waitFor(15, TimeUnit.SECONDS) && process.exitValue() == 0) {
 			return;
@@ -679,6 +1441,15 @@ final class RuntimeManager {
 		if (config.runtimeBackend() == RuntimeBackend.BUNDLED_CPYTHON
 				&& Files.isRegularFile(embeddedPythonExecutable())) {
 			throw new IOException("Embedded CPython venv dependencies are incomplete:\n" + output);
+		}
+		if (config.runtimeBackend() == RuntimeBackend.BUNDLED_CPYTHON
+				&& effectiveBackend == RuntimeBackend.SYSTEM_PYTHON) {
+			throw new IOException(
+					"当前平台 " + hostPlatform()
+							+ " 没有匹配此 JAR 的内置 CPython，系统 Python 回退也缺少 MCDR/PB 依赖。"
+							+ "请在设置中导入当前平台的运行时 ZIP 包，或切换到系统 Python 并确认安装依赖：\n"
+							+ output
+			);
 		}
 		if (config.runtimeBackend() == RuntimeBackend.GRAALPY) {
 			throw new IOException("GraalPy portable runtime dependencies are incomplete: " + output);
@@ -783,8 +1554,10 @@ final class RuntimeManager {
 				    port_line=$(sed -n 's/^port=\\([0-9][0-9]*\\)$/\\1/p' "$config" | head -n 1)
 				    if [ -n "$port_line" ]; then manager_port="$port_line"; fi
 				fi
-				if command -v curl >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:$manager_port/health" >/dev/null 2>&1; then
-				    exit 0
+				if command -v curl >/dev/null 2>&1; then
+				    if curl -fsS "http://127.0.0.1:$manager_port/health" >/dev/null 2>&1; then exit 0; fi
+				elif command -v wget >/dev/null 2>&1; then
+				    if wget -q -O /dev/null "http://127.0.0.1:$manager_port/health" >/dev/null 2>&1; then exit 0; fi
 				fi
 				mcdr_config="$home/workspace/mcdr/config.yml"
 				java_path=""
@@ -917,7 +1690,22 @@ final class RuntimeManager {
 				fi
 				token=$(sed -n 's/^token=//p' "$properties" 2>/dev/null | head -n 1 || true)
 				healthy() {
-				    command -v curl >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1
+				    if command -v curl >/dev/null 2>&1; then
+				        curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1
+				        return $?
+				    fi
+				    if command -v wget >/dev/null 2>&1; then
+				        wget -q -O /dev/null "http://127.0.0.1:$port/health" >/dev/null 2>&1
+				        return $?
+				    fi
+				    return 1
+				}
+				fetch_status() {
+				    if command -v curl >/dev/null 2>&1; then
+				        curl -fsS -H "X-PrimeBackup-Token: $token" "http://127.0.0.1:$port/api/v1/status" 2>/dev/null || true
+				    elif command -v wget >/dev/null 2>&1; then
+				        wget -q -O - --header="X-PrimeBackup-Token: $token" "http://127.0.0.1:$port/api/v1/status" 2>/dev/null || true
+				    fi
 				}
 				lock_dir="$root/.primebackup-launch.lock"
 				if ! mkdir "$lock_dir" 2>/dev/null; then
@@ -928,9 +1716,11 @@ final class RuntimeManager {
 				    fi
 				fi
 				if ! mkdir "$lock_dir" 2>/dev/null; then
-				    for i in $(seq 1 240); do
+				    i=1
+				    while [ "$i" -le 240 ]; do
 				        if healthy; then break; fi
 				        sleep 0.5
+				        i=$((i + 1))
 				    done
 				    if healthy; then
 				        if command -v xdg-open >/dev/null 2>&1; then xdg-open "http://127.0.0.1:$port/#console" >/dev/null 2>&1 || true
@@ -945,9 +1735,11 @@ final class RuntimeManager {
 				    nohup "$launcher" > "$root/manager-console.log" 2>&1 &
 				fi
 				ok=false
-				for i in $(seq 1 120); do
+				i=1
+				while [ "$i" -le 120 ]; do
 				    if healthy; then ok=true; break; fi
 				    sleep 1
+				    i=$((i + 1))
 				done
 				if [ "$ok" != true ]; then
 				    printf '%s\n' 'PrimeBackup manager did not become healthy within 120 seconds.' > "$root/STARTUP-ERROR.txt"
@@ -962,16 +1754,20 @@ final class RuntimeManager {
 				services_ready=false
 				last_status=""
 				if [ -n "$token" ]; then
-				    for i in $(seq 1 240); do
-				        last_status=$(curl -fsS -H "X-PrimeBackup-Token: $token" "http://127.0.0.1:$port/api/v1/status" 2>/dev/null || true)
+				    i=1
+				    while [ "$i" -le 240 ]; do
+				        last_status=$(fetch_status)
 				        if printf '%s' "$last_status" | grep -q '"mcdrOnline":true' && printf '%s' "$last_status" | grep -q '"minecraftOnline":true'; then
 				            services_ready=true
 				            break
 				        fi
 				        if [ "$i" -ge 20 ] && [ $((i % 20)) -eq 0 ] && printf '%s' "$last_status" | grep -q '"state":"STOPPED"' && printf '%s' "$last_status" | grep -q '"lifecyclePending":false'; then
-				            curl -fsS -X POST -H "X-PrimeBackup-Token: $token" -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$port/api/v1/server/start" >/dev/null 2>&1 || true
+				            if command -v curl >/dev/null 2>&1; then
+				                curl -fsS -X POST -H "X-PrimeBackup-Token: $token" -H 'Content-Type: application/json' -d '{}' "http://127.0.0.1:$port/api/v1/server/start" >/dev/null 2>&1 || true
+				            fi
 				        fi
 				        sleep 0.5
+				        i=$((i + 1))
 				    done
 				fi
 				if [ "$services_ready" != true ]; then
@@ -1006,16 +1802,25 @@ final class RuntimeManager {
 	}
 
 	private List<String> bundledPython() {
-		for (Path candidate : List.of(
+		List<Path> candidates = new ArrayList<>();
+		Path manualEntrypoint = installedRuntimeEntrypoint(workspace.resolve("runtime").resolve("manual"));
+		if (manualEntrypoint != null) {
+			candidates.add(manualEntrypoint);
+		}
+		candidates.addAll(List.of(
 				embeddedPythonExecutable(),
 				embeddedRuntimeRoot().resolve("venv").resolve("Scripts").resolve("python.exe"),
 				embeddedRuntimeRoot().resolve("venv").resolve("bin").resolve("python3"),
 				workspace.resolve("runtime").resolve("manual").resolve("venv").resolve("Scripts").resolve("python.exe"),
 				workspace.resolve("runtime").resolve("manual").resolve("venv").resolve("bin").resolve("python3"),
+				workspace.resolve("runtime").resolve("manual").resolve("python").resolve("bin").resolve("python3"),
+				workspace.resolve("runtime").resolve("manual").resolve("python.exe"),
 				workspace.resolve("runtime").resolve("python").resolve("python.exe"),
 				workspace.resolve("runtime").resolve("python").resolve("bin").resolve("python3")
-		)) {
+		));
+		for (Path candidate : candidates) {
 			if (Files.isRegularFile(candidate)) {
+				markRuntimeExecutable(candidate);
 				return List.of(candidate.toString());
 			}
 		}
@@ -1024,6 +1829,10 @@ final class RuntimeManager {
 
 	private List<String> graalPython() {
 		Path runtime = workspace.resolve("runtime").resolve("graalpy");
+		Path entrypoint = installedRuntimeEntrypoint(runtime);
+		if (entrypoint != null) {
+			return List.of(entrypoint.toString());
+		}
 		for (Path candidate : List.of(
 				runtime.resolve("bin").resolve("graalpy.exe"),
 				runtime.resolve("bin").resolve("graalpy"),
@@ -1039,8 +1848,87 @@ final class RuntimeManager {
 		return List.of();
 	}
 
+	private RuntimeBackend effectiveRuntimeBackend() {
+		RuntimeBackend configured = config.runtimeBackend();
+		if (configured == RuntimeBackend.BUNDLED_CPYTHON && bundledPython().isEmpty()) {
+			return RuntimeBackend.SYSTEM_PYTHON;
+		}
+		return configured;
+	}
+
+	private String pythonUnavailableMessage() {
+		RuntimeBackend effective = effectiveRuntimeBackend();
+		if (config.runtimeBackend() == RuntimeBackend.BUNDLED_CPYTHON
+				&& effective == RuntimeBackend.SYSTEM_PYTHON) {
+			return "当前平台 " + hostPlatform()
+					+ " 没有匹配此 JAR 的内置 CPython 运行时。已尝试回退到系统 Python（"
+					+ (config.pythonCommand().isBlank() ? defaultSystemPython() : config.pythonCommand())
+					+ "），但未找到可用命令。请安装 Python 3.9+，或在设置中导入当前平台的运行时 ZIP 包。";
+		}
+		return "No Python command configured for " + config.runtimeBackend();
+	}
+
+	private static Path installedRuntimeEntrypoint(Path runtimeRoot) {
+		Path manifestPath = runtimeRoot.resolve("primebackup-runtime.json");
+		if (!Files.isRegularFile(manifestPath)) {
+			return null;
+		}
+		try {
+			com.google.gson.JsonObject manifest = com.google.gson.JsonParser.parseString(
+					Files.readString(manifestPath, StandardCharsets.UTF_8)
+			).getAsJsonObject();
+			if (!manifest.has("entrypoint")) {
+				return null;
+			}
+			Path entrypoint = runtimeRoot.resolve(manifest.get("entrypoint").getAsString()).normalize();
+			if (!entrypoint.startsWith(runtimeRoot) || !Files.isRegularFile(entrypoint)) {
+				return null;
+			}
+			markRuntimeExecutable(entrypoint);
+			return entrypoint;
+		} catch (Exception e) {
+			return null;
+		}
+	}
+
+	private static void markRuntimeExecutable(Path executable) {
+		try {
+			executable.toFile().setExecutable(true, false);
+			Path bin = executable.getParent();
+			if (bin == null || !Files.isDirectory(bin)) {
+				return;
+			}
+			try (var stream = Files.list(bin)) {
+				for (Path file : stream.filter(Files::isRegularFile).toList()) {
+					file.toFile().setExecutable(true, false);
+				}
+			}
+		} catch (Exception ignored) {
+		}
+	}
+
+	static String hostPlatform() {
+		String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+		String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+		boolean arm64 = arch.equals("aarch64") || arch.equals("arm64");
+		if (os.contains("win")) {
+			return arm64 ? "win-arm64" : "win-x64";
+		}
+		if (os.contains("mac") || os.contains("darwin")) {
+			return arm64 ? "macos-arm64" : "macos-x64";
+		}
+		if (os.contains("linux")) {
+			return arm64 ? "linux-arm64" : "linux-x64";
+		}
+		return os.replaceAll("[^a-z0-9]+", "-") + "-" + arch;
+	}
+
+	private static boolean isWindows() {
+		return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+	}
+
 	private static String defaultSystemPython() {
-		return System.getProperty("os.name").toLowerCase().contains("win") ? "py" : "python3";
+		return isWindows() ? "py" : "python3";
 	}
 
 	private static List<String> parseCommand(String value) {

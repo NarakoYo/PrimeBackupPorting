@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Checks GitHub Releases for newer public project versions.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import com.google.gson.JsonArray;

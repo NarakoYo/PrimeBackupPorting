@@ -1,3 +1,7 @@
+# PrimeBackup Porting - Audits publishable repository content for secrets, runtime data, and personal paths.
+# Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+# SPDX-License-Identifier: LGPL-3.0-only
+
 param()
 
 $ErrorActionPreference = 'Stop'
@@ -58,6 +62,8 @@ try {
 		[Regex]::Escape($rootNormalized),
 		[Regex]::Escape($homeNormalized),
 		'(?i)\b[A-Z]:[\\/]+Users[\\/]+[^\\/\s''"<>]+',
+		'(?-i)(?:^|[\s"''=(])/(?:home|Users)/[^/\s''"<>]+',
+		'(?:^|[\s"''=(])\\\\[A-Za-z0-9._-]+\\[A-Za-z0-9._$-]+',
 		'(?i)\b(?:ghp_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|gho_[A-Za-z0-9]{20,}|ghs_[A-Za-z0-9]{20,})',
 		'(?i)\b[0-9]{5,}@qq\.com\b',
 		'(?i)\b(?:token|secret|password)\s*[:=]\s*["'']?[A-Za-z0-9_\-]{24,}'

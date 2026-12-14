@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Registers Fabric server lifecycle and command callbacks used by the managed bridge.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.porting;
 
 import com.mojang.brigadier.CommandDispatcher;

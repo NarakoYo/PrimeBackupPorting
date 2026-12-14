@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Automated regression tests for the corresponding PrimeBackup Porting component.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import org.junit.jupiter.api.Test;
@@ -8,6 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Base64;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -101,6 +108,23 @@ class ManagerUsersTest {
 		assertFalse(reloaded.isUserEnabled("alice"));
 		assertTrue(reloaded.isUserEnabled("bob"));
 		assertFalse(Files.readString(reloaded.authorizedKeysPath(), StandardCharsets.UTF_8).contains("user:alice"));
+	}
+
+	@Test
+	void previewsPublicKeysAndDetectsExistingOwner() throws Exception {
+		ManagerConfig config = ManagerConfig.load(tempDirectory.resolve("manager.properties"));
+		ManagerUsers users = ManagerUsers.load(tempDirectory.resolve("manager-users.json"), config);
+		users.create("alice", "Alice", "alice-password-1");
+		String existingKey = publicKey("alice@example");
+		users.addPublicKeys("alice", "Laptop", existingKey);
+		List<ManagerUsers.PublicKeyPreview> previews = users.previewPublicKeys(
+				existingKey + "\n" + publicKey("new-device@example")
+		);
+		assertEquals(2, previews.size());
+		assertEquals("ssh-ed25519", previews.get(0).algorithm());
+		assertEquals("alice", previews.get(0).owner());
+		assertNull(previews.get(1).owner());
+		assertTrue(previews.get(1).fingerprint().startsWith("SHA256:"));
 	}
 
 	private static String publicKey(String comment) {

@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Starts the standalone isolated manager, reserves its per-instance lock, and handles orderly shutdown.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 import java.nio.file.Path;
@@ -6,7 +12,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 
 public final class ManagerMain {
-	public static final String VERSION = "0.8.6-alpha";
+	public static final String VERSION = "0.8.8-alpha";
 	public static final String GITHUB_REPOSITORY = "NarakoYo/PrimeBackupPorting";
 	public static final String GITHUB_URL = "https://github.com/NarakoYo/PrimeBackupPorting";
 	private static final CountDownLatch SHUTDOWN_LATCH = new CountDownLatch(1);
@@ -44,7 +50,7 @@ public final class ManagerMain {
 					e
 			);
 		}
-		EventHub events = new EventHub();
+		EventHub events = new EventHub(config);
 		ManagerService service = new ManagerService(config, events);
 		ManagerHttpApi api;
 		try {

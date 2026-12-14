@@ -1,3 +1,9 @@
+/*
+ * PrimeBackup Porting - Defines bundled CPython, system Python, and experimental GraalPy runtime backends.
+ * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
+ * SPDX-License-Identifier: LGPL-3.0-only
+ */
+
 package dev.primebackup.agent;
 
 enum RuntimeBackend {

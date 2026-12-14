@@ -4,7 +4,7 @@
 
 <a id="zh-cn"></a>
 
-> **当前版本：`0.8.6-alpha`（ALPHA 测试版）**
+> **当前版本：`0.8.8-alpha`（早期测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
 
@@ -31,8 +31,15 @@
 - 内置 CPython 3.13.11 虚拟环境，不依赖系统 Python；也支持系统 Python 和实验性 GraalPy 后端。
 - MCDR 与 Minecraft 独立控制台、启停与重启控制、重要命令审计、白名单/OP/封禁/正版验证与权限管理。
 - MCDR 官方插件目录浏览、版本选择、SHA-256 校验安装，以及本地上传的 MCDR 插件管理。
-- PB 快照创建、恢复、删除、差异、标签、数据库维护和定时任务接口。
+- MCDR 高级配置覆盖完整内置 Handler 列表、插件目录、官方/自定义插件目录源、下载与缓存超时、pip 额外参数、自定义 Handler/Info Reactor；插件页可复制依赖冻结清单。
+- 控制台命令目录按 MCDR 核心、Prime Backup、Minecraft 服务端和第三方插件分组，提供功能备注、来源筛选与即时搜索；插件卸载或禁用后旧命令自动消失。
+- PB 快照创建、恢复、删除、差异、标签、数据库维护、可追踪结果的完整性验证和定时任务接口。
 - 多用户远程管理、外部登录总开关、PBKDF2 密码、会话撤销与 OpenSSH 公钥管理。
+- 登录页支持账号密码登录与 SSH 私钥隧道说明；私钥始终留在客户端，由 OpenSSH 本地验证，网页不上传私钥。
+- 设置页按基础运行、Minecraft 服务器、网络与端口、外观动画、用户与公钥、MCDR、更新维护、管理服务分类；主题默认跟随系统，支持明暗双主题、恢复跟随系统和动画偏好。
+- Minecraft 服务器设置优先读取现有 `server.properties`，缺失或无法识别的值回退默认；可编辑附加 JVM/服务端参数并管理 MOTD、难度、游戏模式、人数、视距、白名单与正版验证等常用项；已有世界的目录名与世界种子为只读，修改前自动备份。
+- 概览页显示实例状态、运行时长、当前身份、本机环境、最近消息、路径与快捷操作。
+- 用户与公钥页支持指定用户、备注、公钥文件识别、OpenSSH 指纹预览、重复/归属检测和合并 `authorized_keys` 使用说明。
 - 持久邮件式消息中心，记录启动发现、服务生命周期、配置、安全与备份事件。
 - Web 页面可通过 GitHub Release 检查更新、自动下载并校验更新包，并常驻提醒停止服务、应用更新和重启切换版本。
 
@@ -60,7 +67,7 @@ tests                       Python Bridge 测试
 产物：
 
 ```text
-build/libs/primebackup-server-porting-0.8.6-alpha.jar
+build/libs/primebackup-server-porting-0.8.8-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -78,11 +85,31 @@ build/agent/primebackup-agent.jar
 
 发行包输出到 `dist/primebackup-server-porting.jar`。当前只对 Minecraft 26.3 做完整运行验收。
 
+发布前检查仓库内容，确保不包含测试服、运行期实例、个人绝对路径、私密邮箱或凭据：
+
+```powershell
+.\scripts\audit-git-content.ps1
+```
+
 单独重建内置 CPython venv 运行时：
 
 ```powershell
 .\runtime\build-embedded-venv.ps1
 ```
+
+Linux/macOS 构建会自动调用 `runtime/build-embedded-venv.sh`，为当前主机架构准备隔离 Python 运行时：
+
+```bash
+bash runtime/build-embedded-venv.sh
+```
+
+如需生成供其他同平台实例导入的独立运行时 ZIP 包：
+
+```bash
+bash runtime/build-cpython-runtime.sh
+```
+
+输出位于 `dist/runtime/primebackup-runtime-cpython-3.13.11-<linux|macos>-<x64|arm64>.zip`。运行时包写入 `primebackup-runtime.json` 平台标识，Manager 导入时会校验平台、入口路径和可执行权限，不匹配的包会被拒绝。
 
 ## 运行与首次初始化
 
@@ -93,6 +120,13 @@ build/agent/primebackup-agent.jar
 5. 初始化完成后按需在设置页创建远程管理账号，外部登录默认关闭。
 
 Windows 快速启动文件位于服务器根目录的 `启动PrimeBackup.bat` 或 `Start-PrimeBackup.bat`；Linux/macOS 使用 `Start-PrimeBackup.sh`。这些文件由管理器在运行期动态生成，不包含源码仓库中的固定绝对路径。
+
+Linux/macOS 说明：
+
+- Manager、MCDR、Prime Backup 和 Fabric 模组均使用跨平台 Java/Python 进程接口，支持 Linux x64/arm64 与 macOS x64/arm64 主机上的服务器部署。
+- 在目标系统上构建的 JAR 会捆绑该平台的隔离 Python 运行时；在 Windows 上构建的 JAR 只包含 Windows 运行时。把它复制到 Linux/macOS 时，Manager 会显示“系统 Python 回退”提示并使用 `python3`，或可从设置页导入对应平台的运行时 ZIP。
+- 快速启动脚本不依赖 GNU `seq`，兼容 macOS 的 BSD 工具与 Linux；健康检查优先使用 `curl`，缺失时回退 `wget`，浏览器打开命令兼容 `xdg-open` 与 `open`。
+- Linux/macOS 下停止服务使用 Java `ProcessHandle` 跟踪 MCDR 子进程树；只有确认 Minecraft 与 MCDR 均已退出，管理后台才会退出。
 
 ## 首次接入与单实例流程
 
@@ -112,11 +146,24 @@ Windows 快速启动文件位于服务器根目录的 `启动PrimeBackup.bat` �
 
 ## 安全与隐私
 
-- 管理服务默认只监听 `127.0.0.1:25580`，所有 API 和 WebSocket 强制使用首次初始化随机生成的令牌。
-- 本机回环访问免登录；非本机连接必须启用外部登录并验证账号密码。
-- 不读取或上传私钥，只保存经过校验的 OpenSSH 公钥内容。
+- 管理服务默认只监听 `127.0.0.1:25580`。所有 API 只接受 `X-PrimeBackup-Token` 请求头中的随机令牌，不再接受 URL 查询参数令牌；WebSocket 需要先通过已认证 POST 获取 30 秒有效、仅可使用一次的连接票据。
+- 本机免登录同时校验 TCP 回环来源、回环 `Host` 头与不存在代理转发头，防止 DNS 重绑定和反向代理误判；非本机连接必须启用外部登录并验证账号密码。
+- 不读取或上传私钥，只保存经过校验的 OpenSSH 公钥内容；登录页的 SSH 私钥方式由本机 OpenSSH 客户端验证私钥，再通过端口转发进入回环管理页。
+- 合并的公钥文件写入当前实例 `config/primebackup/auth/authorized_keys` 并限制为仅所有者可读写，拒绝覆盖符号链接。
+- 网页资源使用同源 CSP、禁止内嵌脚本与对象、拒绝被 iframe 嵌入，并设置 `nosniff`、`no-referrer`、COOP/CORP 与最小化浏览器权限策略。前端 API 通信拆分为独立 ES 模块，不加载外部 CDN。
+- 密码使用 PBKDF2-HMAC-SHA256 加盐哈希，登录失败按来源地址限流，禁用账号、重置密码和删除账号会撤销已有会话。
 - 更新检查不发送世界数据、账号信息、路径或令牌内容到非 GitHub 目标。
+- 网页、API 与 WebSocket 事件只返回实例相对路径或逻辑名称；主机绝对目录会在统一出口脱敏，日志、消息和更新结果同样不会显示本机路径。
 - 构建产物和仓库源码不包含个人绝对路径、私人邮箱、测试实例令牌或服务器存档。
+
+## 同机多实例
+
+同一台电脑可以同时运行多个 Minecraft 服务器、多个 MCDR 和多个管理后台：
+
+1. 每个服务器使用独立目录和独立 `config/primebackup/` 工作区，避免世界、插件和数据库混用。
+2. 为每个实例的 `manager.properties` 设置不同的 `port`（管理后台）、`bridgePort`（Bridge）和 `instanceName`。
+3. 为每个 Minecraft 实例的 `server.properties` 设置不同的 `server-port`。
+4. 启动脚本的单实例锁基于服务器根目录隔离，不同目录的实例互不影响；同一实例重复运行只会打开已有的管理页面。
 
 ## 测试
 
@@ -138,7 +185,7 @@ PrimeBackupPorting 采用与上游一致的 `LGPL-3.0-only`。上游 MCDReforged
 
 [简体中文](#zh-cn)
 
-> **Current version: `0.8.6-alpha` (ALPHA)**
+> **Current version: `0.8.8-alpha` (Early Access)**
 >
 > This is an early test release. Interfaces, pages, and data organization may still change. Back up your worlds and configuration before upgrading or testing.
 
@@ -165,8 +212,15 @@ This project and its combined distributions use `LGPL-3.0-only`, matching upstre
 - Embedded CPython 3.13.11 virtual environment with no system Python dependency; system Python and experimental GraalPy backends are also available.
 - Separate MCDR and Minecraft consoles, start/stop/restart controls, important-command auditing, whitelist/OP/ban management, online-mode verification, and permissions.
 - Official MCDR plugin catalogue browsing, version selection, SHA-256 verified installation, and local MCDR plugin management.
-- Prime Backup snapshot creation, restore, deletion, diff, tags, database maintenance, and scheduled task APIs.
+- Advanced MCDR configuration covers all built-in handlers, plugin directories, catalogue/download sources, cache and timeout settings, pip arguments, and custom handlers/info reactors; the plugin page can copy a dependency freeze list.
+- Console command catalogue groups MCDR core, Prime Backup, Minecraft server, and third-party plugin commands with descriptions, source filtering, and instant search; commands disappear automatically after a plugin is unloaded or disabled.
+- Prime Backup snapshot creation, restore, deletion, diff, tags, database maintenance, trackable integrity validation, and scheduled task APIs.
 - Multi-user remote management, external-login master switch, PBKDF2 passwords, session revocation, and OpenSSH public-key management.
+- Login page offers password login and SSH private-key tunnel guidance; private keys stay on the client and are verified by OpenSSH, never uploaded to the web UI.
+- Settings are grouped into General, Minecraft Server, Network, Appearance, Accounts and Keys, MCDR, Updates, and Manager Service; the theme follows the system by default and can be restored to system mode alongside light/dark and motion preferences.
+- Minecraft Server settings show the current MCDR launch command, allow custom JVM/server arguments, and edit common `server.properties` values such as MOTD, difficulty, game mode, player limit, view distance, whitelist, and online mode with automatic backups.
+- Overview shows instance state, uptime, current identity, host environment, recent messages, paths, and quick actions.
+- Accounts and Keys provides per-user notes, public-key file recognition, OpenSSH fingerprint preview, duplicate/owner detection, and merged `authorized_keys` guidance.
 - Persistent mail-style message center for startup discovery, service lifecycle, configuration, security, and backup events.
 - Web update checks through GitHub Releases, automatic package download and verification, and a persistent reminder to stop services, apply the update, and restart into the new version.
 
@@ -194,7 +248,7 @@ Requirements: Java 25+, Gradle Wrapper, and network access on the first build to
 Outputs:
 
 ```text
-build/libs/primebackup-server-porting-0.8.6-alpha.jar
+build/libs/primebackup-server-porting-0.8.8-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -212,11 +266,31 @@ Also compile-check compatibility against 26.2, 26.3, and 26.4:
 
 The release JAR is written to `dist/primebackup-server-porting.jar`. Full runtime verification is currently performed on Minecraft 26.3 only.
 
+Audit publishable repository content before release to confirm that it contains no test server, runtime instance, personal absolute path, private email address, or credential:
+
+```powershell
+.\scripts\audit-git-content.ps1
+```
+
 Rebuild only the embedded CPython venv runtime:
 
 ```powershell
 .\runtime\build-embedded-venv.ps1
 ```
+
+On Linux/macOS, Gradle automatically uses `runtime/build-embedded-venv.sh` to build a target-platform isolated Python runtime:
+
+```bash
+bash runtime/build-embedded-venv.sh
+```
+
+Build an importable runtime pack for another instance on the same platform:
+
+```bash
+bash runtime/build-cpython-runtime.sh
+```
+
+The ZIP is written to `dist/runtime/primebackup-runtime-cpython-3.13.11-<linux|macos>-<x64|arm64>.zip`. Runtime manifests declare their platform, and the Manager rejects mismatched operating systems or architectures.
 
 ## Run and First-Time Setup
 
@@ -227,6 +301,13 @@ Rebuild only the embedded CPython venv runtime:
 5. After setup, create remote management accounts in Settings if needed; external login is disabled by default.
 
 On Windows, use `启动PrimeBackup.bat` or `Start-PrimeBackup.bat` in the server root. On Linux/macOS, use `Start-PrimeBackup.sh`. These files are generated dynamically by the Manager and contain no hard-coded absolute paths from the source repository.
+
+Linux/macOS notes:
+
+- The Manager, MCDR, Prime Backup, and Fabric mod use cross-platform Java/Python process APIs and support Linux and macOS server hosts on x64 and arm64.
+- A JAR built on the target OS embeds that platform's isolated Python runtime. A Windows-built JAR contains the Windows runtime only; on Linux/macOS the Manager shows a visible system-Python fallback status and uses `python3`, or you can import a matching runtime ZIP from Settings.
+- The generated shell launchers avoid GNU-only `seq`, support `curl` with a `wget` fallback, and open the browser with `xdg-open` or `open` when available.
+- Shutdown tracks the MCDR descendant process tree with Java `ProcessHandle`. The Manager keeps running and reports an error unless both Minecraft and MCDR have actually exited.
 
 ## First-Run Protection and Single Instance
 
@@ -246,11 +327,23 @@ This repository is public open source. The Settings page provides project reposi
 
 ## Security and Privacy
 
-- The management service listens on `127.0.0.1:25580` by default, and every API and WebSocket request requires the random per-install token.
-- Loopback access does not require login; non-loopback clients must use an enabled account and password.
-- Private keys are never read or uploaded; only validated OpenSSH public keys are stored.
+- The management service listens on `127.0.0.1:25580` by default. APIs accept the random per-install token only in the `X-PrimeBackup-Token` header, not in URLs. WebSocket connections require a single-use 30-second ticket obtained from an authenticated POST.
+- Loopback login bypass requires a direct loopback peer, a loopback `Host` header, and no proxy forwarding headers, preventing DNS-rebinding and reverse-proxy mistakes. Non-loopback clients must use an enabled account and password.
+- Private keys are never read or uploaded; only validated OpenSSH public keys are stored. SSH private-key login is verified locally by OpenSSH, then tunneled into the loopback management page.
+- The merged public-key file is written to `config/primebackup/auth/authorized_keys` with owner-only permissions and refuses to overwrite symbolic links.
+- Web assets run under a same-origin CSP with inline scripts and objects blocked, framing denied, `nosniff`, `no-referrer`, COOP/CORP, and a minimal permissions policy. The API client is a separate ES module and loads no external CDN assets.
+- Passwords use salted PBKDF2-HMAC-SHA256, failed logins are rate-limited by source address, and disabling a user, resetting a password, or deleting an account revokes existing sessions.
 - Update checks send no world data, account information, paths, or tokens to any non-GitHub destination.
 - Build artifacts and repository source contain no personal absolute paths, private email addresses, test-instance tokens, or server saves.
+
+## Multiple Instances on One Host
+
+One host can run multiple Minecraft servers, MCDR instances, and management panels:
+
+1. Give each server its own directory and `config/primebackup/` workspace.
+2. Set a unique `port` (management UI), `bridgePort`, and `instanceName` in each `manager.properties`.
+3. Set a unique `server-port` in each Minecraft `server.properties`.
+4. The quick-launch single-instance lock is scoped to the server root, so different directories run independently while duplicate launches of the same instance only open the existing UI.
 
 ## Tests
 
