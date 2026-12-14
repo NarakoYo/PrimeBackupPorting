@@ -1,5 +1,9 @@
 # PrimeBackup Porting
 
+**简体中文（默认）** | [English](#english)
+
+<a id="zh-cn"></a>
+
 > **当前版本：`0.8.2-alpha`（ALPHA 测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
@@ -117,3 +121,129 @@ node --check src/agent/resources/ui/app.js
 ## 许可证
 
 PrimeBackupPorting 采用与上游一致的 `LGPL-3.0-only`。上游 MCDReforged 与 Prime Backup 同样以 LGPL-3.0-only 发布，根目录 `LICENSE` 与上游许可证文件一致，完整许可证与源码快照保存在 `vendor/`。继续分发本项目或其组合发行版时，请保留上游版权、许可证和对应源码获取说明。
+
+---
+
+<a id="english"></a>
+
+# English
+
+[简体中文](#zh-cn)
+
+> **Current version: `0.8.2-alpha` (ALPHA)**
+>
+> This is an early test release. Interfaces, pages, and data organization may still change. Back up your worlds and configuration before upgrading or testing.
+
+## Upstream Sources and Notice
+
+The core functionality of this project comes from the following open-source upstream repositories:
+
+- [PrimeBackup](https://github.com/TISUnion/PrimeBackup)
+- [MCDReforged](https://github.com/MCDReforged/MCDReforged)
+
+We sincerely thank the authors and contributors of PrimeBackup and MCDReforged for open-sourcing their work, which makes this port possible. PrimeBackup Porting is a community port and management shell, not an official release from the upstream authors. If an upstream author or rights holder has any concern about this project, please contact us through this repository's Issues, and we will remove the relevant code, build artifacts, or release content immediately.
+
+This project and its combined distributions use `LGPL-3.0-only`, matching upstream. The root `LICENSE` is identical to the MCDReforged and Prime Backup licenses. Pinned upstream snapshots, commit information, and licenses are stored under `vendor/`:
+
+- `vendor/MCDReforged`: MCDReforged 2.16.3, commit `8522e1f8897602eddd9e782506b46ba350eaee81`
+- `vendor/PrimeBackup`: Prime Backup 1.15.0, commit `77d32a17143268a44e0b348c74241f084bb61513`
+- `vendor/MCDReforged/LICENSE` and `vendor/PrimeBackup/LICENSE`
+
+## Features
+
+- Fabric mod + isolated Java Manager + real MCDR 2.16.3 + Prime Backup 1.15.0.
+- In managed mode, the Manager runs independently and MCDR starts Minecraft, so stopping Minecraft or MCDR does not stop the management UI.
+- First-run startup-script discovery safely extracts Java launch arguments without executing the script and never overwrites an existing MCDR configuration.
+- Embedded CPython 3.13.11 virtual environment with no system Python dependency; system Python and experimental GraalPy backends are also available.
+- Separate MCDR and Minecraft consoles, start/stop/restart controls, important-command auditing, whitelist/OP/ban management, online-mode verification, and permissions.
+- Official MCDR plugin catalogue browsing, version selection, SHA-256 verified installation, and local MCDR plugin management.
+- Prime Backup snapshot creation, restore, deletion, diff, tags, database maintenance, and scheduled task APIs.
+- Multi-user remote management, external-login master switch, PBKDF2 passwords, session revocation, and OpenSSH public-key management.
+- Persistent mail-style message center for startup discovery, service lifecycle, configuration, security, and backup events.
+- Web update checks through GitHub Releases, automatic package download and verification, and a persistent reminder to stop services, apply the update, and restart into the new version.
+
+## Project Layout
+
+```text
+src/main                    Fabric mod adapter
+src/agent                   Isolated Java Manager, HTTP API, Web UI
+bridge                      MCDR Bridge plugin using structured PB APIs
+vendor/MCDReforged          Pinned MCDReforged source snapshot
+vendor/PrimeBackup          Pinned Prime Backup source snapshot
+runtime                     Embedded CPython runtime build scripts and lock file
+scripts                     Universal JAR and compatibility build scripts
+tests                       Python Bridge tests
+```
+
+## Build
+
+Requirements: Java 25+, Gradle Wrapper, and network access on the first build to download Minecraft/Fabric dependencies.
+
+```powershell
+.\gradlew.bat build
+```
+
+Outputs:
+
+```text
+build/libs/primebackup-server-porting-0.8.2-alpha.jar
+build/agent/primebackup-agent.jar
+```
+
+Build the single universal release JAR (Minecraft 26.3 by default, declared compatible with `>=26.2 <27`):
+
+```powershell
+.\scripts\build-all.ps1
+```
+
+Also compile-check compatibility against 26.2, 26.3, and 26.4:
+
+```powershell
+.\scripts\build-all.ps1 -VerifyMatrix
+```
+
+The release JAR is written to `dist/primebackup-server-porting.jar`. Full runtime verification is currently performed on Minecraft 26.3 only.
+
+Rebuild only the embedded CPython venv runtime:
+
+```powershell
+.\runtime\build-embedded-venv.ps1
+```
+
+## Run and First-Time Setup
+
+1. Place the built Fabric mod JAR in the server `mods/` directory.
+2. Start the server or run the generated quick-start script.
+3. Open `http://127.0.0.1:25580/`; the console page shows MCDR and Minecraft startup progress.
+4. Accept the Minecraft EULA and keep Managed mode as the default.
+5. After setup, create remote management accounts in Settings if needed; external login is disabled by default.
+
+On Windows, use `启动PrimeBackup.bat` or `Start-PrimeBackup.bat` in the server root. On Linux/macOS, use `Start-PrimeBackup.sh`. These files are generated dynamically by the Manager and contain no hard-coded absolute paths from the source repository.
+
+## Public Repository and Updates
+
+This repository is public open source. The Settings page provides project repository and GitHub update controls using the public GitHub Releases API, so regular users do not need a token. When a new release is found, the update package is downloaded and verified automatically. A persistent banner then reminds you to stop services, apply the update, and restart with the latest version.
+
+- Public repositories can be checked without a GitHub token.
+- Only if the repository or a fork is later made private would a read-only token need to be supplied by the runtime environment. Never write or commit a real token to repository files. The program reads it only from environment variables and never writes it to project files, API responses, or the message center.
+- The repository can be overridden with `PRIMEBACKUP_GITHUB_REPOSITORY`; the default is `NarakoYo/PrimeBackupPorting`.
+
+## Security and Privacy
+
+- The management service listens on `127.0.0.1:25580` by default, and every API and WebSocket request requires the random per-install token.
+- Loopback access does not require login; non-loopback clients must use an enabled account and password.
+- Private keys are never read or uploaded; only validated OpenSSH public keys are stored.
+- Update checks send no world data, account information, paths, or tokens to any non-GitHub destination.
+- Build artifacts and repository source contain no personal absolute paths, private email addresses, test-instance tokens, or server saves.
+
+## Tests
+
+```powershell
+.\gradlew.bat test
+python -m unittest discover -s tests -p "test_*.py"
+node --check src/agent/resources/ui/app.js
+```
+
+## License
+
+PrimeBackupPorting uses `LGPL-3.0-only`, matching upstream. MCDReforged and Prime Backup are also released under LGPL-3.0-only. The root `LICENSE` is identical to the upstream license files, and complete licenses and source snapshots are kept under `vendor/`. When redistributing this project or a combined distribution, retain the upstream copyright notices, licenses, and source acquisition information.
