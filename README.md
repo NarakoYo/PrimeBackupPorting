@@ -94,14 +94,9 @@ Windows 快速启动文件位于服务器根目录的 `启动PrimeBackup.bat` �
 
 本仓库已公开开源。Web 设置页提供“项目仓库与 GitHub 更新”，直接通过 GitHub 公开 Releases 接口检查新版本，普通用户无需配置令牌。发现新版本后会自动下载并校验安装包，下载完成后在页面顶部持续显示重启与替换提示；应用更新时会安全停止服务、替换模组并准备新的 Manager Agent，再运行一次启动脚本即可切换到最新版本。
 
-- 公开仓库可直接检查。
-- 如果后续将仓库或 fork 设为私有，才需要在运行 Manager 的环境中设置只读 GitHub Token：
-
-```powershell
-$env:GITHUB_TOKEN = "你的只读令牌"
-```
-
-也支持 `PRIMEBACKUP_GITHUB_TOKEN`。令牌只从环境变量读取，不写入项目、配置页面响应或消息中心。仓库地址可用 `PRIMEBACKUP_GITHUB_REPOSITORY` 覆盖，默认 `NarakoYo/PrimeBackupPorting`。
+- 公开仓库可直接检查，无需配置 GitHub Token。
+- 只有后续将仓库或 fork 设为私有，才需要在运行环境中自行提供只读令牌；切勿将真实令牌写入或提交到仓库文件。程序只从环境变量读取，不写入项目、配置页面响应或消息中心。
+- 仓库地址可用 `PRIMEBACKUP_GITHUB_REPOSITORY` 覆盖，默认 `NarakoYo/PrimeBackupPorting`。
 
 ## 安全与隐私
 
