@@ -1,0 +1,795 @@
+prime_backup:
+  command:
+    disabled:
+      disabled_by_config: '{} is disabled by config'
+      read_doc: 'Please read and follow the document to enable {0}: {1}'
+      doc_url: 'https://tisunion.github.io/PrimeBackup/quick_start.html'
+    help:
+      no_help: No detailed help message for command {}
+    confirm:
+      sent: Confirming {} task
+      noop: Nothing to confirm
+      not_your_task: Nothing for you to confirm
+    abort:
+      sent: Aborting {} task
+      noop: Nothing to abort
+      no_permission: You don't have the permission to abort the current task
+      not_abort_able: The current task {} is not abort-able
+
+  task:
+    _base:
+      no_confirm: No choice has been made, task {} aborted
+      aborted: Task {} aborted
+    backup_clear_tag:
+      name: set backup tag
+      cleared: Cleared tag {1} of backup {0}
+      not_exists: Backup {0} does not have tag {1}
+    backup_create:
+      name: create backup
+      start: Creating backup, please wait
+      abort.save_wait_time_out: Waiting for the world to save timed out, aborting backup task
+      abort.unloaded: Plugin unloaded, backup task aborted
+      completed: 'Backup completed, ID {}, cost {}, total {} (+{})'
+      cost.hover: |-
+        save wait: {}
+        create backup: {}
+    backup_create_scheduled:
+      name: create scheduled backup
+      notice: Scheduled backup will start in {}
+      start: Scheduled backup started
+    backup_delete_base:
+      to_delete_count: 'Found {} backups to be deleted:'
+      ellipsis.hover: Omitted {} backups
+      confirm_target: delete
+      start: Task start, deleting {} backups
+      deleted: Deleted {}
+      deleted.skipped: Skipped {} (missed)
+      done: Task done, {} backups deleted, freed {}
+    backup_delete:
+      name: delete backup
+      protected: Backup {} is protected and cannot be deleted
+      no_backup: No available backup to delete
+    backup_delete_range:
+      name: delete backup range
+      no_backup: No available backup to delete
+    backup_diff:
+      name: diff backup
+      no_diff: No difference between {} and {}
+      found_diff: 'Found {0} differences from {1} to {2}: {3}'
+      diff:
+        mode: mode changed
+        blob: blob changed
+        link_target: symlink target changed
+        owner: uid/gid changed
+        mtime: mtime changed
+        other: other
+    backup_export:
+      name: export backup
+      already_exists: File {} already exists
+      exporting: Exporting backup {}
+      unfinished: Backup export unfinished
+      exported: Exported backup {} to {}, cost {}, size {}
+      failures: 'Found {} errors during the export:'
+    backup_get_ids:
+      name: get backup id list
+    backup_import:
+      name: import backup
+      file_not_found: File {} does not exist
+      not_a_file: Target {} is not a file
+      cannot_infer_backup_format: Cannot infer backup format from file {}, please specify explicitly
+      start: Importing backup from {} with format {}
+      backup_metadata_not_found: 'Backup import failed, no valid backup metadata in file {}: {}'
+      backup_metadata_not_found.suggestion:
+        Please ensure that the importing backup is a backup exported by {name}. You can also use the optional argument §7--auto-meta§r to generate a new metadata automatically
+      backup_metadata_invalid: 'Backup import failed, invalid backup metadata in file {}: {}'
+      invalid_path: 'Backup import failed, invalid archive path in file {}: {}'
+      backup_metadata_invalid.suggestion:
+        Fix the backup metadata or use §7--meta-override§r to supply valid metadata
+      done: 'Backup imported from {}, ID {}'
+    backup_list:
+      name: list backup
+      title: Backup list
+      backup_count_zero: There is {} backup
+      backup_count: 'There are {} backups:'
+      out_of_range: 'Page number {} is out of range [{}, {}]'
+      size: Size
+      next: Next Page
+      prev: Previous Page
+      aborted: List task aborted
+    backup_prune:
+      name: prune backups
+      nothing_to_prune: No available backup to prune
+      list_to_be_pruned: 'Backups to be pruned (amount={}): {}'
+      prune: Deleting backup {}
+      aborted: Prune task aborted
+      done: Finished pruning, removed {} backups, {} blobs, freed {}
+    backup_prune_all:
+      name: prune all backups
+      nothing_to_do: No enabled prune job, no thing to do
+      what:
+        regular: regular backups
+        scheduled: scheduled backups
+        temporary: temporary backups
+      start: Start pruning {}
+      done: Finished all prune jobs, removed {} backups, {} blobs, freed {}
+    backup_rename:
+      name: rename backup
+      modified: Modified the comment of backup {} to {}
+    backup_restore:
+      name: restore backup
+      no_backup: No available backup to restore
+      show_backup: Gonna restore the world to {}
+      confirm_target: restore
+      countdown: '{} second later, the world will §cbe restored§r to {}'
+      countdown.hover: Click me or enter command {} to abort restore
+    backup_set_tag:
+      name: set backup tag
+      set: Set tag {1} of backup {0} to {2}
+    backup_show:
+      name: show backup
+      title: 'Backup {}'
+      date: 'Creation date: {}'
+      comment: 'Comment: {}'
+      comment_edit: 'Click me to edit comment of {}'
+      stored_size: 'Size (stored): {} ({})'
+      raw_size: 'Size (raw): {}'
+      creator: 'Creator: {}'
+      creator.hover: 'Click to list backups created by {}'
+      tag.title: 'Tags (size={}):'
+      tag.empty_title: 'Tags: {}'
+      tag.empty: empty
+    backup_show_tag:
+      name: show backup tags
+      title: Tags of backup {}
+      amount: 'Tag amount: {}'
+      value_type: 'Value type: {}'
+      create: Click to create tag {}
+      edit: Click to edit tag {}
+      clear: Click to clear tag {}
+      not_exists: not exists
+    backup_show_tag_single:
+      name: show backup single tag
+      value: Tag {1} of backup {0} is {2}
+      not_exists: Backup {0} does not have tag {1}
+    backup_transform_backup_id:
+      name: transform backup id
+    crontab_list_job:
+      name: list crontab
+      title: Crontab job list
+      enabled: Enabled
+      disabled: Disabled
+      running: Running
+      paused: Paused
+      line.running: '{} {}, next: {} ({})'
+      line.paused: '{} {}'
+    crontab_operate:
+      name: operate crontab
+      disabled: Crontab job {} is disabled
+      pause.already: Crontab job {} is already paused
+      pause.done: Crontab job {} paused until plugin reload
+      pause.done.notes: If you want to disable it permanently, you need to modify related config
+      resume.already: 'Crontab job {} is already running. Next run at: {}'
+      resume.done: 'Crontab job {} resumed. Next run at: {}'
+    crontab_show:
+      name: show crontab
+      title: Crontab job {}
+      enabled: 'Enabled: {}'
+      running: 'Running: {}'
+      interval: 'Interval: {}'
+      crontab: 'Crontab: {}'
+      jitter: 'Jitter: {}'
+      next_run_date: 'Next at: {}'
+      quick_actions: 'Quick actions: {}'
+      pause: pause
+      pause.hover: Click to pause job {}
+      resume: resume
+      resume.hover: Click to resume job {}
+    db_delete_backup_file:
+      name: delete backup file
+      start: 'Deleting file {1} in backup {0}'
+      info.regular: 'File type: {0}, raw size: {1}'
+      info.directory: 'File type: {0}, directory tree size: {1} ({2} files, {3} directories), raw size sum: {4}'
+      cannot_delete_root: 'Cannot delete the root directory'
+      cannot_delete_directory: 'Cannot delete directory {0} without the --recursive argument'
+      confirm_target: delete
+      done: 'Deleted file {1} in backup {0}, freed {2}'
+    db_get_fileset_ids:
+      name: get fileset id list
+    db_get_backup_file_paths:
+      name: get backup file path list
+    db_get_fileset_file_paths:
+      name: get fileset file path list
+    db_inspect_backup:
+      name: inspect backup
+      title: 'Backup {}'
+      id: 'ID: {}'
+      timestamp: 'Timestamp (nanosecond): {} (date: {})'
+      creator: 'Creator: {} ({})'
+      comment.regular: 'Comment: {}'
+      comment.translated: 'Comment: {} ({})'
+      targets: 'Backup targets: {}'
+      tags: 'Tags: {}'
+      fileset: 'Fileset: base {}, delta {}'
+      raw_size: 'Raw size: {} ({})'
+      stored_size: 'Stored size: {} ({})'
+      file_count:
+        all: 'File counts: {}'
+        file: 'Regular files: {}'
+        directory: 'Directories: {}'
+        symlink: 'Symlinks: {}'
+    db_inspect_blob:
+      name: inspect blob
+      title: 'Blob {}'
+      id: 'ID: {}'
+      storage_method: 'Storage method: {}'
+      hash: 'Hash: {} ({})'
+      compress: 'Compress: {}'
+      raw_size: 'Raw size: {} ({})'
+      stored_size: 'Stored size: {} ({})'
+      chunk_count: 'Chunk group count: {}; Chunk count: {}, samples:'
+      chunk_sample: 'offset={}, len={}, hash={}'
+      used_by: 'Associated file count: {}. Samples:'
+      file_sample: 'fileset {}, path: {}'
+    db_inspect_chunk:
+      name: inspect chunk
+      title: 'Chunk {}'
+      id: 'ID: {}'
+      hash: 'Hash: {} ({})'
+      compress: 'Compress: {}'
+      raw_size: 'Raw size: {} ({})'
+      stored_size: 'Stored size: {} ({})'
+      pack: 'Pack: {}, ID {}, offset {}'
+    db_inspect_pack:
+      name: inspect pack
+      title: 'Pack {}'
+      id: 'ID: {}'
+      pack_file_name: 'File name: {}'
+      size: 'File size: {} ({})'
+      entry_count: 'Entry count: {}'
+      live_size: 'Live size: {} ({}, {})'
+      live_entry_count: 'Live entry count: {} ({})'
+    db_inspect_chunk_group:
+      name: inspect chunk group
+      title: 'Chunk group {}'
+      id: 'ID: {}'
+      hash: 'Hash: {} ({})'
+      chunk_count: 'Chunk count: {}'
+      chunk_raw_size_sum: 'Chunk raw size sum: {} ({})'
+      chunk_stored_size_sum: 'Chunk stored size sum: {} ({})'
+    db_inspect_file:
+      name: inspect file
+      title: 'File {1} in fileset {0}'
+      fileset_id: 'Associated fileset: {}'
+      path: 'Path: {}'
+      role: 'Role: {}'
+      mode: 'Mode: {} ({})'
+      content: 'Content: {}'
+      blob.hash: 'Blob hash: {}'
+      blob.compress: 'Blob compress: {}'
+      blob.raw_size: 'Blob raw size: {} ({})'
+      blob.stored_size: 'Blob stored size: {} ({})'
+      uid.full: 'Uid: {} / {}'
+      uid.simple: 'Uid: {}'
+      gid.full: 'Gid: {} / {}'
+      gid.simple: 'Gid: {}'
+      mtime: 'Modify time: {} ({})'
+      used_by: 'Backup containing this file: {} (samples: {})'
+    db_inspect_fileset:
+      name: inspect fileset
+      title: 'Fileset {}'
+      id: 'ID: {}'
+      kind: 'Kind: {}'
+      file_object_count: 'File object count: {}'
+      file_count.base: 'File count: {}'
+      file_count.delta: 'File count (delta): {}'
+      raw_size.base: 'Raw size: {} ({})'
+      raw_size.delta: 'Raw size (delta): {} ({})'
+      stored_size.base: 'Stored size: {} ({})'
+      stored_size.delta: 'Stored size (delta): {} ({})'
+      used_by: 'Associated backup count: {} (samples: {})'
+    db_inspect_object_base:
+      hover:
+        backup_id: Click to inspect backup {}
+        fileset_id: Click to inspect fileset {}
+        blob_hash: Click to inspect blob {}
+        chunk_hash: Click to inspect chunk {}
+        chunk_group_hash: Click to inspect chunk group {}
+        pack_file_name: Click to inspect pack {}
+    db_migrate_compress_method:
+      name: migrate compress method
+      missing_library:
+        Failed to import the target compress method, please make sure you have installed the required python library for {}.
+        Search compress_method in the document {} for more help
+      show_whats_going_on: Prepare for file pool compress method migration to {}, compress threshold {}
+      confirm_target: migrate
+      start: Migrating the compress method to {}, check console to see the progress
+      done: 'Migrated the compress method from to {}, blob stored size sum: {} -> {} ({})'
+    db_migrate_hash_method:
+      name: migrate hash method
+      hash_method_unchanged: The hash method is already {}
+      missing_library:
+        Failed to import the target hasher, please make sure you have installed the required python library for {}.
+        Search hash_method in the document {} for more help
+      show_whats_going_on: Prepare for file pool hash method migration, from {} to {}
+      confirm_target: migrate
+      start: Migrating the hash method from {} to {}, check console to see the progress
+      done: Migrated the hash method from {} to {}
+    db_reassign_backup_id:
+      name: reassign backup IDs
+      no_backups: No backups exist, nothing to reassign
+      show_whats_going_on: 'Prepare to reassign IDs of all {} backups (current max ID: {}, sort order: {})'
+      warning: 'WARNING: This operation is irreversible and will rewrite all backup IDs'
+      confirm_target: reassign IDs
+      start: Reassigning backup IDs, please wait...
+      done: 'Backup ID reassignment complete. Rewrote {1} backup IDs to {0}~{1}'
+    db_overview:
+      name: overview database
+      title: Database overview
+      compression_ratio: compression ratio, lower is better
+      db_version: 'Database version: {}'
+      db_file_size: 'Database file size: {}'
+      hash_method: 'Hash method: {}'
+      section_backup: Backup
+      backup_count: 'Backup count: {}'
+      backup_storage_stored_size: 'Backup storage actual size sum: {} ({})'
+      backup_storage_raw_size: 'Backup storage uncompressed size sum: {}'
+      backup_all_file_raw_size: 'Total raw size of all backup files: {}'
+      backup_overall_compression_ratio: 'Overall compression ratio (dedup + compress): {}'
+      section_file: File
+      fileset_count: 'Fileset count: {}'
+      file_count: 'File count: {} ({} objects)'
+      file_dedup_stats: 'File object dedup stats: count {}'
+      section_blob: Blob
+      blob_count: 'Blob count: {} (direct: {}, chunked: {})'
+      blob_stored_size: 'Blob stored size sum: {} ({}; direct: {}, chunked: {})'
+      blob_raw_size: 'Blob raw size sum: {} (direct: {}, chunked: {})'
+      blob_dedup_stats: 'Blob dedup stats: count {}, size {}'
+      section_chunk: Chunk
+      chunk_count: 'Chunk count: {}'
+      chunk_stored_size: 'Chunk stored size sum: {} ({})'
+      chunk_raw_size: 'Chunk raw size sum: {}'
+      chunk_dedup_stats: 'Chunk dedup stats: count {}, size {}'
+      section_pack: Pack
+      pack_count: 'Pack count: {}'
+      pack_size: 'Pack file size sum: {}'
+      pack_live_size: 'Pack live size sum: {} ({})'
+      pack_live_size_ratio: live size / pack file size
+      pack_live_entry_count: 'Pack live entry count: {}'
+    db_prune:
+      name: prune database
+      start: Pruning database, deleting useless objects inside, please wait...
+      done: Pruning done, deleted {} orphan objects (including {} blobs, {} files and {} filesets), {} unused fileset files, {} unknown blob files, reclaimed {} packs and freed {} bytes, deleted {} unknown pack files
+      done_clean: Pruning done, deleted 0 object, the database is already clean
+    db_compact_packs:
+      name: compact pack files
+      start: Compacting all pack files with a {} threshold, please wait...
+      done: Pack compaction complete, reclaimed {} pack files and freed {}
+      done_clean: Pack compaction complete, no pack file needs compaction
+    db_vacuum:
+      name: tidy up database
+      start: Compacting database, minimizing the size of the database file, please wait...
+      done: 'Database compaction complete, cost {}, size change: {} -> {} ({}) ({})'
+    db_validate:
+      name: validate database
+      nothing_to_validate: Nothing is requested to be validated
+      start_multi: 'Starting validation for {} components: {}'
+      part:
+        packs: packs
+        blobs: blobs
+        chunks: chunks
+        files: files
+        filesets: filesets
+        backups: backups
+      validate_blobs:
+        .: Start validating blobs, please wait...
+        done: Validated {} / {} blobs
+        all_ok: All {} blobs are healthy
+        found_bad_blobs: Found {} / {} bad blobs in total
+        bad_type:
+          invalid: 'Invalid blob amount: {}'
+          missing: 'Missing blob amount: {}'
+          corrupted: 'Corrupted blob amount: {}'
+          mismatched: 'Mismatched blob amount: {}'
+          bad_layout: 'Bad-layout blob amount: {}'
+          orphan: 'Orphan blob amount: {}'
+        affected: 'Affected range: {} / {} file objects, {} / {} filesets, {} / {} backups'
+        see_log: 'See log file {} for details and affected stuffs of these bad blobs'
+      validate_chunks:
+        . : Start validating chunks (chunks, chunk groups, relation bindings), please wait...
+        all_ok: All {} chunks, {} chunk groups, {} + {} bindings are healthy
+        chunk:
+          found_bad_chunks: Found {} / {} bad chunks in total
+          bad_type:
+            invalid: 'Invalid chunk meta: {}'
+            orphan: 'Orphan chunk: {}'
+            missing_pack: 'Missing pack relationship: {}'
+            missing_file: 'Missing pack file: {}'
+            bad_pack_entry: 'Bad pack entry: {}'
+            corrupted: 'Corrupted chunk data: {}'
+            mismatched: 'Chunk stats mismatched: {}'
+        chunk_group:
+          found_bad_chunk_groups: Found {} / {} bad chunk groups in total
+          bad_type:
+            invalid: 'Invalid chunk group meta: {}'
+            orphan: 'Orphan chunk group: {}'
+            bad_layout: 'Bad chunk group layout: {}'
+            bad_chunk_stats: 'Bad chunk group stats: {}'
+        chunk_group_chunk_binding:
+          found_bad_bindings: Found {} / {} bad chunk group chunk bindings in total
+          bad_type:
+            orphan: 'Orphan chunk group chunk binding: {}'
+        blob_chunk_group_binding:
+          found_bad_bindings: Found {} / {} bad blob chunk group bindings in total
+          bad_type:
+            orphan: 'Orphan blob chunk group binding: {}'
+            bad_storage_method: 'Unexpected blob storage_method: {}'
+      validate_packs:
+        .: Start validating packs, please wait...
+        all_ok: All {} packs are healthy
+        found_bad_packs: Found {} / {} bad packs in total
+        bad_type:
+          missing_file: 'Missing pack file: {}'
+          mismatched: 'Pack stats mismatched: {}'
+      validate_files:
+        .: Start validating files (including file, directory and symlink), please wait...
+        done: Validated {} / {} files
+        all_ok: All {} files are healthy
+        found_bad_files: Found {} / {} bad files in total
+        bad_type:
+          invalid: 'Invalid file meta: {}'
+          orphan: 'Orphan file: {}'
+          bad_blob_relation: 'Bad blob relationship: {}'
+          bad_fileset_relation: 'Bad fileset relationship: {}'
+          file_blob_mismatched: 'File-blob mismatch: {}'
+      validate_filesets:
+        .: Start validating filesets, please wait...
+        done: Validated {} / {} filesets
+        all_ok: All {} filesets are healthy
+        found_bad_filesets: Found {} / {} bad filesets in total
+        fix_orphan_tip: Luckily all bad filesets are just orphans, which can be fixed by {}
+        bad_type:
+          invalid: 'Invalid fileset meta: {}'
+          orphan: 'Orphan fileset: {}'
+          bad_base_fileset: 'Bad base fileset: {}'
+          bad_file_stats: 'Bad fileset file stat: {}'
+          bad_file_role: 'Bad fileset file role: {}'
+      validate_backups:
+        .: Start validating backups, please wait...
+        done: Validated {} / {} backups
+        all_ok: All {} backups are healthy
+        found_bad_backups: Found {} / {} bad backups in total
+      done: Validation done, cost {}. {}
+      result:
+        good: good
+        bad: bad
+      summary:
+        success: success
+        failure: failure
+        all_success: 'All validations for {} parts checks succeeded!'
+        partial_success: 'Partial {}! {} {}, {} {}'
+        all_failed: 'All {}! {} {}'
+    help:
+      name: show help
+      commands:
+        title: '[Commands Usages]'
+        content: |-
+          §7{prefix}§r: Display the welcome page
+          §7{prefix} help §e[<what>]§r: Display help message of all / given command
+          §7{prefix} make §e[<comment>]§r: Make a backup. §e<comment>§r is an optional comment message
+          §7{prefix} back §6[<backup_id>]§r: Restore to the given backup. See §7{prefix} help back§r for detailed help 
+          §7{prefix} list [...]§r: List backups with given filters. See §7{prefix} help list§r for detailed help
+          §7{prefix} show §6<backup_id>§r: Show detailed information of the given backup
+          §7{prefix} rename §6<backup_id>§r §e<comment>§r: Modify the comment of the given backup
+          §7{prefix} delete §6<backup_id> [<backup_id>...]§r: Delete the given backup. You can enter multiple backup IDs
+          §7{prefix} delete_range §6<backup_id_range>§r: Delete backups inside the given ID range
+          §7{prefix} export §6<backup_id> §7[...]§r: Export the given backup. See §7{prefix} help export§r for detailed help
+          §7{prefix} import §3<file_path> §7[...]§r: Import backup from an external file. See §7{prefix} help import§r for detailed help
+          §7{prefix} prune §6<backup_id>§r: Manually trigger a backup prune
+          §7{prefix} diff §6<backup_id_old> §6<backup_id_new>§r: Show file differences between two backups
+          §7{prefix} crontab §a<job_id> §7[...]§r: Crontab job operations. See §7{prefix} help crontab§r for help
+          §7{prefix} tag §6<backup_id> §7[...]§r: Tag operation on the given backup
+          §7{prefix} database [...]§r: Database operations. See §7{prefix} help database§r for help
+          §7{prefix} confirm§r: Confirm the current task execution
+          §7{prefix} abort§r: Abort the current task execution
+      arguments:
+        title: '[Arguments]'
+        content: |-
+          §6<backup_id>§r: A specifier to a unique backup. It can be one of the following:
+          §7a)§r A positive integer, the unique ID for a backup, e.g.: §612§r; 
+          §7b)§r §6~§r, §6latest§6r, the latest backup in terms of time, excluding temporary backups
+          §7c)§r A integer with a §6~§r prefix, e.g, §6~1§r, §6~3§6r -- the backup with the given offset from the latest backup
+          §6<backup_id_range>§r: An integer closed interval, e.g.: §63-12§r, §6-4§r, §64-§r, §6*§r
+      other:
+        title: '[Others]'
+        nodes_with_help: 'Subcommands with detailed help: {}'
+        docs: 'Documentation: {}'
+        docs.hover: Click to open the url
+      node_help:
+        back: |-
+          §d[back Command Usage]§r
+          Restore the world to the given backup
+          §7{prefix} back §6[<backup_id>] §7[--flags]§r
+          §d[Arguments]§r
+          §3<backup_id>§r: The ID of the backup to restore. If not specified, the latest not temporary backup will be used
+          §d[Optional flags]§r
+          §7--confirm§r: Skip the confirm step and start the restore directly
+          §7--fail-soft§r: Skip files with export failure in the backup, so a single failure will not abort the export
+          §7--no-verify§r: Do not verify the exported file contents
+        crontab: |-
+          §d[crontab Command Usage]§r
+          Operate crontab jobs
+          §d[Usages]§r
+          §7{prefix}§r: Show all currently enabled crontab jobs
+          §7{prefix} §a<job_id>§r: Show status of the given crontab job
+          §7{prefix} §a<job_id> §7pause§r: Temporarily pause the given job. The job will still start on next plugin load
+          §7{prefix} §a<job_id> §7resume§r: Cancel the pause state of the given job, resume its run
+          §d[Arguments]§r
+          §a<job_id>§r: Available options: {job_ids}
+        database: |-
+          §d[database Command Usage]§r
+          Operate the core SQLite database of {name}
+          §d[Usages]§r
+          §7{prefix} database overview§r: Report an overview of the database
+          §7{prefix} database inspect backup §6<backup_id>§r: Inspect the internal data of the given backup
+          §7{prefix} database inspect file §6<backup_id> §3<file_path>§r: Inspect the internal data of the given file
+          §7{prefix} database inspect file2 §3<fileset_id> §3<file_path>§r: Inspect the internal data of the given file in fileset
+          §7{prefix} database inspect fileset §3<fileset_id>§r: Inspect the internal data of the given fileset
+          §7{prefix} database inspect blob §d<id_or_hash>§r: Inspect the internal data of the given blob
+          §7{prefix} database inspect chunk §d<id_or_hash>§r: Inspect the internal data of the given chunk
+          §7{prefix} database inspect chunk_group §d<id_or_hash>§r: Inspect the internal data of the given chunk group
+          §7{prefix} database inspect pack §d<id_or_file_name>§r: Inspect the internal data of the given pack; accepts pack ID or pack file name prefix
+          §7{prefix} database delete file §6<backup_id> §3<file_path> §7[--recursive]§r: Delete given file in the given backup. If §7[--recursive]§r and it's a directory, delete everything inside it
+          §7{prefix} database validate §a<part> [<part> ...]§r: Validate the correctness of contents in the database. Might take a long time
+          §7{prefix} database vacuum§r: Compact the SQLite database manually, to reduce the size of the database file
+          §7{prefix} database prune§r: Prune useless objects in the database. Normally this command does not need to be performed manually
+          §7{prefix} database compact_packs§r: Compact all pack files with a 100% threshold to free up their unused space completely 
+          §7{prefix} database migrate_compress_method <compress_method>§r: Migrate the currently used compress method to another. Affects all data, might take a long time
+          §7{prefix} database migrate_hash_method <hash_method>§r: Migrate the currently used hash method to another. Affects all data, might take a long time
+          §7{prefix} database reassign_backup_id §3[<reassign_backup_order>]§r: Reassign all backup IDs sequentially based on the given sort order. Default order: id
+          {scheduled_compact_notes}
+          {scheduled_compact_pack_notes}
+          §d[Arguments]§r
+          §3<file_path>§r: Path of the file related to the backup source root
+          §d<id_or_hash>§r: The ID of the object, or the hash of the object. It can be a prefix of the hash string as long as it's unique
+          §d<id_or_file_name>§r: The ID of the pack, or a prefix of the derived pack file name as long as it's unique
+          §d<compress_method>§r: Available options: {compress_methods}
+          §d<hash_method>§r: Available options: {hash_methods}
+          §3<reassign_backup_order>§r: Sort order for ID reassignment. Available options: id, id_r, time, time_r
+          §a<part>§r: 
+          - §apacks§r: Validate the correctness of packs, e.g. pack file size
+          - §ablobs§r: Validate the correctness of blobs, e.g. data size, hash value
+          - §afiles§r: Validate the correctness of file objects, e.g. the association between files and blobs
+          - §afilesets§r: Validate the correctness of fileset objects, e.g. the association between filesets and their files
+          - §abackups§r: Validate the correctness of backup objects, e.g. the association between backups and filesets
+          - §aall§r: Validate all of the above
+        database.scheduled_compact.on: 'Notes: With the current config, {name} will automatically compact the SQLite database file. See {cmd}'
+        database.scheduled_compact.off: 'Notes: With the current config, scheduled SQLite database compaction is disabled'
+        database.scheduled_compact_pack.on: 'Notes: With the current config, {name} will automatically compact pack files. See {cmd}'
+        database.scheduled_compact_pack.off: 'Notes: With the current config, scheduled pack file compaction is disabled'
+        export: |-
+          §d[export Command Usage]§r
+          Export the given backup to the §3export§r folder
+          §7{prefix} export §6<backup_id> §3[<export_format>] §7[--flags]§r
+          §d[Arguments]§r
+          §3<export_format>§r: Available options: {export_formats}. Use §3tar§r format if not specified
+          §d[Optional flags]§r
+          §7--overwrite§r: Overwrites existing exported backup. By default, no export will be made if the output file exists
+          §7--fail-soft§r: Skip files with export failure in the backup, so a single failure will not abort the export. Notes: a corrupted file might damaged the tar-based file 
+          §7--no-verify§r: Do not verify the exported file contents
+          §7--no-meta§r: Do not add the backup metadata file {backup_meta_file_name} in the exported file
+          §d[Examples]§r
+          §7{prefix} export 12§r: Use the default §3tar§r format to export backup §612§r
+          §7{prefix} export 12 tar_gz§r: Use the §tar_gz§r format to export backup §612§r
+          §7{prefix} export 12 tar --fail-soft --no-verify§r: Export backup §612§r with best effort
+        import: |-
+          §d[import Command Usage]§r
+          Import an external backup from a given file path
+          §7{prefix} import §3<file_path> §3[<backup_format>] §7[--flags]§r
+          §d[Arguments]§r
+          §3<file_path>§r: Path of to the backup file to import. It can be an absolute path, or a related path (related to MCDR root directory).
+          If the path contains space character, you need to wrap the whole path with double quotes,
+          §3<backup_format>§r: Available options: {backup_formats}. If not specified, try inferring from the file name
+          §d[Optional flags]§r
+          §7--auto-meta§r: If the backup metadata file does not exist, create an auto-generated one based on the file content
+          §7--meta-override §e<meta_json>§r: An optional json object string. It overrides the metadata of the imported backup, regardless of whether the backup metadata file exists or not
+          §d[Examples]§r
+          §7{prefix} import /path/to/the/backup.tar.gz§r
+          §7{prefix} import /path/to/a/tarball/foo.bar tar§r
+          §7{prefix} import D:\storage\my_backup.zip§r
+          §7{prefix} import ./pb_files/export/backup_1.tgz tar_gz§r
+        list: |-
+          §d[list Command Usage]§r
+          List backups with given filters
+          §7{prefix} list [<page>] [--arg-key <arg-value>]§r
+          §d[Optional arguments]§r
+          §7--per-page §e<per_page>§r: Set number of backup displayed per page. Default: §e10§r
+          §7--sort §e<sort_order>§r: Set the sort order of the backups. Default: time (reversed)
+          §7--creator §e<creator>§r: Show backup created by the given creator only
+          §7--me: Show backup created by yourself only
+          §7--from §b<start_date>§r: Show backup after the given date only
+          §7--to §b<end_date>§r: Show backup before the given date only
+          §7-a, --all§r: Show all backups. By default, hidden backups and temporary backups will not be shown
+          §7--flags§r: Show backup flags, based on the tags of the backup
+          §d[Examples]§r
+          §7{prefix} list --all --flags§r
+          §7{prefix} list --from 20231130§r
+          §7{prefix} list 3 --per-page 20§r
+        tag: |-
+          §d[tag Command Usage]§r
+          Operate tags on the given backup
+          §d[Usages]§r
+          §7{prefix} tag §6<backup_id>§r: Show all the tags of the backup. All known tags will be listed, regardless of their existence
+          §7{prefix} tag §6<backup_id> §b<tag_name>§r: Show the value of the given tag of the backup
+          §7{prefix} tag §6<backup_id> §b<tag_name> §7set §e<tag_value>§r: Set the value of the given tag for the backup
+          §7{prefix} tag §6<backup_id> §b<tag_name> §7clear§r: Clear the given tag of the backup
+      permission_denied: You don't have the permission to see help message of subcommand {}
+    welcome:
+      title: '{name} {version}'
+      common_commands: '[Common Commands]'
+      common_commands.hover: 'Enter command {} to see the full command list'
+      recent_backups: '[Latest {} Backups]'
+      quick_actions:
+        title: '[Quick Actions]'
+        create: 'Create a new backup'
+        create.comment: "I'm a comment"
+        restore: restore to the latest backup
+        restore_explain: To be precise, restore to the latest non-temporary backup
+
+  job:
+    _base:
+      found_ongoing:
+        unknown_task: unknown
+        skip: 'Found ongoing task {}, job {} execution skipped'
+        wait_retry: 'Found ongoing task {}, job {} will retry in {}'
+      completed: '{} completed, next execution at {}'
+      completed_with_error: '{} completed with error, next execution at {}'
+      job_aborted: 'job aborted'
+      aborted: '{} aborted with reason: {}'
+      next_run_date_paused: Paused
+    create_db_backup:
+      name: create database backup
+      name_titled: Create database backup
+    prune_backup:
+      name: prune backup
+      name_titled: Prune database backup
+    schedule_backup:
+      name: schedule backup
+      name_titled: Schedule backup
+      detected_created_backup: detected new backup
+      reset_on_backup: Detected new backup, timer reset. Next scheduled backup at {}
+    vacuum_sqlite:
+      name: compact database
+      name_titled: Compact database
+    compact_pack:
+      name: compact pack files
+      name_titled: Compact pack files
+
+  error:
+    backup_not_found: Backup with ID {} does not exist
+    offset_backup_not_found: Backup with offset {} to latest does not exists
+    backup_file_not_found: Backup {} does not have file {}
+    fileset_not_found: Fileset with ID {} does not exist
+    fileset_file_not_found: Fileset {} does not have file {}
+    blob_id_not_found: Blob with id {} does not exist
+    blob_hash_not_found: Blob with hash {} does not exist
+    blob_hash_not_unique: 'The given hash {} cannot uniquely identify a blob'
+    blob_hash_not_unique.candidates: 'Found at least {} candidates: {}'
+    chunk_id_not_found: Chunk with id {} does not exist
+    chunk_hash_not_found: Chunk with hash {} does not exist
+    chunk_hash_not_unique: 'The given hash {} cannot uniquely identify a chunk'
+    chunk_hash_not_unique.candidates: 'Found at least {} candidates: {}'
+    chunk_group_id_not_found: Chunk group with id {} does not exist
+    chunk_group_hash_not_found: Chunk group with hash {} does not exist
+    chunk_group_hash_not_unique: 'The given hash {} cannot uniquely identify a chunk group'
+    chunk_group_hash_not_unique.candidates: 'Found at least {} candidates: {}'
+    pack_id_not_found: Pack with id {} does not exist
+    pack_file_name_not_found: Pack with file name prefix {} does not exist
+    pack_file_name_not_unique: 'The given file name prefix {} cannot uniquely identify a pack. Candidates: {}'
+    db_locked: Task {} execution error cuz the database is locked. Please retry later
+    initializing: Plugin initializing
+    disabled: Plugin disabled
+    generic: Task {} execution error, see console for more error
+    missing_backup_id: Please supply the backup ID
+    node:
+      bad_date: Bad input date
+      bad_id_range: Bad ID Range
+      bad_hex_string: Bad hex string
+      bad_backup_id: Bad backup ID
+      invalid_json:
+        empty: Empty input
+        prefix: '"{{" prefix not found'
+        suffix: '"}}" suffix not found'
+        value: 'Json decode error: {}'
+    permission_denied: Permission denied
+    too_much_ongoing_task:
+      exclusive: 'Please wait for the ongoing task {} to finish'
+      try_abort: You can also abort the ongoing task
+      try_abort.hover: Click me or enter command {} to abort the ongoing task
+      generic: 'Too many pending tasks (maximum = {}), please wait for some to finish'
+
+  text_components:
+    backup_brief: 'backup {}: {}'
+    backup_comment:
+      none: no comment
+      scheduled_backup: Scheduled Backup
+      pre_restore: 'Automatic backup before restoring to #{}'
+    backup_full:
+      creator: 'Creator: {}'
+      restore: Restore to backup {}
+      delete: Delete backup {}
+      protected: Backup {} is protected
+    backup_id:
+      hover_id: 'Backup ID: {}'
+      hover_date: 'Date: {}'
+      hover_comment: 'Comment: {}'
+      hover_creator: 'Creator: {}'
+      hover_click_hint: Click to show details
+    blob_delta_summary:
+      total_blobs: 'Total blobs: {} ({} / {}, disk touched {})'
+      direct_blobs: 'Direct blobs: {} ({} / {})'
+      chunks: 'Chunks: {} ({} / {})'
+      pack_compaction: 'Pack compaction: {} packs, {} -> {}, freed {}'
+    blob_storage_method:
+      unknown: unknown
+      direct: direct
+      chunked: chunked
+    command:
+      run: 'Click to run {}'
+      suggest: 'Click to complete {}'
+    confirm_hint:
+      interactive:
+        base: 'Please choose within {}: [{}], [{}]'
+        confirm: Confirm {}
+        confirm.hover: Click me or enter command {} to confirm {}
+        abort: Abort {}
+        abort.hover: Click me or enter command {} to abort {}
+      plain:
+        base: 'Please choose and enter command within {}:'
+        confirm: Confirm {}
+        abort: Abort {}
+    crontab:
+      help_url: 'Crontab string explanation at: {}'
+    date_diff:
+      ago: '{} ago'
+      later: '{} later'
+    dual_size_hover: |-
+      Stored size: {} ({})
+      Raw size: {}
+    duration:
+      text: '{} {}'
+      s: second{}
+      m: minute{}
+      h: hour{}
+      d: day{}
+      plural_suffix: s
+    file_role:
+      unknown: Unknown
+      standalone: Standalone
+      delta_override: Delta Override
+      delta_add: Delta Add
+      delta_remove: Delta Remove
+    file_type:
+      file: File
+      directory: Directory
+      symlink: Symlink
+    fileset_kind:
+      base: Base fileset
+      delta: Delta fileset
+    operator:
+      player: Player {}
+      console: Console
+      command_source: Command source {}
+      unknown: Unknown
+      prime_backup:
+        .: Prime Backup
+        cli: CLI
+        import: Import
+        test: Test
+        scheduled_backup: Scheduled backup
+        pre_restore: Automatic backup before restore
+
+  backup_tag:
+    hidden: Hidden backup
+    temporary: Temporary backup
+    protected: Protected backup
+    scheduled: Scheduled backup

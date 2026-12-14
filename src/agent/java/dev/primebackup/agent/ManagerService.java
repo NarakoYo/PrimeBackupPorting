@@ -1,0 +1,618 @@
+package dev.primebackup.agent;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+
+final class ManagerService implements AutoCloseable {
+	private static final long HEARTBEAT_STALE_MILLIS = 45_000L;
+
+	private final ManagerConfig config;
+	private final RuntimeManager runtime;
+	private final ManagerUsers users;
+	private final ManagerMessages messages;
+	private final UpdateChecker updateChecker;
+	private final PythonBridgeClient bridge;
+	private final EventHub events;
+	private final ProcessSupervisor process;
+	private final Deque<ControlJob> controlJobs = new ArrayDeque<>();
+
+	private volatile long heartbeatAt;
+	private volatile String worldDirectory;
+	private volatile boolean autoSaveSuspended;
+	private volatile boolean releaseSavePending;
+	private volatile String activeJobId;
+	private volatile String lastAttachedResult;
+	private volatile String lastStartupError;
+	private volatile long lastStopMessageAt;
+
+	ManagerService(ManagerConfig config, EventHub events) throws IOException {
+		this.config = config;
+		this.events = events;
+		this.runtime = new RuntimeManager(config);
+		this.users = ManagerUsers.load(
+				config.path().resolveSibling("manager-users.json"),
+				config
+		);
+		this.messages = ManagerMessages.load(
+				config.path().resolveSibling("manager-messages.json")
+		);
+		this.updateChecker = new UpdateChecker();
+		this.bridge = new PythonBridgeClient(config);
+		this.process = new ProcessSupervisor(
+				config,
+				runtime,
+				this::handleProcessEvent,
+				this::isMinecraftActive,
+				this::isMinecraftStarting
+		);
+	}
+
+	void start() {
+		Thread.ofPlatform().name("primebackup-service-startup").daemon(true).start(() -> {
+			try {
+				lastStartupError = null;
+				runtime.prepare();
+				publishStartupDiscoveryMessage();
+				if (config.mode() == RunMode.ATTACHED || config.autoStartServer()) {
+					process.start();
+				}
+			} catch (Exception e) {
+				lastStartupError = rootMessage(e);
+				events.broadcast("{\"type\":\"manager-error\",\"message\":" + Json.write(rootMessage(e)) + "}");
+				publishMessage(
+						"server",
+						"error",
+						"隔离管理服务启动失败",
+						rootMessage(e),
+						"Manager 在准备运行时或启动服务时失败，管理后台仍可继续访问。请根据下方错误信息检查配置、运行时文件或端口占用。",
+						List.of(
+								Map.of("label", "错误详情", "value", rootMessage(e)),
+								Map.of("label", "工作区", "value", runtime.workspace().toString())
+						),
+						null
+				);
+			}
+		});
+	}
+
+	ManagerConfig config() {
+		return config;
+	}
+
+	RuntimeManager runtime() {
+		return runtime;
+	}
+
+	ManagerUsers users() {
+		return users;
+	}
+
+	ManagerMessages messages() {
+		return messages;
+	}
+
+	Map<String, Object> updateStatus() {
+		return updateChecker.status();
+	}
+
+	Map<String, Object> checkUpdate() {
+		Map<String, Object> result = updateChecker.check();
+		if (Boolean.TRUE.equals(result.get("updateAvailable"))) {
+			String latest = stringValue(result.get("latestVersion"));
+			publishMessage(
+					"system",
+					"info",
+					"发现新版本 " + latest,
+					"GitHub 发布了 PrimeBackup Porting " + latest,
+					"当前版本为 " + ManagerMain.VERSION + "。请前往 GitHub Release 查看更新说明并下载正式构建产物。",
+					List.of(
+							Map.of("label", "当前版本", "value", ManagerMain.VERSION),
+							Map.of("label", "最新版本", "value", latest),
+							Map.of("label", "仓库", "value", ManagerMain.GITHUB_URL),
+							Map.of("label", "发布页面", "value", stringValue(result.get("htmlUrl")))
+					),
+					"update-available:" + latest
+			);
+		}
+		return result;
+	}
+
+	PythonBridgeClient bridge() {
+		return bridge;
+	}
+
+	ProcessSupervisor process() {
+		return process;
+	}
+
+	Map<String, Object> status() {
+		MinecraftRuntimeState minecraftState = minecraftRuntimeState();
+		boolean minecraftOnline = minecraftState == MinecraftRuntimeState.ONLINE;
+		boolean minecraftStarting = minecraftState == MinecraftRuntimeState.STARTING;
+		boolean minecraftActive = minecraftOnline
+				|| minecraftStarting
+				|| (minecraftState == MinecraftRuntimeState.UNKNOWN
+				&& process.state() == ProcessSupervisor.State.RUNNING);
+		boolean mcdrOnline = process.state() == ProcessSupervisor.State.RUNNING;
+		if (mcdrOnline) {
+			lastStartupError = null;
+		}
+		Map<String, Object> output = new LinkedHashMap<>();
+		output.put("version", ManagerMain.VERSION);
+		output.put("repositoryUrl", ManagerMain.GITHUB_URL);
+		output.put("config", config.json());
+		output.put("runtime", runtime.status());
+		output.put("process", process.status());
+		output.put("bridgeOnline", bridge.healthy());
+		output.put("mcdrOnline", mcdrOnline);
+		output.put("minecraftOnline", minecraftOnline);
+		output.put("minecraftStarting", minecraftStarting);
+		output.put("minecraftActive", minecraftActive);
+		output.put("serverOnline", minecraftOnline || minecraftStarting);
+		output.put("heartbeatAgeMs", heartbeatAt == 0L ? null : System.currentTimeMillis() - heartbeatAt);
+		output.put("worldDirectory", worldDirectory);
+		output.put("attachedJobs", controlJobs.size());
+		output.put("autoSaveSuspended", autoSaveSuspended);
+		output.put("lastAttachedResult", lastAttachedResult);
+		output.put("lastStartupError", lastStartupError);
+		output.put("unreadMessages", messages.unreadCount());
+		return output;
+	}
+
+	Map<String, Object> publishMessage(
+			String category,
+			String severity,
+			String title,
+			String summary,
+			String body,
+			List<Map<String, String>> details,
+			String dedupeKey
+	) {
+		try {
+			ManagerMessages.AddResult result = messages.add(
+					category,
+					severity,
+					title,
+					summary,
+					body,
+					details,
+					dedupeKey
+			);
+			if (result.created()) {
+				events.broadcast("{\"type\":\"message\",\"message\":" + Json.write(result.message()) + "}");
+			}
+			return result.message();
+		} catch (IOException ignored) {
+			return Map.of();
+		}
+	}
+
+	private void publishStartupDiscoveryMessage() {
+		Map<String, Object> discovery = runtime.startupDiscovery();
+		if (discovery.isEmpty()) {
+			return;
+		}
+		String scriptPath = discovery.get("scriptPath") == null
+				? null
+				: String.valueOf(discovery.get("scriptPath"));
+		boolean used = Boolean.TRUE.equals(discovery.get("used"));
+		String reason = stringValue(discovery.get("reason"));
+		List<Object> command = listValue(discovery.get("command"));
+		List<Object> warnings = listValue(discovery.get("warnings"));
+		String title;
+		String severity;
+		String summary;
+		String body;
+		if (used) {
+			title = "已采用原有启动脚本参数";
+			severity = "info";
+			summary = "首次初始化已从原脚本提取并应用 Minecraft 启动参数";
+			body = "管理器在首次初始化时读取了服务器目录中的原启动脚本，只提取 Java 启动命令并写入 MCDR 的 start_command。原脚本没有被直接执行，后续启动也会沿用该配置。";
+		} else if (scriptPath != null) {
+			title = "检测到原启动脚本，但未替换启动命令";
+			severity = "warning";
+			summary = "检测到原启动脚本，当前启动命令保持不变";
+			body = "管理器检测到原启动脚本，但为了不改写已有 MCDR 配置，或因为脚本无法可靠解析，当前没有替换启动命令。原有 config.yml 保持不变；你可以查看下方路径、警告和解析结果。";
+		} else if (reason.contains("已有 MCDR 配置")) {
+			title = "已保留现有 MCDR 启动配置";
+			severity = "info";
+			summary = "检测到已有 MCDR config.yml，未自动改写启动命令";
+			body = "当前实例已经存在 MCDR config.yml。为保护原有配置，管理器没有覆盖 start_command，也没有执行服务器目录中的其他脚本。";
+		} else {
+			title = "未发现可识别的原启动脚本";
+			severity = "info";
+			summary = "当前使用管理器生成的默认 Java 启动参数";
+			body = "管理器扫描服务器根目录后，没有发现可解析的 .bat、.cmd 或 .sh 启动脚本，因此使用默认 Java 启动参数。你仍然可以手动编辑 MCDR 的 config.yml 中的 start_command。";
+		}
+
+		List<Map<String, String>> details = new java.util.ArrayList<>();
+		addDetail(details, "原启动脚本", scriptPath == null ? "未检测到" : scriptPath);
+		addDetail(details, "来源链", stringValue(discovery.get("source")));
+		addDetail(details, "是否采用", used ? "是" : "否");
+		addDetail(details, "说明", reason);
+		if (!command.isEmpty()) {
+			addDetail(details, "启动命令", displayCommand(command));
+		}
+		addDetail(details, "Java", stringValue(discovery.get("java")));
+		addDetail(details, "服务器 JAR", stringValue(discovery.get("jar")));
+		Object memory = discovery.get("memory");
+		if (memory instanceof Map<?, ?> memoryMap && !memoryMap.isEmpty()) {
+			String xms = stringValue(memoryMap.get("xms"));
+			String xmx = stringValue(memoryMap.get("xmx"));
+			addDetail(details, "内存参数", (xms.isBlank() ? "-" : "-Xms" + xms)
+					+ " / " + (xmx.isBlank() ? "-" : "-Xmx" + xmx));
+		}
+		if (!warnings.isEmpty()) {
+			addDetail(details, "解析警告", String.join("；", warnings.stream().map(String::valueOf).toList()));
+		}
+		addDetail(details, "发现时间", stringValue(discovery.get("discoveredAt")));
+		publishMessage(
+				"startup",
+				severity,
+				title,
+				summary,
+				body,
+				details,
+				"startup-discovery:" + shortHash(Json.write(discovery))
+		);
+	}
+
+	private void handleProcessEvent(String event) {
+		events.broadcast(event);
+		try {
+			com.google.gson.JsonObject payload =
+					com.google.gson.JsonParser.parseString(event).getAsJsonObject();
+			if (!"server-state".equals(stringValue(
+					payload.has("type") ? payload.get("type").getAsString() : null
+			))) {
+				return;
+			}
+			String state = payload.has("state") ? payload.get("state").getAsString() : "";
+			boolean attached = config.mode() == RunMode.ATTACHED;
+			if (state.equals("RUNNING")) {
+				publishMessage(
+						"server",
+						"info",
+						attached ? "旁挂 Bridge 已启动" : "MCDR 已启动",
+						attached
+								? "隔离管理服务已启动旁挂模式 Bridge"
+								: "隔离管理服务已启动 MCDR 进程",
+						attached
+								? "旁挂模式下的 PrimeBackup Bridge 已在独立隔离服务中运行，管理后台会继续监听服务状态。"
+								: "MCDR 进程已由隔离管理服务启动。Minecraft 会按 MCDR 配置中的 start_command 启动，管理后台独立于游戏服务端运行。",
+						List.of(
+								Map.of("label", "运行模式", "value", config.mode().name()),
+								Map.of("label", "MCDR 配置", "value",
+										runtime.mcdrDirectory().resolve("config.yml").toString())
+						),
+						null
+				);
+				return;
+			}
+			if (!state.equals("STOPPED")) {
+				return;
+			}
+			long now = System.currentTimeMillis();
+			synchronized (this) {
+				if (now - lastStopMessageAt < 2500) {
+					return;
+				}
+				lastStopMessageAt = now;
+			}
+			if (payload.has("error") && !payload.get("error").isJsonNull()) {
+				String error = payload.get("error").getAsString();
+				publishMessage(
+						"server",
+						"error",
+						"隔离服务启动失败",
+						error,
+						"隔离管理服务未能启动 MCDR/桥接服务。管理后台仍在运行，可继续查看日志、修改配置并重试。",
+						List.of(
+								Map.of("label", "错误详情", "value", error),
+								Map.of("label", "运行模式", "value", config.mode().name())
+						),
+						null
+				);
+				return;
+			}
+			Integer exitCode = payload.has("exitCode") && !payload.get("exitCode").isJsonNull()
+					? payload.get("exitCode").getAsInt()
+					: null;
+			boolean abnormal = exitCode != null && exitCode != 0;
+			publishMessage(
+					"server",
+					abnormal ? "error" : "info",
+					attached
+							? (abnormal ? "旁挂 Bridge 异常退出" : "旁挂 Bridge 已停止")
+							: (abnormal ? "MCDR 异常退出" : "MCDR 已停止"),
+					abnormal
+							? "进程退出码：" + exitCode
+							: "隔离服务进程已停止，管理后台继续运行",
+					abnormal
+							? "MCDR/桥接进程以非零退出码结束。请检查服务器日志和配置后重新启动。"
+							: "MCDR/桥接进程已正常退出。管理后台保持在线，可继续管理配置、备份与日志。",
+					exitCode == null
+							? List.of(Map.of("label", "运行模式", "value", config.mode().name()))
+							: List.of(
+									Map.of("label", "退出码", "value", Integer.toString(exitCode)),
+									Map.of("label", "运行模式", "value", config.mode().name())
+							),
+					null
+			);
+		} catch (RuntimeException ignored) {
+		}
+	}
+
+	private static void addDetail(List<Map<String, String>> details, String label, String value) {
+		if (value == null || value.isBlank()) {
+			return;
+		}
+		details.add(Map.of("label", label, "value", value));
+	}
+
+	private static String displayCommand(List<?> command) {
+		List<String> parts = new java.util.ArrayList<>();
+		for (Object item : command) {
+			String part = String.valueOf(item);
+			if (part.contains(" ") || part.contains("\t")) {
+				parts.add("\"" + part.replace("\"", "\\\"") + "\"");
+			} else {
+				parts.add(part);
+			}
+		}
+		return String.join(" ", parts);
+	}
+
+	private static List<Object> listValue(Object value) {
+		if (value instanceof List<?> list) {
+			return new java.util.ArrayList<>(list);
+		}
+		return List.of();
+	}
+
+	private static String stringValue(Object value) {
+		return value == null ? "" : String.valueOf(value);
+	}
+
+	private static String shortHash(String value) {
+		try {
+			byte[] digest = MessageDigest.getInstance("SHA-256")
+					.digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+			return HexFormat.of().formatHex(digest).substring(0, 16);
+		} catch (Exception e) {
+			return Integer.toUnsignedString(value.hashCode(), 16);
+		}
+	}
+
+	synchronized Map<String, Object> heartbeat(Path world) throws IOException {
+		heartbeatAt = System.currentTimeMillis();
+		if (world != null) {
+			worldDirectory = world.toAbsolutePath().normalize().toString();
+		}
+		return Map.of("accepted", true, "serverOnline", true);
+	}
+
+	synchronized void markOffline() {
+		heartbeatAt = 0L;
+		autoSaveSuspended = false;
+		releaseSavePending = false;
+		activeJobId = null;
+	}
+
+	synchronized Map<String, Object> requestBackup(String reason) throws Exception {
+		if (config.mode() == RunMode.MANAGED) {
+			return bridge.post("/api/v1/backups/create", Map.of("comment", reason)).asMap();
+		}
+		if (process.state() != ProcessSupervisor.State.RUNNING) {
+			return error("bridge_offline", "The attached PrimeBackup bridge is not running");
+		}
+		if (isMinecraftOnline()) {
+			if (!controlJobs.isEmpty() || activeJobId != null) {
+				return error("backup_queued", "A backup job is already active");
+			}
+			ControlJob job = new ControlJob("job-" + UUID.randomUUID(), "backup", reason);
+			controlJobs.add(job);
+			return Map.of(
+					"accepted", true,
+					"mode", "quiesced",
+					"jobId", job.id(),
+					"message", "Waiting for the Fabric server to pause autosave and flush the world"
+			);
+		}
+		return bridge.post("/api/v1/backups/create", Map.of("comment", reason)).asMap();
+	}
+
+	synchronized Map<String, Object> nextAttachedJob(Path world) throws IOException {
+		heartbeat(world);
+		if (activeJobId != null) {
+			return Map.of();
+		}
+		if (releaseSavePending && autoSaveSuspended) {
+			return Map.of(
+					"id", "release-save-on",
+					"action", "save-on",
+					"message", "PrimeBackup snapshot finished; automatic saving can resume"
+			);
+		}
+		ControlJob job = controlJobs.pollFirst();
+		if (job == null) {
+			return Map.of();
+		}
+		activeJobId = job.id();
+		return Map.of(
+				"id", job.id(),
+				"action", "backup",
+				"reason", job.reason(),
+				"message", "Pause autosave, run save-all flush, then acknowledge this job"
+		);
+	}
+
+	synchronized Map<String, Object> startAttachedBackup(String jobId, String reason) throws Exception {
+		if (jobId == null || !jobId.equals(activeJobId)) {
+			return error("invalid_job", "The control job is no longer active");
+		}
+		activeJobId = null;
+		autoSaveSuspended = true;
+		releaseSavePending = false;
+		Map<String, Object> response = bridge.post(
+				"/api/v1/backups/create",
+				Map.of("comment", reason == null || reason.isBlank() ? "Fabric online backup" : reason)
+		).asMap();
+		if (!Boolean.TRUE.equals(response.get("accepted"))) {
+			releaseSavePending = true;
+		}
+		Thread.ofPlatform().name("primebackup-attached-waiter").daemon(true).start(this::waitForAttachedBackup);
+		return response;
+	}
+
+	synchronized Map<String, Object> acknowledgeAttached(String jobId) {
+		if ("release-save-on".equals(jobId) && releaseSavePending) {
+			releaseSavePending = false;
+			autoSaveSuspended = false;
+			lastAttachedResult = "Automatic saving resumed";
+			return Map.of("acknowledged", true);
+		}
+		return error("invalid_job", "No matching attached control job is pending");
+	}
+
+	synchronized Map<String, Object> proxyBackupAction(String path, Map<String, Object> body) throws Exception {
+		if (config.mode() == RunMode.MANAGED) {
+			return bridge.post(path, body).asMap();
+		}
+		if ("/api/v1/backups/create".equals(path)) {
+			return requestBackup(String.valueOf(body.getOrDefault("comment", "PrimeBackup UI")));
+		}
+		if (!isMinecraftOnline()) {
+			return bridge.post(path, body).asMap();
+		}
+		return error(
+				"server_online",
+				"Stop the Minecraft server before restoring or deleting backups in attached mode"
+		);
+	}
+
+	boolean isMinecraftOnline() {
+		return minecraftRuntimeState() == MinecraftRuntimeState.ONLINE;
+	}
+
+	boolean isMinecraftStarting() {
+		return minecraftRuntimeState() == MinecraftRuntimeState.STARTING;
+	}
+
+	boolean isMinecraftActive() {
+		MinecraftRuntimeState state = minecraftRuntimeState();
+		if (state == MinecraftRuntimeState.ONLINE || state == MinecraftRuntimeState.STARTING) {
+			return true;
+		}
+		return state == MinecraftRuntimeState.UNKNOWN
+				&& process.state() == ProcessSupervisor.State.RUNNING;
+	}
+
+	private MinecraftRuntimeState minecraftRuntimeState() {
+		if (config.mode() == RunMode.MANAGED) {
+			if (process.state() != ProcessSupervisor.State.RUNNING) {
+				return MinecraftRuntimeState.STOPPED;
+			}
+			MinecraftRuntimeState state = bridgeMinecraftState();
+			if (state != MinecraftRuntimeState.UNKNOWN) {
+				return state;
+			}
+			if (System.currentTimeMillis() - heartbeatAt < HEARTBEAT_STALE_MILLIS) {
+				return MinecraftRuntimeState.ONLINE;
+			}
+			return MinecraftRuntimeState.UNKNOWN;
+		}
+		return System.currentTimeMillis() - heartbeatAt < HEARTBEAT_STALE_MILLIS
+				? MinecraftRuntimeState.ONLINE
+				: MinecraftRuntimeState.STOPPED;
+	}
+
+	private MinecraftRuntimeState bridgeMinecraftState() {
+		try {
+			PythonBridgeClient.Response response = bridge.get("/api/v1/status");
+			if (response.status() != 200) {
+				return MinecraftRuntimeState.UNKNOWN;
+			}
+			Map<String, Object> payload = response.asMap();
+			boolean online = booleanValue(payload.get("serverOnline"));
+			if (!online) {
+				return MinecraftRuntimeState.STOPPED;
+			}
+			boolean startup = payload.containsKey("serverStartup")
+					? booleanValue(payload.get("serverStartup"))
+					: true;
+			return startup ? MinecraftRuntimeState.ONLINE : MinecraftRuntimeState.STARTING;
+		} catch (Exception ignored) {
+			return MinecraftRuntimeState.UNKNOWN;
+		}
+	}
+
+	private static boolean booleanValue(Object value) {
+		return Boolean.TRUE.equals(value) || "true".equalsIgnoreCase(String.valueOf(value));
+	}
+
+	private enum MinecraftRuntimeState {
+		STOPPED,
+		STARTING,
+		ONLINE,
+		UNKNOWN
+	}
+
+	private void waitForAttachedBackup() {
+		try {
+			Thread.sleep(1000);
+			for (int i = 0; i < 86400; i++) {
+				PythonBridgeClient.Response response = bridge.get("/api/v1/status");
+				if (response.status() == 200 && response.body().contains("\"operation\": \"idle\"")) {
+					synchronized (this) {
+						releaseSavePending = true;
+						lastAttachedResult = "Attached backup finished";
+					}
+					return;
+				}
+				if (response.status() == 200 && response.body().contains("\"operation\":\"idle\"")) {
+					synchronized (this) {
+						releaseSavePending = true;
+						lastAttachedResult = "Attached backup finished";
+					}
+					return;
+				}
+				Thread.sleep(1000);
+			}
+		} catch (Exception e) {
+			synchronized (this) {
+				releaseSavePending = true;
+				lastAttachedResult = "Backup waiter failed: " + rootMessage(e);
+			}
+		}
+	}
+
+	private static Map<String, Object> error(String code, String message) {
+		Map<String, Object> output = new LinkedHashMap<>();
+		output.put("error", code);
+		output.put("message", message);
+		return output;
+	}
+
+	private static String rootMessage(Throwable error) {
+		Throwable current = error;
+		while (current.getCause() != null) {
+			current = current.getCause();
+		}
+		return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
+	}
+
+	@Override
+	public void close() {
+		process.close();
+	}
+}
+

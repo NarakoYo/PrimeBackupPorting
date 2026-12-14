@@ -1,0 +1,1268 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="primebackup-token" content="__PRIME_BACKUP_TOKEN__">
+	<meta name="primebackup-version" content="__PRIME_BACKUP_VERSION__">
+	<meta name="primebackup-repository" content="__PRIME_BACKUP_REPOSITORY_URL__">
+	<title>PrimeBackup</title>
+	<link rel="icon" href="/favicon.ico" sizes="any">
+	<link rel="icon" href="/icon.svg" type="image/svg+xml">
+	<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+	<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+	<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+	<link rel="stylesheet" href="/style.css?v=__PRIME_BACKUP_VERSION__">
+</head>
+<body>
+	<div class="app-shell">
+		<aside class="sidebar">
+			<div class="brand">
+				<span class="brand-mark"><img src="/icon.svg" alt="PrimeBackup"></span>
+				<div>
+					<strong>PrimeBackup</strong>
+					<small id="instance-label">Fabric 26.3</small>
+					<span class="brand-version" id="app-version-badge">v__PRIME_BACKUP_VERSION__</span>
+				</div>
+			</div>
+			<nav class="nav" aria-label="主导航">
+				<button class="nav-item active" data-view="overview">
+					<i data-lucide="layout-dashboard"></i><span>概览</span>
+				</button>
+				<button class="nav-item" data-view="messages">
+					<i data-lucide="mail"></i><span>消息</span>
+					<span class="nav-badge hidden" id="message-unread-badge">0</span>
+				</button>
+				<button class="nav-item" data-view="backups">
+					<i data-lucide="archive-restore"></i><span>备份</span>
+				</button>
+				<button class="nav-item" data-view="players">
+					<i data-lucide="users"></i><span>玩家</span>
+				</button>
+				<button class="nav-item" data-view="permissions">
+					<i data-lucide="shield-check"></i><span>权限</span>
+				</button>
+				<button class="nav-item" data-view="console">
+					<i data-lucide="terminal"></i><span>控制台</span>
+				</button>
+				<button class="nav-item" data-view="audit">
+					<i data-lucide="scroll-text"></i><span>命令审计</span>
+				</button>
+				<button class="nav-item" data-view="plugins">
+					<i data-lucide="blocks"></i><span>MCDR 插件</span>
+				</button>
+				<button class="nav-item" data-view="mods">
+					<i data-lucide="package"></i><span>Fabric Mod</span>
+				</button>
+				<button class="nav-item" data-view="database">
+					<i data-lucide="database"></i><span>数据库</span>
+				</button>
+				<button class="nav-item" data-view="settings">
+					<i data-lucide="settings"></i><span>设置</span>
+				</button>
+			</nav>
+			<div class="sidebar-foot">
+				<div class="sidebar-connection">
+					<span class="status-dot" id="bridge-dot"></span>
+					<span id="bridge-label">正在连接</span>
+				</div>
+				<a class="sidebar-repo-link" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">
+					<i data-lucide="github"></i><span>GitHub 仓库</span>
+				</a>
+				<small class="sidebar-version" id="sidebar-version">v__PRIME_BACKUP_VERSION__</small>
+			</div>
+		</aside>
+
+		<main>
+			<header class="topbar">
+				<div>
+					<p class="eyebrow">管理控制台</p>
+					<h1 id="view-title">运行概览</h1>
+				</div>
+				<div class="server-actions">
+					<a class="icon-button repo-button" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer" title="打开 GitHub 仓库" aria-label="打开 GitHub 仓库">
+						<i data-lucide="github"></i>
+					</a>
+					<button class="button secondary" id="open-guide">
+						<i data-lucide="book-open"></i>使用说明
+					</button>
+					<div class="service-control" id="service-control">
+						<button class="button primary" id="service-toggle" type="button" title="一键启动 MCDR 与 Minecraft">
+							<i data-lucide="play"></i><span id="service-toggle-label">启动全部</span>
+						</button>
+						<button class="icon-button service-restart-button" id="service-restart" type="button" title="一键重启 MCDR 与 Minecraft" aria-label="一键重启 MCDR 与 Minecraft" disabled>
+							<i data-lucide="rotate-cw"></i>
+						</button>
+						<button class="icon-button" id="service-menu-toggle" type="button" title="单独控制服务" aria-label="单独控制服务" aria-expanded="false">
+							<i data-lucide="chevron-down"></i>
+						</button>
+						<div class="service-menu hidden" id="service-menu" role="menu">
+							<button class="service-menu-item" id="service-toggle-minecraft" type="button" role="menuitem">
+								<i data-lucide="server"></i><span id="service-toggle-minecraft-label">仅控制 Minecraft</span>
+							</button>
+							<button class="service-menu-item" id="service-restart-minecraft" type="button" role="menuitem">
+								<i data-lucide="rotate-cw"></i><span>仅重启 Minecraft</span>
+							</button>
+							<button class="service-menu-item danger" id="service-toggle-mcdr" type="button" role="menuitem">
+								<i data-lucide="power"></i><span id="service-toggle-mcdr-label">关闭 MCDR 与 Minecraft</span>
+							</button>
+						</div>
+					</div>
+				</div>
+			</header>
+
+			<div class="prerelease-banner hidden" id="prerelease-banner" role="status">
+				<i data-lucide="triangle-alert"></i>
+				<strong id="prerelease-title">ALPHA 测试版</strong>
+				<span id="prerelease-text">当前为预发布测试版本，功能与数据格式可能继续调整，请先备份。</span>
+			</div>
+			<div id="notice" class="notice hidden" role="status"></div>
+
+			<section class="view active" data-panel="overview">
+				<div class="metrics">
+					<div class="metric">
+						<span>服务器</span>
+						<strong id="metric-server">-</strong>
+						<small id="metric-mode">-</small>
+					</div>
+					<div class="metric">
+						<span>备份数量</span>
+						<strong id="metric-backups">-</strong>
+						<small id="metric-last-backup">最近备份</small>
+					</div>
+					<div class="metric">
+						<span>存储占用</span>
+						<strong id="metric-storage">-</strong>
+						<small>PB 去重对象库</small>
+					</div>
+					<div class="metric">
+						<span>运行时</span>
+						<strong id="metric-runtime">-</strong>
+						<small id="metric-python">-</small>
+					</div>
+				</div>
+
+				<div class="overview-grid">
+					<section class="panel">
+						<div class="panel-head">
+							<div>
+								<h2>世界与路径</h2>
+								<p>当前世界目录和隔离服务位置</p>
+							</div>
+						</div>
+						<dl class="detail-list">
+							<div><dt>管理地址</dt><dd id="detail-url">-</dd></div>
+							<div><dt>服务器目录</dt><dd id="detail-server">-</dd></div>
+							<div><dt>世界目录</dt><dd id="detail-world">-</dd></div>
+							<div><dt>工作区</dt><dd id="detail-workspace">-</dd></div>
+							<div><dt>启动参数</dt><dd id="detail-startup-source">-</dd></div>
+						</dl>
+					</section>
+					<section class="panel">
+						<div class="panel-head">
+							<div>
+								<h2>最近活动</h2>
+								<p>服务端和备份任务的最新状态</p>
+							</div>
+						</div>
+						<ol class="activity-list" id="activity-list">
+							<li class="empty">暂无活动</li>
+						</ol>
+					</section>
+				</div>
+			</section>
+
+			<section class="view" data-panel="messages">
+				<div class="section-toolbar">
+					<div>
+						<h2>消息中心</h2>
+						<p>服务启动、配置变更、安全操作与备份事件会像邮件一样保留在这里</p>
+					</div>
+					<div class="server-actions">
+						<div class="message-filters" role="tablist" aria-label="消息筛选">
+							<button class="message-filter active" type="button" data-message-filter="all">全部</button>
+							<button class="message-filter" type="button" data-message-filter="unread">未读</button>
+						</div>
+						<button class="button secondary" id="refresh-messages">
+							<i data-lucide="refresh-cw"></i>刷新
+						</button>
+						<button class="button secondary" id="mark-all-messages-read">
+							<i data-lucide="mail-open"></i>全部标为已读
+						</button>
+					</div>
+				</div>
+				<div class="message-list" id="message-list">
+					<div class="empty">正在读取消息</div>
+				</div>
+			</section>
+
+			<section class="view" data-panel="backups">
+				<div class="section-toolbar">
+					<div>
+						<h2>备份快照</h2>
+						<p>与 Prime Backup 1.15.0 共用 pb_files 存储</p>
+					</div>
+					<div class="server-actions">
+						<button class="button secondary" id="toggle-temporary-backups">
+							<i data-lucide="eye"></i>显示临时备份
+						</button>
+						<button class="button secondary" id="pb-command">
+							<i data-lucide="terminal"></i>PB 命令
+						</button>
+						<button class="button primary" id="create-backup">
+							<i data-lucide="archive"></i>立即备份
+						</button>
+					</div>
+				</div>
+				<div class="table-wrap">
+					<table>
+						<thead>
+							<tr>
+								<th>ID</th>
+								<th>时间</th>
+								<th>备注</th>
+								<th>文件</th>
+								<th>原始大小</th>
+								<th>占用</th>
+								<th class="align-right">操作</th>
+							</tr>
+						</thead>
+						<tbody id="backup-rows">
+							<tr><td colspan="7" class="empty">正在读取备份</td></tr>
+						</tbody>
+					</table>
+				</div>
+			</section>
+
+			<section class="view" data-panel="console">
+				<div class="section-toolbar">
+					<div>
+						<h2>服务器控制台</h2>
+						<p>实时输出、运行状态和 MCDR/Minecraft 命令入口</p>
+					</div>
+					<div class="server-actions">
+						<button class="button secondary" id="refresh-console">
+							<i data-lucide="refresh-cw"></i>刷新
+						</button>
+						<button class="button secondary" id="clear-console">
+							<i data-lucide="eraser"></i>清屏
+						</button>
+					</div>
+				</div>
+				<div class="console-livebar" aria-live="polite">
+					<div class="live-item">
+						<span class="status-dot" id="console-manager-dot"></span>
+						<div><small>MCDR 管理进程</small><strong id="console-manager-state">正在读取</strong></div>
+					</div>
+					<div class="live-item">
+						<span class="status-dot" id="console-server-dot"></span>
+						<div><small>Minecraft 服务端</small><strong id="console-server-state">正在读取</strong></div>
+					</div>
+					<div class="live-item">
+						<span class="status-dot" id="console-bridge-dot"></span>
+						<div><small>Fabric 心跳</small><strong id="console-bridge-state">正在读取</strong></div>
+					</div>
+					<div class="live-item live-meta">
+						<div><small>运行时长</small><strong id="console-uptime">-</strong></div>
+					</div>
+					<div class="live-item live-meta">
+						<div><small>最近同步</small><strong id="console-last-update">-</strong></div>
+					</div>
+				</div>
+				<div class="command-catalog" id="command-catalog"></div>
+				<div class="rcon-panel" id="rcon-panel">
+					<div>
+						<strong>RCON</strong>
+						<span id="rcon-state">正在读取状态</span>
+					</div>
+					<input id="rcon-command" placeholder="RCON 命令">
+					<button class="button secondary" id="rcon-send">执行</button>
+					<pre id="rcon-response"></pre>
+				</div>
+				<div class="console-source-tabs" role="tablist" aria-label="控制台来源">
+					<button class="console-source-tab active" id="console-tab-mcdr" data-console-source="mcdr" type="button" role="tab" aria-selected="true">
+						<i data-lucide="terminal"></i>
+						<span>MCDR 控制台</span>
+						<small id="console-mcdr-count">0</small>
+					</button>
+					<button class="console-source-tab" id="console-tab-minecraft" data-console-source="minecraft" type="button" role="tab" aria-selected="false">
+						<i data-lucide="server"></i>
+						<span>Minecraft 服务端</span>
+						<small id="console-minecraft-count">0</small>
+					</button>
+				</div>
+				<div class="console" id="console-output" aria-live="polite"></div>
+				<form class="console-input" id="console-form">
+					<select id="command-kind" aria-label="命令类型">
+						<option value="server">Minecraft 控制台</option>
+						<option value="mcdr">MCDR 控制台命令</option>
+						<option value="mcdr-player">MCDR 玩家身份</option>
+					</select>
+					<input id="command-player" autocomplete="off" spellcheck="false" placeholder="玩家 ID" hidden>
+					<input id="console-command" list="command-suggestions" autocomplete="off" spellcheck="false" placeholder="输入服务器或 MCDR 命令">
+					<button class="button primary" type="submit">发送</button>
+				</form>
+				<datalist id="command-suggestions"></datalist>
+			</section>
+
+			<section class="view" data-panel="players">
+				<div class="section-toolbar">
+					<div>
+						<h2>玩家与访问控制</h2>
+						<p>管理在线玩家、白名单、OP 与封禁列表</p>
+					</div>
+					<div class="server-actions">
+						<button class="button secondary" id="toggle-online-mode">
+							<i data-lucide="badge-check"></i>切换正版验证
+						</button>
+						<button class="button secondary" id="toggle-whitelist">
+							<i data-lucide="shield"></i>切换白名单
+						</button>
+						<button class="button secondary" id="refresh-players">
+							<i data-lucide="refresh-cw"></i>刷新
+						</button>
+					</div>
+				</div>
+				<div class="metrics">
+					<div class="metric"><span>在线玩家</span><strong id="online-count">-</strong><small>MCDR 玩家事件</small></div>
+					<div class="metric"><span>正版验证</span><strong id="online-mode-state">-</strong><small>server.properties · online-mode</small></div>
+					<div class="metric"><span>白名单</span><strong id="whitelist-state">-</strong><small id="whitelist-enforce">-</small></div>
+					<div class="metric"><span>封禁玩家</span><strong id="ban-count">-</strong><small>服务器封禁列表</small></div>
+				</div>
+				<section class="panel identity-panel">
+					<div class="panel-head">
+						<div>
+							<h2>账号身份验证</h2>
+							<p>校验正版昵称、Mojang UUID、改名状态和疑似 Carpet/离线身份</p>
+						</div>
+					</div>
+					<form class="identity-verify-form" id="identity-verify-form">
+						<label>玩家昵称<input id="identity-player" autocomplete="off" placeholder="Minecraft ID"></label>
+						<label>UUID（可选）<input id="identity-uuid" autocomplete="off" placeholder="00000000-0000-0000-0000-000000000000"></label>
+						<button class="button primary" id="verify-identity" type="button"><i data-lucide="scan-search"></i>验证身份</button>
+					</form>
+					<div class="identity-result empty" id="identity-result">输入昵称或 UUID 查询 Mojang 公开档案</div>
+				</section>
+				<div class="panel">
+					<div class="panel-head">
+						<div>
+							<h2>在线玩家</h2>
+							<p>操作通过 MCDR 标准输入发送到 Minecraft 控制台</p>
+						</div>
+					</div>
+					<div class="player-list" id="online-player-list"><div class="empty">正在读取玩家</div></div>
+				</div>
+				<div class="overview-grid player-grid">
+					<section class="panel">
+						<div class="panel-head">
+							<div><h2>白名单</h2><p>whitelist.json</p></div>
+						</div>
+						<form class="entity-add" id="whitelist-add-form">
+							<input id="whitelist-player" placeholder="输入要加入白名单的玩家 ID" autocomplete="off">
+							<input id="whitelist-uuid" placeholder="可选：预先核验的正版 UUID" autocomplete="off">
+							<button class="button primary" id="add-whitelist-player" type="submit">
+								<i data-lucide="user-plus"></i>添加
+							</button>
+						</form>
+						<div class="entity-list" id="whitelist-list"><div class="empty">正在读取</div></div>
+					</section>
+					<section class="panel">
+						<div class="panel-head">
+							<div><h2>OP 与封禁</h2><p>ops.json / banned-players.json</p></div>
+						</div>
+						<div class="entity-list" id="operator-list"><div class="empty">正在读取</div></div>
+						<div class="entity-list" id="ban-list"></div>
+					</section>
+				</div>
+			</section>
+
+			<section class="view" data-panel="audit">
+				<div class="section-toolbar">
+					<div>
+						<h2>重要命令审计</h2>
+						<p>记录管理命令、PB 操作、玩家控制命令及执行时的维度坐标，最多保留 5000 条</p>
+					</div>
+					<button class="button secondary" id="refresh-audit">
+						<i data-lucide="refresh-cw"></i>刷新
+					</button>
+				</div>
+				<div class="metrics compact embedded-metrics" id="audit-metrics"></div>
+				<div class="table-wrap">
+					<table>
+						<thead>
+							<tr>
+								<th>时间</th>
+								<th>执行者</th>
+								<th>来源</th>
+								<th>类别</th>
+								<th>命令</th>
+								<th>位置</th>
+								<th>结果</th>
+							</tr>
+						</thead>
+						<tbody id="audit-rows">
+							<tr><td colspan="7" class="empty">正在读取审计记录</td></tr>
+						</tbody>
+					</table>
+				</div>
+			</section>
+
+			<section class="view" data-panel="permissions">
+				<div class="section-toolbar">
+					<div>
+						<h2>MCDR 权限</h2>
+						<p>guest / user / helper / admin / owner 五级权限</p>
+					</div>
+					<div class="server-actions">
+						<button class="button secondary" id="reload-permissions">
+							<i data-lucide="refresh-cw"></i>重载 permission.yml
+						</button>
+					</div>
+				</div>
+				<div class="permission-toolbar">
+					<label>默认权限
+						<select id="default-permission">
+							<option value="guest">guest (0)</option>
+							<option value="user">user (1)</option>
+							<option value="helper">helper (2)</option>
+							<option value="admin">admin (3)</option>
+							<option value="owner">owner (4)</option>
+						</select>
+					</label>
+					<label>玩家
+						<input id="permission-player" placeholder="Minecraft ID">
+					</label>
+					<label>权限等级
+						<select id="permission-level">
+							<option value="guest">guest</option>
+							<option value="user" selected>user</option>
+							<option value="helper">helper</option>
+							<option value="admin">admin</option>
+							<option value="owner">owner</option>
+						</select>
+					</label>
+					<button class="button primary" id="set-permission">
+						<i data-lucide="user-plus"></i>设置权限
+					</button>
+				</div>
+				<div class="permission-groups" id="permission-groups"></div>
+			</section>
+
+			<section class="view" data-panel="plugins">
+				<div class="section-toolbar">
+					<div>
+						<h2>MCDR 插件</h2>
+						<p>托管模式加载真实 MCDR 2.16.3 插件</p>
+					</div>
+					<div class="server-actions">
+						<button class="button secondary" id="plugin-catalogue-focus">
+							<i data-lucide="search"></i>插件目录
+						</button>
+						<button class="button secondary" id="plugin-check-update">
+							<i data-lucide="cloud-download"></i>检查更新
+						</button>
+						<button class="button secondary" id="refresh-plugins">
+							<i data-lucide="refresh-cw"></i>刷新
+						</button>
+						<button class="button secondary" id="reload-all-plugins">
+							<i data-lucide="rotate-ccw"></i>重载全部
+						</button>
+					</div>
+				</div>
+				<section class="plugin-catalogue-panel" aria-labelledby="plugin-catalogue-heading">
+					<div class="plugin-catalogue-head">
+						<div>
+							<div class="panel-title-line">
+								<h3 id="plugin-catalogue-heading">MCDR 官方插件目录</h3>
+								<span class="tag">官方 PIM</span>
+							</div>
+							<p>连接 MCDR 官方目录，下载时校验文件大小和 SHA-256，并安装到标准 plugins 目录。</p>
+						</div>
+						<form class="plugin-catalogue-search" id="plugin-catalogue-search">
+							<input id="plugin-catalogue-query" type="search" placeholder="搜索插件 ID、名称、描述或作者" aria-label="搜索 MCDR 官方插件目录">
+							<button class="button primary" type="submit">
+								<i data-lucide="search"></i>搜索
+							</button>
+							<button class="button secondary" type="button" id="plugin-catalogue-refresh" title="强制刷新官方目录" aria-label="强制刷新官方目录">
+								<i data-lucide="refresh-cw"></i>
+							</button>
+						</form>
+					</div>
+					<div class="plugin-catalogue-status" id="plugin-catalogue-status">进入页面后读取官方插件目录</div>
+					<div class="plugin-catalogue-grid" id="plugin-catalogue-list">
+						<div class="empty">正在读取官方插件目录</div>
+					</div>
+					<div class="plugin-catalogue-pagination">
+						<button class="button secondary" id="catalogue-prev" type="button" disabled>上一页</button>
+						<span id="catalogue-page-label">第 1 / 1 页</span>
+						<button class="button secondary" id="catalogue-next" type="button" disabled>下一页</button>
+					</div>
+				</section>
+				<div class="section-toolbar installed-plugin-toolbar">
+					<div>
+						<h3>已安装插件</h3>
+						<p id="plugin-count-label">正在读取已安装插件</p>
+					</div>
+				</div>
+				<div class="plugin-list" id="plugin-list">
+					<div class="empty">正在读取插件</div>
+				</div>
+			</section>
+
+			<section class="view" data-panel="mods">
+				<div class="section-toolbar">
+					<div>
+						<h2>Fabric Mod</h2>
+						<p>启用或禁用 JAR 后需要重启 Minecraft 才生效</p>
+					</div>
+					<button class="button secondary" id="refresh-mods">
+						<i data-lucide="refresh-cw"></i>刷新
+					</button>
+				</div>
+				<div class="plugin-list" id="mod-list"><div class="empty">正在读取 Mod</div></div>
+			</section>
+
+			<section class="view" data-panel="database">
+				<div class="section-toolbar">
+					<div>
+						<h2>Prime Backup 数据库</h2>
+						<p>SQLite 对象、文件集、块与 pack 统计</p>
+					</div>
+					<button class="button secondary" id="validate-db">
+						<i data-lucide="shield-check"></i>验证备份
+					</button>
+				</div>
+				<div class="metrics compact" id="database-metrics"></div>
+			</section>
+
+			<section class="view" data-panel="settings">
+				<div class="section-toolbar">
+					<div>
+						<h2>服务设置</h2>
+						<p>修改运行模式、运行时和服务器路径</p>
+					</div>
+				</div>
+				<form class="settings-form" id="settings-form">
+					<div class="settings-save-status full-span hidden" id="settings-save-status" role="status"></div>
+					<label>实例名称
+						<input name="instanceName" placeholder="用于区分同一台电脑上的多个 Minecraft 服务器">
+					</label>
+					<label>运行模式
+						<select name="mode">
+							<option value="MANAGED">托管模式（MCDR 启动服务器）</option>
+							<option value="ATTACHED">旁挂模式（现有方式启动服务器）</option>
+						</select>
+					</label>
+					<label>Python 运行时
+						<select name="runtimeBackend">
+							<option value="BUNDLED_CPYTHON">内置 CPython venv（推荐）</option>
+							<option value="SYSTEM_PYTHON">系统 Python</option>
+							<option value="GRAALPY">GraalPy（实验性）</option>
+						</select>
+					</label>
+					<label>管理监听地址
+						<input name="host" placeholder="127.0.0.1、0.0.0.0 或指定网卡 IP">
+					</label>
+					<label>管理端口
+						<input name="port" type="number" min="1" max="65535">
+					</label>
+					<label>外部访问 URL
+						<input name="publicUrl" placeholder="留空自动生成，例如 http://192.168.1.20:25580/">
+					</label>
+					<label>MCDR Bridge 端口
+						<input name="bridgePort" type="number" min="1" max="65535">
+					</label>
+					<div class="field-note full-span" id="network-listener-note">
+						管理服务默认只监听本机。若 Minecraft 运行在另一台机器，请在服务器主机上把监听地址设为私有网卡 IP 或
+						<code>0.0.0.0</code>，并配置外部访问 URL。端口冲突时不会自动修改配置；管理端口和 Bridge 端口修改后需重启 Manager。
+					</div>
+					<label class="full-span">Minecraft 服务端端口
+						<span class="inline-field">
+							<input id="minecraft-server-port" type="number" min="1" max="65535" placeholder="25565">
+							<button class="button secondary" id="save-minecraft-port" type="button">
+								<i data-lucide="save"></i>保存端口
+							</button>
+						</span>
+					</label>
+					<div class="field-note full-span" id="port-status-note">
+						正在读取实例端口信息...
+					</div>
+					<label>系统 Python 命令
+						<input name="pythonCommand" placeholder="py 或 /usr/bin/python3">
+					</label>
+					<label>可选运行时替换包
+						<span class="inline-field">
+							<input id="runtime-pack-path" placeholder="选择或填写运行时 ZIP 路径">
+							<button class="button secondary" id="install-runtime" type="button">
+								<i data-lucide="package-plus"></i>安装
+							</button>
+						</span>
+					</label>
+					<label>服务器目录
+						<input name="serverDirectory">
+					</label>
+					<label>服务器 JAR
+						<input name="serverJar">
+					</label>
+					<label>工作区目录
+						<input name="workspaceDirectory">
+					</label>
+					<label>Minecraft 版本
+						<input name="minecraftVersion">
+					</label>
+					<label>Java 内存上限（MiB）
+						<input name="memoryMb" type="number" min="512" max="65536">
+					</label>
+					<label class="checkbox-row">
+						<input name="autoStartServer" type="checkbox">
+						<span>服务启动时自动启动 Minecraft</span>
+					</label>
+					<label class="checkbox-row">
+						<input name="trustedNetworkAdmin" type="checkbox">
+						<span>回环/RFC1918/ULA 内网玩家自动获得 MCDR owner 与 OP</span>
+					</label>
+					<div class="form-actions">
+						<button class="button primary" id="save-settings" type="submit">
+							<i data-lucide="save"></i>保存设置
+						</button>
+					</div>
+				</form>
+				<section class="panel mcdr-config-panel auth-management-panel">
+					<div class="panel-head auth-panel-head">
+						<div>
+							<h2>远程访问与用户管理</h2>
+							<p>本机回环访问免登录；外部登录默认关闭，SSH 公钥只保存公钥内容。</p>
+						</div>
+						<div class="panel-head-actions">
+							<button class="button secondary" id="logout-admin" type="button"><i data-lucide="log-out"></i>退出当前会话</button>
+							<button class="button primary" id="auth-add-user" type="button"><i data-lucide="user-plus"></i>新增用户</button>
+						</div>
+					</div>
+					<div class="auth-toggle-row">
+						<label class="checkbox-row auth-toggle-copy">
+							<input id="remote-login-enabled" type="checkbox">
+							<span>
+								<strong>开放外部用户登录</strong>
+								<small>关闭时仅允许本机或 SSH 隧道访问后台</small>
+							</span>
+						</label>
+						<button class="button secondary" id="save-remote-login" type="button"><i data-lucide="save"></i>保存开关</button>
+					</div>
+					<div class="auth-status-note" id="auth-status-note">正在读取用户</div>
+					<div class="auth-user-list" id="auth-user-list">
+						<div class="empty">正在读取用户</div>
+					</div>
+				</section>
+				<section class="panel eula-panel">
+					<div>
+						<h2>Minecraft EULA</h2>
+						<p>只有确认接受 Minecraft 最终用户许可协议后，才能启动服务器。</p>
+					</div>
+					<button class="button secondary" id="accept-eula">确认已接受 EULA</button>
+				</section>
+				<section class="panel update-panel" id="update-panel">
+					<div class="panel-head auth-panel-head">
+						<div>
+							<h2>项目仓库与 GitHub 更新</h2>
+							<p>查看当前版本、打开上传仓库，并通过 GitHub Release 检查是否有新版本。</p>
+						</div>
+						<div class="panel-head-actions">
+							<a class="button secondary" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">
+								<i data-lucide="github"></i>GitHub 仓库
+							</a>
+							<button class="button primary" id="check-update" type="button">
+								<i data-lucide="refresh-cw"></i>检查更新
+							</button>
+						</div>
+					</div>
+					<div class="version-summary">
+						<div><span>当前版本</span><strong id="update-current-version">v__PRIME_BACKUP_VERSION__</strong></div>
+						<div><span>发布渠道</span><strong id="update-channel">-</strong></div>
+						<div><span>上传仓库</span><a id="update-repository-link" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">__PRIME_BACKUP_REPOSITORY_URL__</a></div>
+					</div>
+					<div class="update-result" id="update-result">点击“检查更新”访问 GitHub Release 获取最新版本信息。</div>
+				</section>
+				<section class="panel mcdr-config-panel">
+					<div class="panel-head">
+						<div><h2>MCDR 运行状态</h2><p>来自 MCDR ServerInterface 与命令控制器</p></div>
+					</div>
+					<div class="metrics compact embedded-metrics" id="mcdr-status-metrics"></div>
+					<div class="advanced-actions">
+						<button class="button secondary" id="mcdr-check-update">检查 MCDR 更新</button>
+						<button class="button secondary" id="mcdr-reload-config">重载配置</button>
+						<button class="button secondary" id="mcdr-reload-plugins">重载变更插件</button>
+						<button class="button secondary" id="mcdr-refresh-meta">刷新插件目录</button>
+						<button class="button secondary" id="mcdr-diagnostics">采集诊断</button>
+						<button class="button danger" id="mcdr-server-kill">强制结束 Minecraft</button>
+						<button class="button danger" id="mcdr-exit">关闭 Minecraft 与 MCDR</button>
+					</div>
+					<pre class="diagnostics-output hidden" id="mcdr-diagnostics-output"></pre>
+				</section>
+				<section class="panel mcdr-config-panel">
+					<div class="panel-head">
+						<div><h2>MCDR 配置</h2><p>修改会立即写入 MCDR 配置并重新加载</p></div>
+					</div>
+					<form class="settings-form embedded" id="mcdr-config-form">
+						<label>语言
+							<select name="language">
+								<option value="zh_cn">简体中文</option>
+								<option value="en_us">English</option>
+								<option value="zh_tw">繁體中文</option>
+							</select>
+						</label>
+						<label>服务端 Handler
+							<select name="handler">
+								<option value="vanilla_handler">vanilla_handler</option>
+								<option value="bukkit_handler">bukkit_handler</option>
+								<option value="bukkit14_handler">bukkit14_handler</option>
+								<option value="forge_handler">forge_handler</option>
+							</select>
+						</label>
+						<label class="checkbox-row"><input name="check_update" type="checkbox"><span>检查 MCDR 更新</span></label>
+						<label class="checkbox-row"><input name="telemetry" type="checkbox"><span>匿名遥测</span></label>
+						<label class="checkbox-row"><input name="advanced_console" type="checkbox"><span>高级控制台</span></label>
+						<label class="checkbox-row"><input name="environment_inherit" type="checkbox"><span>继承启动环境变量</span></label>
+						<label class="checkbox-row"><input name="handler_detection" type="checkbox"><span>自动检测服务端 Handler</span></label>
+						<label class="checkbox-row"><input name="write_server_output_to_log_file" type="checkbox"><span>服务端输出写入 MCDR 日志</span></label>
+						<label class="checkbox-row"><input name="disable_console_thread" type="checkbox"><span>禁用 MCDR 控制台输入线程</span></label>
+						<label class="checkbox-row"><input name="disable_console_color" type="checkbox"><span>禁用控制台颜色</span></label>
+						<label>输入编码<input name="encoding" placeholder="utf8"></label>
+						<label>输出解码<input name="decoding" placeholder="utf8"></label>
+						<label>Watchdog 阈值（秒）<input name="watchdog_threshold" type="number" min="0"></label>
+						<label class="checkbox-row"><input name="rcon.enable" type="checkbox"><span>启用 RCON</span></label>
+						<label>RCON 地址<input name="rcon.address" placeholder="127.0.0.1"></label>
+						<label>RCON 端口<input name="rcon.port" type="number" min="1" max="65535"></label>
+						<label>RCON 密码<input name="rcon.password" type="password" placeholder="留空不修改"></label>
+						<fieldset class="debug-grid">
+							<legend>调试选项</legend>
+							<label class="checkbox-row"><input name="debug.all" type="checkbox"><span>全部调试</span></label>
+							<label class="checkbox-row"><input name="debug.mcdr" type="checkbox"><span>MCDR</span></label>
+							<label class="checkbox-row"><input name="debug.process" type="checkbox"><span>进程</span></label>
+							<label class="checkbox-row"><input name="debug.handler" type="checkbox"><span>Handler</span></label>
+							<label class="checkbox-row"><input name="debug.reactor" type="checkbox"><span>Reactor</span></label>
+							<label class="checkbox-row"><input name="debug.plugin" type="checkbox"><span>插件</span></label>
+							<label class="checkbox-row"><input name="debug.permission" type="checkbox"><span>权限</span></label>
+							<label class="checkbox-row"><input name="debug.command" type="checkbox"><span>命令</span></label>
+							<label class="checkbox-row"><input name="debug.task_executor" type="checkbox"><span>任务执行器</span></label>
+							<label class="checkbox-row"><input name="debug.telemetry" type="checkbox"><span>遥测</span></label>
+						</fieldset>
+						<div class="form-actions">
+							<button class="button primary" type="submit"><i data-lucide="save"></i>保存 MCDR 配置</button>
+						</div>
+					</form>
+				</section>
+				<section class="panel mcdr-config-panel">
+					<div class="panel-head">
+						<div><h2>MCDR 偏好</h2><p>控制台与玩家各自的语言偏好</p></div>
+					</div>
+					<form class="settings-form embedded" id="mcdr-preference-form">
+						<label>控制台语言
+							<select name="consoleLanguage">
+								<option value="zh_cn">简体中文</option>
+								<option value="en_us">English</option>
+								<option value="zh_tw">繁體中文</option>
+							</select>
+						</label>
+						<label>玩家 ID
+							<input name="player" placeholder="留空则设置控制台">
+						</label>
+						<label>玩家语言
+							<select name="playerLanguage">
+								<option value="zh_cn">简体中文</option>
+								<option value="en_us">English</option>
+								<option value="zh_tw">繁體中文</option>
+							</select>
+						</label>
+						<div class="form-actions">
+							<button class="button secondary" value="console" id="save-console-preference" type="button">保存控制台偏好</button>
+							<button class="button primary" value="player" id="save-player-preference" type="button">保存玩家偏好</button>
+							<button class="button secondary" id="reset-console-preference" type="button">恢复控制台默认</button>
+							<button class="button secondary" id="reset-player-preference" type="button">恢复玩家默认</button>
+						</div>
+					</form>
+				</section>
+			</section>
+		</main>
+	</div>
+
+	<dialog id="guide-dialog" class="guide-dialog">
+		<div class="guide-content">
+			<header class="guide-head">
+				<div>
+					<p class="eyebrow">使用说明</p>
+					<h2>PrimeBackup 文档</h2>
+					<p>按文档目录翻阅。Prime Backup 插件命令、定时备份、权限配置已拆分为独立页面。</p>
+				</div>
+				<button class="icon-button guide-close" id="close-guide" type="button" title="关闭说明" aria-label="关闭说明">
+					<i data-lucide="x"></i>
+				</button>
+			</header>
+
+			<div class="guide-layout">
+				<aside class="guide-sidebar">
+					<p class="guide-sidebar-title">文档目录</p>
+					<nav class="guide-nav" aria-label="使用说明目录">
+						<button class="guide-nav-item is-active" data-guide-page="catalog" type="button">
+							<i data-lucide="list-tree"></i><span>使用说明</span>
+						</button>
+						<button class="guide-nav-item" data-guide-page="quickstart" type="button">
+							<i data-lucide="rocket"></i><span>快速上手</span>
+						</button>
+						<button class="guide-nav-item" data-guide-page="prime-backup" type="button">
+							<i data-lucide="archive-restore"></i><span>Prime Backup 插件</span>
+						</button>
+						<button class="guide-nav-item" data-guide-page="permissions" type="button">
+							<i data-lucide="shield-check"></i><span>MCDR 权限</span>
+						</button>
+						<button class="guide-nav-item" data-guide-page="notes" type="button">
+							<i data-lucide="info"></i><span>安全与兼容</span>
+						</button>
+					</nav>
+				</aside>
+
+				<div class="guide-pages">
+					<section class="guide-page is-active" data-guide-page="catalog">
+						<div class="guide-page-head">
+							<p class="eyebrow">文档目录</p>
+							<h3>使用说明</h3>
+							<p>这里汇总了管理控制台、Prime Backup 插件、MCDR 权限与运行注意事项。</p>
+						</div>
+						<div class="guide-catalog">
+							<button class="guide-catalog-item" data-guide-page="quickstart" type="button">
+								<span class="guide-catalog-index">01</span>
+								<div>
+									<strong>快速上手</strong>
+									<p>启动、控制台、备份、插件、玩家与账号设置。</p>
+								</div>
+								<i data-lucide="arrow-right"></i>
+							</button>
+							<button class="guide-catalog-item" data-guide-page="prime-backup" type="button">
+								<span class="guide-catalog-index">02</span>
+								<div>
+									<strong>Prime Backup 插件</strong>
+									<p>PB 命令、备份与回档、定时备份、插件内权限配置。</p>
+								</div>
+								<i data-lucide="arrow-right"></i>
+							</button>
+							<button class="guide-catalog-item" data-guide-page="permissions" type="button">
+								<span class="guide-catalog-index">03</span>
+								<div>
+									<strong>MCDR 权限</strong>
+									<p>MCDR 权限等级、玩家授权和 Prime Backup 命令门槛。</p>
+								</div>
+								<i data-lucide="arrow-right"></i>
+							</button>
+							<button class="guide-catalog-item" data-guide-page="notes" type="button">
+								<span class="guide-catalog-index">04</span>
+								<div>
+									<strong>安全与兼容</strong>
+									<p>网络、端口、保存校验、公钥与版本兼容说明。</p>
+								</div>
+								<i data-lucide="arrow-right"></i>
+							</button>
+						</div>
+					</section>
+
+					<section class="guide-page" data-guide-page="quickstart">
+						<div class="guide-page-head">
+							<p class="eyebrow">快速上手</p>
+							<h3>启动与使用控制台</h3>
+						</div>
+						<div class="guide-grid">
+							<section>
+								<span class="guide-step">01</span>
+								<h3>启动与进入</h3>
+								<p>Windows 双击 <code>启动PrimeBackup.bat</code>。Manager 就绪后会立即打开 <code>/#console</code>，可一边查看 MCDR 与 Minecraft 的启动日志，一边等待服务端就绪。</p>
+							</section>
+							<section>
+								<span class="guide-step">02</span>
+								<h3>双控制台与生命周期</h3>
+								<p>顶部主按钮会在 <strong>启动全部</strong> 和 <strong>停止全部</strong> 间动态切换，旁边的小图标可一键重启 MCDR 与 Minecraft；菜单中可单独控制 Minecraft 或 MCDR。控制台分为 MCDR 与 Minecraft 两路，各自保留输出和清屏位置。</p>
+							</section>
+							<section>
+								<span class="guide-step">03</span>
+								<h3>备份、插件与玩家</h3>
+								<p>备份页管理 PB 快照与恢复；插件页可搜索 MCDR 官方目录并按 SHA-256 安装；玩家页管理白名单、OP、封禁、正版验证与身份；权限页管理 MCDR 等级和 Carpet 假人风险。</p>
+							</section>
+							<section>
+								<span class="guide-step">04</span>
+								<h3>账号与密钥</h3>
+								<p>设置页可创建多个管理用户、启用或禁用账号、重置密码、撤销登录会话和上传 OpenSSH 公钥。外部用户登录默认关闭，确认账号可用后再手动开放。</p>
+							</section>
+							<section>
+								<span class="guide-step">05</span>
+								<h3>原启动脚本与消息中心</h3>
+								<p>首次初始化会扫描服务器目录中的 <code>start.bat</code>、<code>run.sh</code> 等原启动脚本，只提取 Java 启动参数，不会直接执行脚本；已有 <code>config.yml</code> 会原样保留。侧栏“消息”像邮箱一样保存服务启停、配置、安全和备份事件，点击任意消息会打开完整详情。</p>
+							</section>
+						</div>
+					</section>
+
+					<section class="guide-page" data-guide-page="prime-backup">
+						<div class="guide-page-head">
+							<p class="eyebrow">Prime Backup 插件</p>
+							<h3>备份、回档与定时任务</h3>
+							<p>本工程内置 Prime Backup 1.15.0。官方文档见 <a href="https://tisunion.github.io/PrimeBackup/zh/" target="_blank" rel="noreferrer">PrimeBackup 中文文档</a>。</p>
+						</div>
+
+						<div class="guide-doc-section">
+							<h4>插件能做什么</h4>
+							<p>Prime Backup 是 MCDR 备份插件，负责创建存档快照、差异备份、回档、导入导出、定时备份、备份清理和数据库维护。命令默认前缀为 <code>!!pb</code>。</p>
+						</div>
+
+						<div class="guide-doc-section">
+							<h4>常用命令</h4>
+							<div class="guide-table-wrap">
+								<table class="guide-table">
+									<thead>
+										<tr><th>命令</th><th>作用</th><th>说明</th></tr>
+									</thead>
+									<tbody>
+										<tr><td><code>!!pb</code></td><td>欢迎页</td><td>查看插件状态、快捷操作和最近备份。</td></tr>
+										<tr><td><code>!!pb help</code></td><td>全部命令帮助</td><td>适合作为命令索引。</td></tr>
+										<tr><td><code>!!pb make [注释]</code></td><td>创建备份</td><td>立即创建一份手动备份。</td></tr>
+										<tr><td><code>!!pb list</code></td><td>列出备份</td><td>支持页码、排序、创建者和时间范围。</td></tr>
+										<tr><td><code>!!pb show &lt;备份ID&gt;</code></td><td>查看备份</td><td>显示体积、标签、创建者和文件信息。</td></tr>
+										<tr><td><code>!!pb back [备份ID]</code></td><td>回档</td><td>默认回档到最新非临时备份。</td></tr>
+										<tr><td><code>!!pb export &lt;备份ID&gt; [格式]</code></td><td>导出备份</td><td>常用格式：<code>tar</code>、<code>tar_gz</code>、<code>zip</code>。</td></tr>
+										<tr><td><code>!!pb delete &lt;备份ID&gt;</code></td><td>删除备份</td><td>可一次传入多个 ID。</td></tr>
+										<tr><td><code>!!pb crontab</code></td><td>定时作业</td><td>查看、暂停、恢复定时任务。</td></tr>
+									</tbody>
+								</table>
+							</div>
+						</div>
+
+						<div class="guide-doc-section">
+							<h4>命令举例与解析</h4>
+							<div class="guide-example">
+								<code>!!pb make "睡前备份"</code>
+								<p>创建一份普通备份，注释为 <code>睡前备份</code>。如果目标或服务器保存策略有要求，插件会先让 Minecraft 保存世界，再开始快照。</p>
+							</div>
+							<div class="guide-example">
+								<code>!!pb back 12 --confirm</code>
+								<p>回档到备份 ID <code>12</code>。加 <code>--confirm</code> 会跳过二次确认，适合已经确认目标正确的自动化操作。</p>
+							</div>
+							<div class="guide-example">
+								<code>!!pb list 2 --per-page 20 --all --flags</code>
+								<p>列出第 2 页，每页 20 条；显示隐藏和临时备份，并显示备份标志。</p>
+							</div>
+						</div>
+
+						<div class="guide-doc-section">
+							<h4>定时备份</h4>
+							<p>定时备份不是通过一条命令直接创建，而是先修改 <code>config/prime_backup/config.json</code>，再使用 <code>!!pb crontab</code> 查看和管理。</p>
+							<div class="guide-code-block">
+								<pre><code>"scheduled_backup": {
+  "enabled": true,
+  "interval": "6h",
+  "crontab": null,
+  "jitter": "30s",
+  "reset_timer_on_backup": true,
+  "require_online_players": false,
+  "pre_backup_notice": false
+}</code></pre>
+							</div>
+							<p>上面的例子表示每 6 小时执行一次，并在整点附近增加最多 30 秒随机延迟。<code>interval</code> 与 <code>crontab</code> 只能二选一，不能同时填写，也不能同时为 <code>null</code>。</p>
+							<div class="guide-code-block">
+								<pre><code>"scheduled_backup": {
+  "enabled": true,
+  "interval": null,
+  "crontab": "0 3 * * *",
+  "jitter": "0s",
+  "reset_timer_on_backup": true,
+  "require_online_players": false,
+  "pre_backup_notice": false
+}</code></pre>
+							</div>
+							<p>上面的 crontab 表达式表示每天凌晨 3 点执行，格式为 <code>分 时 日 月 星期</code>。</p>
+							<div class="guide-example">
+								<code>!!pb crontab schedule_backup</code>
+								<p>查看定时备份作业的启用状态、间隔或 crontab、抖动与下次运行时间。</p>
+							</div>
+							<div class="guide-example">
+								<code>!!pb crontab schedule_backup pause</code>
+								<p>临时暂停定时备份。插件重载后会按配置文件重新启用。</p>
+							</div>
+							<div class="guide-example">
+								<code>!!pb crontab schedule_backup resume</code>
+								<p>恢复被暂停的定时备份作业。</p>
+							</div>
+							<div class="guide-example">
+								<code>!!pb help crontab</code>
+								<p>显示 crontab 子命令帮助。其他定时作业 ID 还包括 <code>create_db_backup</code>、<code>prune_backup</code>、<code>vacuum_sqlite</code> 与 <code>compact_pack</code>。</p>
+							</div>
+							<p>改完配置后执行 <code>!!MCDR plugin reload prime_backup</code> 或 <code>!!MCDR reload all</code>，再用 <code>!!pb crontab schedule_backup</code> 检查下次运行时间。</p>
+						</div>
+
+						<div class="guide-doc-section">
+							<h4>插件命令权限</h4>
+							<p>Prime Backup 没有独立权限文件，命令门槛在 <code>config/prime_backup/config.json</code> 的 <code>command.permission</code> 中。常用门槛：</p>
+							<div class="guide-table-wrap">
+								<table class="guide-table">
+									<thead><tr><th>命令</th><th>默认门槛</th><th>对应 MCDR 等级</th></tr></thead>
+									<tbody>
+										<tr><td><code>help</code></td><td><code>0</code></td><td>guest</td></tr>
+										<tr><td><code>make</code> / <code>list</code> / <code>show</code></td><td><code>1</code></td><td>user</td></tr>
+										<tr><td><code>back</code> / <code>delete</code> / <code>rename</code></td><td><code>2</code></td><td>helper</td></tr>
+										<tr><td><code>crontab</code> / <code>prune</code> / <code>tag</code></td><td><code>3</code></td><td>admin</td></tr>
+										<tr><td><code>database</code> / <code>export</code> / <code>import</code> / <code>diff</code></td><td><code>4</code></td><td>owner</td></tr>
+									</tbody>
+								</table>
+							</div>
+						</div>
+					</section>
+
+					<section class="guide-page" data-guide-page="permissions">
+						<div class="guide-page-head">
+							<p class="eyebrow">MCDR 权限</p>
+							<h3>玩家等级与命令授权</h3>
+						</div>
+						<div class="guide-doc-section">
+							<h4>权限等级</h4>
+							<div class="guide-table-wrap">
+								<table class="guide-table">
+									<thead><tr><th>数字</th><th>名称</th><th>典型用途</th></tr></thead>
+									<tbody>
+										<tr><td><code>0</code></td><td><code>guest</code></td><td>仅允许最低权限命令。</td></tr>
+										<tr><td><code>1</code></td><td><code>user</code></td><td>普通玩家，可查看和创建备份。</td></tr>
+										<tr><td><code>2</code></td><td><code>helper</code></td><td>可回档、删除和重命名备份。</td></tr>
+										<tr><td><code>3</code></td><td><code>admin</code></td><td>可管理定时任务和清理策略。</td></tr>
+										<tr><td><code>4</code></td><td><code>owner</code></td><td>可执行数据库、导入导出等高风险操作。</td></tr>
+									</tbody>
+								</table>
+							</div>
+						</div>
+						<div class="guide-doc-section">
+							<h4>给玩家授权</h4>
+							<div class="guide-example">
+								<code>!!MCDR permission query Steve</code>
+								<p>查询玩家 <code>Steve</code> 当前 MCDR 权限等级。</p>
+							</div>
+							<div class="guide-example">
+								<code>!!MCDR permission set Steve admin</code>
+								<p>将 <code>Steve</code> 设为 <code>admin</code>，对应数字等级 3。</p>
+							</div>
+							<div class="guide-example">
+								<code>!!MCDR permission list</code>
+								<p>列出所有权限组和玩家。</p>
+							</div>
+						</div>
+						<div class="guide-doc-section">
+							<h4>调整 Prime Backup 命令门槛</h4>
+							<p>例如希望只有 <code>helper</code> 及以上才能手动创建备份，可把 <code>make</code> 改为 <code>2</code>：</p>
+							<div class="guide-code-block">
+								<pre><code>"command": {
+  "prefix": "!!pb",
+  "permission": {
+    "make": 2
+  }
+}</code></pre>
+							</div>
+							<p>修改后执行 <code>!!MCDR plugin reload prime_backup</code>。</p>
+						</div>
+					</section>
+
+					<section class="guide-page" data-guide-page="notes">
+						<div class="guide-page-head">
+							<p class="eyebrow">安全与兼容</p>
+							<h3>运行注意事项</h3>
+						</div>
+						<div class="guide-notes">
+							<div><strong>权限</strong><span>来自本机、私有网络、链路本地或 IPv6 ULA 的玩家会按当前设置获得本地管理员权限，可在设置页关闭。</span></div>
+							<div><strong>安全</strong><span>管理服务默认只监听 127.0.0.1，外部登录默认关闭。SSH 公钥只上传公钥内容，实际导出路径会显示在用户管理页，私钥始终留在客户端。</span></div>
+							<div><strong>端口</strong><span>端口冲突不会自动改写配置。设置页会动态显示当前实例的真实配置文件路径；Bridge 与 Minecraft 端口可在设置页修改，Minecraft 需先离线，原配置会先备份。</span></div>
+							<div><strong>保存</strong><span>重要设置保存前会先校验合法性与冲突并弹出二次确认；保存成功后会显示结果和生效条件。页面中的目录、配置、公钥等路径全部从当前实例动态获取。</span></div>
+							<div><strong>启动脚本</strong><span>首次初始化只在 <code>config.yml</code> 不存在时尝试读取原启动脚本中的 Java 参数；脚本本身不会被直接执行。已有 MCDR 配置始终保留，不会静默覆盖。</span></div>
+							<div><strong>消息</strong><span>消息中心将启动发现、服务启停、配置、安全与备份事件持久化保存，最多保留 500 条；点击消息可查看完整正文和动态参数详情。</span></div>
+							<div><strong>下游仓库</strong><span>PrimeBackup Porting 仓库：<a href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">__PRIME_BACKUP_REPOSITORY_URL__</a>。当前版本 <code>v__PRIME_BACKUP_VERSION__</code>，可在设置页检查 GitHub 更新。如上游权利方认为本移植涉及侵权，请联系后立即删除相关发布内容。</span></div>
+							<div><strong>上游来源</strong><span>备份插件：<a href="https://github.com/TISUnion/PrimeBackup" target="_blank" rel="noreferrer">TISUnion/PrimeBackup</a>；MCDR：<a href="https://github.com/MCDReforged/MCDReforged" target="_blank" rel="noreferrer">MCDReforged/MCDReforged</a>。两者均按 LGPL-3.0-only 保留许可证与源码快照。</span></div>
+							<div><strong>兼容</strong><span>当前完整运行验收目标为 Minecraft 26.3；26.2 与 26.4 提供构建兼容入口。</span></div>
+						</div>
+					</section>
+
+					<nav class="guide-pager" aria-label="文档翻页">
+						<button class="button secondary" id="guide-prev" type="button">
+							<i data-lucide="chevron-left"></i>上一页
+						</button>
+						<span class="guide-page-indicator" id="guide-page-indicator">文档目录 · 1 / 5</span>
+						<button class="button secondary" id="guide-next" type="button">
+							下一页<i data-lucide="chevron-right"></i>
+						</button>
+					</nav>
+				</div>
+			</div>
+
+			<div class="form-actions">
+				<button class="button secondary" id="guide-back-to-catalog" type="button">
+					<i data-lucide="list-tree"></i>返回目录
+				</button>
+				<button class="button primary" id="accept-guide" type="button">
+					<i data-lucide="check"></i>我知道了
+				</button>
+			</div>
+		</div>
+	</dialog>
+
+	<dialog id="settings-confirm-dialog" class="settings-confirm-dialog">
+		<div class="dialog-content">
+			<h2>确认修改重要设置</h2>
+			<p>以下修改会写入 Manager 配置，请核对变更内容。</p>
+			<div class="confirm-change-list" id="settings-confirm-changes"></div>
+			<div class="field-note warning hidden" id="settings-confirm-warnings"></div>
+			<div class="field-note hidden" id="settings-confirm-restart"></div>
+			<div class="form-actions">
+				<button class="button secondary" id="settings-confirm-cancel" type="button">取消</button>
+				<button class="button primary" id="settings-confirm-save" type="button">
+					<i data-lucide="shield-check"></i>确认保存
+				</button>
+			</div>
+		</div>
+	</dialog>
+
+	<dialog id="plugin-detail-dialog" class="plugin-detail-dialog">
+		<div class="dialog-content plugin-detail-content">
+			<header class="plugin-detail-head">
+				<div>
+					<p class="eyebrow" id="plugin-detail-id"></p>
+					<h2 id="plugin-detail-title"></h2>
+				</div>
+				<button class="icon-button" id="plugin-detail-close" type="button" title="关闭插件详情" aria-label="关闭插件详情">
+					<i data-lucide="x"></i>
+				</button>
+			</header>
+			<p class="plugin-detail-description" id="plugin-detail-description"></p>
+			<dl class="plugin-detail-grid" id="plugin-detail-meta"></dl>
+			<div class="plugin-detail-release">
+				<label>安装版本
+					<select id="plugin-detail-version"></select>
+				</label>
+				<div class="release-facts" id="plugin-detail-release-meta"></div>
+			</div>
+			<div class="plugin-detail-block">
+				<h3>插件依赖</h3>
+				<div class="dependency-list" id="plugin-detail-dependencies"></div>
+			</div>
+			<div class="plugin-detail-block">
+				<h3>Python 依赖</h3>
+				<div class="dependency-list" id="plugin-detail-requirements"></div>
+			</div>
+			<div class="plugin-detail-warning">
+				插件是会在 MCDR 进程中执行的第三方 Python 代码。确认来源可信后再安装；必须重启服务器时，MCDR 会自动提示。
+			</div>
+			<div class="form-actions">
+				<button class="button secondary" id="plugin-detail-cancel" type="button">取消</button>
+				<button class="button primary" id="plugin-detail-install" type="button">
+					<i data-lucide="download"></i>
+					<span id="plugin-detail-install-label">安装所选版本</span>
+				</button>
+			</div>
+		</div>
+	</dialog>
+
+	<dialog id="user-dialog" class="user-dialog">
+		<form class="dialog-content user-dialog-content" id="user-form">
+			<header class="user-dialog-head">
+				<div>
+					<p class="eyebrow" id="user-dialog-eyebrow">远程账号</p>
+					<h2 id="user-dialog-title">新增用户</h2>
+				</div>
+				<button class="icon-button" id="user-dialog-close" type="button" title="关闭用户编辑" aria-label="关闭用户编辑">
+					<i data-lucide="x"></i>
+				</button>
+			</header>
+			<div class="user-form-grid">
+				<label>用户名
+					<input id="user-username" autocomplete="off" maxlength="64" placeholder="admin">
+				</label>
+				<label>显示名称
+					<input id="user-display-name" autocomplete="off" maxlength="80" placeholder="管理员">
+				</label>
+			</div>
+			<label><span id="user-password-label">初始密码（至少 10 位）</span>
+				<input id="user-password" type="password" autocomplete="new-password" maxlength="256">
+			</label>
+			<div class="user-edit-section hidden" id="user-edit-section">
+				<label class="checkbox-row">
+					<input id="user-enabled" type="checkbox">
+					<span>允许此账号登录</span>
+				</label>
+				<section class="user-key-panel">
+					<div class="user-key-head">
+						<h3>SSH 公钥</h3>
+						<span class="tag" id="user-key-count">0</span>
+					</div>
+					<div class="key-list" id="user-public-keys"></div>
+					<div class="user-key-fields">
+						<label>密钥名称
+							<input id="user-key-label" maxlength="80" placeholder="例如 工作站">
+						</label>
+						<label>公钥文件
+							<input id="user-key-file" type="file" accept=".pub,.txt,text/plain">
+						</label>
+					</div>
+					<label>或粘贴 OpenSSH 公钥
+						<textarea id="user-key-text" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA..."></textarea>
+					</label>
+					<div class="form-actions">
+						<button class="button secondary" id="user-key-upload" type="button"><i data-lucide="upload"></i>上传公钥</button>
+					</div>
+				</section>
+				<div class="user-session-row">
+					<span id="user-session-info">活跃会话 0</span>
+					<button class="button secondary" id="user-revoke-sessions" type="button"><i data-lucide="log-out"></i>撤销全部会话</button>
+				</div>
+			</div>
+			<div class="form-actions user-dialog-actions">
+				<button class="button danger hidden" id="user-delete" type="button"><i data-lucide="trash-2"></i>删除账号</button>
+				<span class="dialog-spacer"></span>
+				<button class="button secondary" id="user-cancel" type="button">取消</button>
+				<button class="button primary" id="user-save" type="submit"><i data-lucide="save"></i><span id="user-save-label">创建账号</span></button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog id="message-dialog" class="message-dialog">
+		<div class="dialog-content message-dialog-content">
+			<header class="message-dialog-head">
+				<div>
+					<p class="eyebrow" id="message-dialog-meta"></p>
+					<h2 id="message-dialog-title"></h2>
+				</div>
+				<button class="icon-button" id="message-dialog-close" type="button" title="关闭消息" aria-label="关闭消息">
+					<i data-lucide="x"></i>
+				</button>
+			</header>
+			<p class="message-dialog-summary" id="message-dialog-summary"></p>
+			<div class="message-dialog-body" id="message-dialog-body"></div>
+			<dl class="message-detail-grid" id="message-detail-grid"></dl>
+			<div class="form-actions message-dialog-actions">
+				<button class="button danger" id="message-dialog-delete" type="button">
+					<i data-lucide="trash-2"></i>删除消息
+				</button>
+				<span class="dialog-spacer"></span>
+				<button class="button primary" id="message-dialog-ok" type="button">
+					<i data-lucide="check"></i>关闭
+				</button>
+			</div>
+		</div>
+	</dialog>
+
+	<dialog id="restore-dialog">
+		<form method="dialog" class="dialog-content">
+			<h2>恢复备份 <span id="restore-id"></span></h2>
+			<p>服务器将停止，Prime Backup 会先创建恢复前临时备份，再校验并恢复目标文件。托管模式会在完成后重新启动服务器。</p>
+			<label class="checkbox-row">
+				<input type="checkbox" id="restore-confirm">
+				<span>我确认要替换当前世界文件</span>
+			</label>
+			<div class="form-actions">
+				<button class="button secondary" value="cancel">取消</button>
+				<button class="button danger" id="confirm-restore" value="default" disabled>开始恢复</button>
+			</div>
+		</form>
+	</dialog>
+
+	<script src="/lucide.min.js?v=__PRIME_BACKUP_VERSION__"></script>
+	<script src="/app.js?v=__PRIME_BACKUP_VERSION__"></script>
+</body>
+</html>
+

@@ -1,0 +1,168 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+	id 'maven-publish'
+}
+
+version = project.mod_version
+group = project.maven_group
+def configuredMinecraftVersion = project.minecraft_version
+def configuredFabricApiVersion = project.fabric_api_version
+
+base {
+	archivesName = project.archives_base_name
+}
+def configuredArchiveName = project.archives_base_name
+
+repositories {
+	mavenCentral()
+}
+
+sourceSets {
+	agent {
+	}
+}
+
+configurations {
+	agentImplementation
+	agentRuntimeClasspath.extendsFrom agentImplementation
+}
+
+loom {
+	mods {
+		primebackup {
+			sourceSet sourceSets.main
+		}
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${project.minecraft_version}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
+	agentImplementation 'com.google.code.gson:gson:2.11.0'
+	testImplementation sourceSets.agent.output
+	testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+
+tasks.register('vendorZip', Zip) {
+	group = 'build'
+	description = 'Packages pinned MCDR, PrimeBackup and the PrimeBackup bridge.'
+	archiveFileName = 'vendor.zip'
+	destinationDirectory = layout.buildDirectory.dir('vendor')
+	from('vendor') {
+		exclude '**/build/**'
+		exclude '**/*.egg-info/**'
+		exclude '**/*.dist-info/**'
+		exclude '**/__pycache__/**'
+		exclude '**/*.pyc'
+		exclude '**/*.pyo'
+		into 'vendor'
+	}
+	from('bridge') {
+		into 'vendor/bridge'
+	}
+}
+
+def embeddedRuntimeArchive = layout.buildDirectory.file('runtime/primebackup-venv.zip')
+tasks.register('embeddedVenvRuntime', Exec) {
+	group = 'build'
+	description = 'Builds the embedded CPython virtual environment runtime.'
+	inputs.file('runtime/requirements.lock')
+	inputs.file('runtime/build-embedded-venv.ps1')
+	inputs.dir('vendor/MCDReforged')
+	outputs.file(embeddedRuntimeArchive)
+	commandLine(
+			'powershell.exe',
+			'-NoProfile',
+			'-ExecutionPolicy', 'Bypass',
+			'-File', file('runtime/build-embedded-venv.ps1').absolutePath,
+			'-Output', embeddedRuntimeArchive.get().asFile.absolutePath
+	)
+}
+
+tasks.register('agentJar', Jar) {
+	group = 'build'
+	description = 'Builds the standalone PrimeBackup management service.'
+	archiveFileName = 'primebackup-agent.jar'
+	destinationDirectory = layout.buildDirectory.dir('agent')
+	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+	manifest {
+		attributes(
+			'Main-Class': 'dev.primebackup.agent.ManagerMain',
+			'Implementation-Title': 'PrimeBackup Isolated Agent',
+			'Implementation-Version': project.version
+		)
+	}
+	from sourceSets.agent.output
+	from configurations.agentRuntimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+	dependsOn tasks.named('vendorZip'), tasks.named('embeddedVenvRuntime')
+	from(tasks.named('vendorZip')) {
+		into 'primebackup'
+	}
+	from(embeddedRuntimeArchive) {
+		into 'primebackup'
+	}
+}
+
+tasks.named('processResources') {
+	dependsOn tasks.named('agentJar')
+	def modVersion = project.version
+	def minecraftDependency = project.minecraft_dependency
+	def repositoryUrl = project.github_url
+	inputs.property 'version', modVersion
+	inputs.property 'minecraftDependency', minecraftDependency
+	inputs.property 'minecraftVersion', configuredMinecraftVersion
+	inputs.property 'fabricApiVersion', configuredFabricApiVersion
+	inputs.property 'repositoryUrl', repositoryUrl
+
+	from(tasks.named('agentJar')) {
+		into 'primebackup'
+	}
+
+	filesMatching('fabric.mod.json') {
+		expand(
+			version: modVersion,
+			minecraft_dependency: minecraftDependency,
+			minecraft_version: configuredMinecraftVersion,
+			fabric_api_version: configuredFabricApiVersion,
+			repository_url: repositoryUrl
+		)
+	}
+}
+
+tasks.withType(JavaCompile).configureEach {
+	options.release = 25
+	options.encoding = 'UTF-8'
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+	dependsOn tasks.named('agentClasses')
+}
+
+java {
+	withSourcesJar()
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+tasks.named('sourcesJar') {
+	dependsOn tasks.named('agentJar')
+	from sourceSets.agent.allSource
+}
+
+jar {
+	from('LICENSE') {
+		rename { "${it}_${configuredArchiveName}" }
+	}
+}
+
+publishing {
+	publications {
+		create('mavenJava', MavenPublication) {
+			from components.java
+		}
+	}
+}
+

@@ -1,0 +1,59 @@
+package dev.primebackup.agent;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.net.ServerSocket;
+import java.nio.file.Path;
+
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PortRegistryTest {
+	@TempDir
+	Path tempDirectory;
+
+	@Test
+	void allowsOnlyOneManagerPerConfigPath() throws Exception {
+		Path config = tempDirectory.resolve("manager.properties");
+		try (PortRegistry first = new PortRegistry()) {
+			assertTrue(first.reserveInstance(config));
+			try (PortRegistry second = new PortRegistry()) {
+				assertFalse(second.reserveInstance(config));
+			}
+		}
+		try (PortRegistry afterClose = new PortRegistry()) {
+			assertTrue(afterClose.reserveInstance(config));
+		}
+	}
+
+	@Test
+	void rejectsPortAlreadyReservedByAnotherInstance() throws Exception {
+		Path firstConfig = tempDirectory.resolve("first.properties");
+		Path secondConfig = tempDirectory.resolve("second.properties");
+		int port;
+		try (ServerSocket probe = new ServerSocket(0)) {
+			port = probe.getLocalPort();
+		}
+		try (PortRegistry first = new PortRegistry(); PortRegistry second = new PortRegistry()) {
+			assertTrue(first.reserveInstance(firstConfig));
+			assertTrue(second.reserveInstance(secondConfig));
+			first.reserveConfigured(port, "127.0.0.1");
+			assertThrows(Exception.class, () -> second.reserveConfigured(port, "127.0.0.1"));
+		}
+	}
+
+	@Test
+	void detectsAnOccupiedTcpPort() throws Exception {
+		try (ServerSocket socket = new ServerSocket(0)) {
+			int port = socket.getLocalPort();
+			assertFalse(PortRegistry.canBind(port, "127.0.0.1"));
+		}
+		try (ServerSocket probe = new ServerSocket(0)) {
+			int port = probe.getLocalPort();
+			probe.close();
+			assertTrue(PortRegistry.canBind(port, "127.0.0.1"));
+		}
+	}
+}

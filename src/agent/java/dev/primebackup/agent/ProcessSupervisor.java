@@ -1,0 +1,641 @@
+package dev.primebackup.agent;
+
+import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
+
+final class ProcessSupervisor implements AutoCloseable {
+	static final String LOG_SOURCE_MCDR = "mcdr";
+	static final String LOG_SOURCE_MINECRAFT = "minecraft";
+	private static final int MAX_LOGS_PER_SOURCE = 2000;
+
+	enum State {
+		STOPPED,
+		STARTING,
+		RUNNING,
+		STOPPING
+	}
+
+	private final ManagerConfig config;
+	private final RuntimeManager runtime;
+	private final Deque<LogEntry> allLogs = new ArrayDeque<>();
+	private final Deque<LogEntry> mcdrLogs = new ArrayDeque<>();
+	private final Deque<LogEntry> minecraftLogs = new ArrayDeque<>();
+	private final Consumer<String> eventSink;
+	private final BooleanSupplier minecraftActiveProbe;
+	private final BooleanSupplier minecraftStartingProbe;
+	private final ExecutorService lifecycleExecutor = Executors.newSingleThreadExecutor(
+			Thread.ofPlatform().name("primebackup-lifecycle").daemon(true).factory()
+	);
+	private final AtomicBoolean operationPending = new AtomicBoolean();
+	private volatile String pendingOperation;
+	private volatile Process process;
+	private volatile BufferedWriter stdin;
+	private volatile State state = State.STOPPED;
+	private volatile long startedAt;
+	private volatile int lastExitCode = Integer.MIN_VALUE;
+	private volatile String lastError;
+	private volatile String lastProcessLogSource = LOG_SOURCE_MCDR;
+
+	ProcessSupervisor(
+			ManagerConfig config,
+			RuntimeManager runtime,
+			Consumer<String> eventSink,
+			BooleanSupplier minecraftActiveProbe,
+			BooleanSupplier minecraftStartingProbe
+	) {
+		this.config = config;
+		this.runtime = runtime;
+		this.eventSink = eventSink;
+		this.minecraftActiveProbe = minecraftActiveProbe;
+		this.minecraftStartingProbe = minecraftStartingProbe;
+	}
+
+	State state() {
+		updateState();
+		return state;
+	}
+
+	Map<String, Object> status() {
+		State current = state();
+		Map<String, Object> output = new LinkedHashMap<>();
+		output.put("state", current.name());
+		output.put("running", current == State.RUNNING);
+		output.put("mode", config.mode().name());
+		output.put("startedAt", startedAt);
+		output.put("lastExitCode", lastExitCode == Integer.MIN_VALUE ? null : lastExitCode);
+		output.put("lastError", lastError);
+		output.put("lifecyclePending", operationPending.get());
+		output.put("pendingOperation", pendingOperation);
+		return output;
+	}
+
+	List<String> logs() {
+		synchronized (allLogs) {
+			List<String> result = new ArrayList<>();
+			for (LogEntry entry : allLogs) {
+				result.add(entry.line);
+			}
+			return result;
+		}
+	}
+
+	Map<String, Object> logsPayload(String requestedSource) {
+		String source = normalizeLogSource(requestedSource);
+		Deque<LogEntry> selected = switch (source) {
+			case LOG_SOURCE_MCDR -> mcdrLogs;
+			case LOG_SOURCE_MINECRAFT -> minecraftLogs;
+			default -> allLogs;
+		};
+		List<String> lines = new ArrayList<>();
+		synchronized (selected) {
+			for (LogEntry entry : selected) {
+				lines.add(entry.line);
+			}
+		}
+		Map<String, Object> counts = new LinkedHashMap<>();
+		synchronized (mcdrLogs) {
+			counts.put(LOG_SOURCE_MCDR, mcdrLogs.size());
+		}
+		synchronized (minecraftLogs) {
+			counts.put(LOG_SOURCE_MINECRAFT, minecraftLogs.size());
+		}
+		synchronized (allLogs) {
+			counts.put("all", allLogs.size());
+		}
+		Map<String, Object> output = new LinkedHashMap<>();
+		output.put("source", source);
+		output.put("lines", lines);
+		output.put("counts", counts);
+		return output;
+	}
+
+	static String classifyLogLine(String line) {
+		if (line == null) {
+			return null;
+		}
+		String value = line.stripLeading();
+		if (value.startsWith("[Server]")) {
+			return LOG_SOURCE_MINECRAFT;
+		}
+		if (value.startsWith("[MCDR]") || value.startsWith("[manager]")) {
+			return LOG_SOURCE_MCDR;
+		}
+		return null;
+	}
+
+	private static String normalizeLogSource(String source) {
+		String value = source == null ? "" : source.trim().toLowerCase(java.util.Locale.ROOT);
+		if (value.equals("server") || value.equals(LOG_SOURCE_MINECRAFT)) {
+			return LOG_SOURCE_MINECRAFT;
+		}
+		if (value.equals(LOG_SOURCE_MCDR)) {
+			return LOG_SOURCE_MCDR;
+		}
+		return "all";
+	}
+
+	void start() {
+		if (!beginOperation("start")) return;
+		try {
+			config.refreshEulaFromFile();
+		} catch (IOException e) {
+			finishOperation();
+			throw new IllegalStateException("Failed to read Minecraft EULA state", e);
+		}
+		if (!config.eulaAccepted()) {
+			finishOperation();
+			throw new IllegalStateException("The Minecraft EULA must be accepted in setup first");
+		}
+		lifecycleExecutor.submit(() -> {
+			try {
+				startNow();
+			} finally {
+				finishOperation();
+			}
+		});
+	}
+
+	void stop() {
+		if (!beginOperation("stop")) return;
+		lifecycleExecutor.submit(() -> {
+			try {
+				stopNow(60);
+			} finally {
+				finishOperation();
+			}
+		});
+	}
+
+	void stopAll() {
+		if (!beginOperation("stop_all")) return;
+		lifecycleExecutor.submit(() -> {
+			try {
+				stopAllNow(60);
+			} finally {
+				finishOperation();
+			}
+		});
+	}
+
+	void restart() {
+		if (!beginOperation("restart")) return;
+		lifecycleExecutor.submit(() -> {
+			try {
+				if (config.mode() == RunMode.MANAGED && process != null && process.isAlive()) {
+					stopNow(60);
+					if (minecraftActiveProbe != null && minecraftActiveProbe.getAsBoolean()) {
+						log("[manager] Minecraft did not stop; restart aborted without forcing a second process");
+						return;
+					}
+					startNow();
+					log("[manager] restarted Minecraft while MCDR remains online");
+				} else {
+					stopNow(30);
+					startNow();
+				}
+			} catch (Exception e) {
+				lastError = rootMessage(e);
+				log("[manager] restart failed: " + lastError);
+			} finally {
+				finishOperation();
+			}
+		});
+	}
+
+	void restartAll() {
+		if (!beginOperation("restart_all")) return;
+		lifecycleExecutor.submit(() -> {
+			try {
+				stopAllNow(60);
+				if (!Thread.currentThread().isInterrupted()) {
+					startNow();
+				}
+			} catch (Exception e) {
+				lastError = rootMessage(e);
+				log("[manager] full restart failed: " + lastError);
+			} finally {
+				finishOperation();
+			}
+		});
+	}
+
+	private synchronized boolean beginOperation(String operation) {
+		if (operationPending.get()) {
+			if (operation.equals(pendingOperation)) {
+				return false;
+			}
+			throw new IllegalStateException(
+					"Another server lifecycle operation is pending: " + pendingOperation
+			);
+		}
+		pendingOperation = operation;
+		operationPending.set(true);
+		return true;
+	}
+
+	private synchronized void finishOperation() {
+		pendingOperation = null;
+		operationPending.set(false);
+	}
+
+	void command(String command) throws IOException {
+		if (state() != State.RUNNING) {
+			throw new IOException("Server process is not running");
+		}
+		writeProcessCommand(command);
+	}
+
+	private void writeProcessCommand(String command) throws IOException {
+		Process current = process;
+		BufferedWriter writer = stdin;
+		if (current == null || !current.isAlive() || writer == null) {
+			throw new IOException("Server process is not running");
+		}
+		writer.write(command);
+		writer.newLine();
+		writer.flush();
+		log("[manager] > " + command);
+	}
+
+	private void startNow() {
+		try {
+			lastError = null;
+			log("[manager] preparing runtime and upstream sources");
+			runtime.prepare();
+			if (config.mode() == RunMode.MANAGED && process != null && process.isAlive()) {
+				command("!!MCDR server start");
+				state = State.RUNNING;
+				log("[manager] requested MCDR-managed server start");
+				return;
+			}
+			runtime.assertBridgePortAvailable();
+			if (config.mode() == RunMode.MANAGED) {
+				runtime.assertMinecraftPortAvailable();
+			}
+			state = State.STARTING;
+			if (config.mode() == RunMode.MANAGED && config.serverJar() == null) {
+				throw new IOException("No Fabric server launcher JAR was detected in " + config.serverDirectory());
+			}
+			List<String> command = config.mode() == RunMode.MANAGED ? managedCommand() : attachedBridgeCommand();
+			ProcessBuilder builder = new ProcessBuilder(command);
+			builder.directory(runtime.mcdrDirectory().toFile());
+			builder.environment().putAll(runtime.pythonEnvironment());
+			builder.redirectErrorStream(true);
+			process = builder.start();
+			stdin = new BufferedWriter(new OutputStreamWriter(process.getOutputStream(), StandardCharsets.UTF_8));
+			startedAt = System.currentTimeMillis();
+			lastProcessLogSource = LOG_SOURCE_MCDR;
+			state = State.RUNNING;
+			log("[manager] started " + command.get(0) + " mode=" + config.mode());
+			Thread.ofPlatform().name("primebackup-process-output").daemon(true).start(this::readOutput);
+			Thread.ofPlatform().name("primebackup-process-monitor").daemon(true).start(this::monitor);
+			eventSink.accept("{\"type\":\"server-state\",\"state\":\"RUNNING\"}");
+		} catch (Exception e) {
+			state = State.STOPPED;
+			lastError = rootMessage(e);
+			log("[manager] start failed: " + lastError);
+			eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\",\"error\":" + Json.write(lastError) + "}");
+		}
+	}
+
+	private void stopNow(int timeoutSeconds) {
+		Process current = process;
+		if (current == null || !current.isAlive()) {
+			state = State.STOPPED;
+			return;
+		}
+		if (config.mode() == RunMode.MANAGED) {
+			try {
+				command("!!MCDR server stop");
+				log("[manager] requested MCDR-managed server stop; MCDR remains online");
+			} catch (IOException e) {
+				lastError = rootMessage(e);
+				log("[manager] failed to request server stop: " + lastError);
+				return;
+			}
+			if (minecraftActiveProbe != null) {
+				long deadlineNanos = System.nanoTime()
+						+ java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSeconds);
+				long nextRetryNanos = System.nanoTime()
+						+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+				while (current.isAlive() && System.nanoTime() < deadlineNanos) {
+					boolean active;
+					boolean starting;
+					try {
+						active = minecraftActiveProbe.getAsBoolean();
+						starting = minecraftStartingProbe != null
+								&& minecraftStartingProbe.getAsBoolean();
+					} catch (RuntimeException e) {
+						log("[manager] Minecraft state probe failed: " + rootMessage(e));
+						return;
+					}
+					if (!active) {
+						break;
+					}
+					try {
+						Thread.sleep(500);
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+						return;
+					}
+					if (!starting && System.nanoTime() >= nextRetryNanos) {
+						try {
+							command("!!MCDR server stop");
+							log("[manager] re-sent Minecraft stop while the server is active");
+						} catch (IOException e) {
+							log("[manager] failed to re-send Minecraft stop: " + rootMessage(e));
+							return;
+						}
+						nextRetryNanos = System.nanoTime()
+								+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+					}
+				}
+			}
+			return;
+		}
+		state = State.STOPPING;
+		eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPING\"}");
+		try {
+			if (!current.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)) {
+				log("[manager] graceful stop timed out; terminating process tree");
+				current.descendants().forEach(ProcessHandle::destroy);
+				current.destroy();
+				if (!current.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+					current.descendants().forEach(ProcessHandle::destroyForcibly);
+					current.destroyForcibly();
+				}
+			}
+		} catch (Exception e) {
+			lastError = rootMessage(e);
+			current.destroyForcibly();
+		} finally {
+			lastExitCode = current.isAlive() ? Integer.MIN_VALUE : current.exitValue();
+			process = null;
+			stdin = null;
+			state = State.STOPPED;
+			eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\"}");
+		}
+	}
+
+	private void stopAllNow(int timeoutSeconds) {
+		Process current = process;
+		if (current == null || !current.isAlive()) {
+			process = null;
+			stdin = null;
+			state = State.STOPPED;
+			return;
+		}
+		if (config.mode() == RunMode.MANAGED) {
+			try {
+				command("!!MCDR server stop_exit");
+				log("[manager] requested Minecraft stop and MCDR exit");
+			} catch (IOException e) {
+				log("[manager] failed to request MCDR stop_exit: " + rootMessage(e));
+				try {
+					writeProcessCommand("!!MCDR server exit");
+				} catch (IOException ignored) {
+				}
+			}
+		}
+		state = State.STOPPING;
+		eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPING\"}");
+		try {
+			long deadlineNanos = System.nanoTime()
+					+ java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSeconds);
+			long nextRetryNanos = System.nanoTime()
+					+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+			if (config.mode() == RunMode.MANAGED) {
+				while (current.isAlive() && System.nanoTime() < deadlineNanos) {
+					try {
+						if (current.waitFor(
+								500L,
+								java.util.concurrent.TimeUnit.MILLISECONDS
+						)) {
+							break;
+						}
+					} catch (InterruptedException e) {
+						Thread.currentThread().interrupt();
+						break;
+					}
+					boolean starting = false;
+					if (minecraftStartingProbe != null) {
+						try {
+							starting = minecraftStartingProbe.getAsBoolean();
+						} catch (RuntimeException ignored) {
+						}
+					}
+					if (!starting && System.nanoTime() >= nextRetryNanos) {
+						try {
+							writeProcessCommand("!!MCDR server stop_exit");
+							log("[manager] re-sent stop_exit while MCDR is stopping");
+						} catch (IOException e) {
+							break;
+						}
+						nextRetryNanos = System.nanoTime()
+								+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+					}
+				}
+			}
+			if (current.isAlive()) {
+				long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
+				current.waitFor(remainingNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+			}
+			if (current.isAlive()) {
+				log("[manager] full stop timed out; terminating MCDR process tree");
+				current.descendants().forEach(ProcessHandle::destroy);
+				current.destroy();
+				if (!current.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+					current.descendants().forEach(ProcessHandle::destroyForcibly);
+					current.destroyForcibly();
+					current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+				}
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			current.destroy();
+		} catch (Exception e) {
+			lastError = rootMessage(e);
+			log("[manager] full stop failed: " + lastError);
+		} finally {
+			lastExitCode = current.isAlive() ? Integer.MIN_VALUE : current.exitValue();
+			process = null;
+			stdin = null;
+			state = State.STOPPED;
+			eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\"}");
+		}
+	}
+
+	private List<String> managedCommand() throws IOException {
+		List<String> command = new ArrayList<>(runtime.pythonCommand());
+		command.add("-m");
+		command.add("mcdreforged");
+		command.add("start");
+		command.add("--auto-init");
+		return command;
+	}
+
+	private List<String> attachedBridgeCommand() throws IOException {
+		Path bridge = runtime.workspace().resolve("vendor").resolve("bridge").resolve("primebackup_bridge.py");
+		if (!Files.isRegularFile(bridge)) {
+			throw new IOException("PrimeBackup bridge script is missing: " + bridge);
+		}
+		List<String> command = new ArrayList<>(runtime.pythonCommand());
+		command.add(bridge.toString());
+		command.add("--config");
+		command.add(runtime.bridgeConfigPath().toString());
+		command.add("--source-root");
+		command.add(config.serverDirectory().toString());
+		command.add("--data-root");
+		command.add(config.serverDirectory().resolve("pb_files").toString());
+		command.add("--host");
+		command.add("127.0.0.1");
+		command.add("--port");
+		command.add(Integer.toString(config.bridgePort()));
+		command.add("--token");
+		command.add(config.bridgeToken());
+		return command;
+	}
+
+	private void readOutput() {
+		Process current = process;
+		if (current == null) {
+			return;
+		}
+		try (BufferedReader reader = new BufferedReader(new InputStreamReader(current.getInputStream(), StandardCharsets.UTF_8))) {
+			String line;
+			while ((line = reader.readLine()) != null) {
+				logProcessLine(line);
+			}
+		} catch (IOException e) {
+			if (state == State.RUNNING) {
+				log("[manager] output reader stopped: " + e.getMessage());
+			}
+		}
+	}
+
+	private void monitor() {
+		Process current = process;
+		if (current == null) {
+			return;
+		}
+		try {
+			int code = current.waitFor();
+			lastExitCode = code;
+			process = null;
+			stdin = null;
+			state = State.STOPPED;
+			log("[manager] process exited with code " + code);
+			eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\",\"exitCode\":" + code + "}");
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+	}
+
+	private void updateState() {
+		Process current = process;
+		if (state == State.RUNNING && (current == null || !current.isAlive())) {
+			state = State.STOPPED;
+		}
+	}
+
+	private void logProcessLine(String line) {
+		String detected = classifyLogLine(line);
+		if (detected != null) {
+			lastProcessLogSource = detected;
+		}
+		logWithSource(detected == null ? lastProcessLogSource : detected, line);
+	}
+
+	private void log(String line) {
+		String source = classifyLogLine(line);
+		logWithSource(source == null ? LOG_SOURCE_MCDR : source, line);
+	}
+
+	private void logWithSource(String source, String line) {
+		String stamped = "[" + Instant.now() + "] " + line;
+		LogEntry entry = new LogEntry(
+				LOG_SOURCE_MINECRAFT.equals(source) ? LOG_SOURCE_MINECRAFT : LOG_SOURCE_MCDR,
+				stamped
+		);
+		synchronized (allLogs) {
+			allLogs.addLast(entry);
+			while (allLogs.size() > MAX_LOGS_PER_SOURCE * 2) {
+				allLogs.removeFirst();
+			}
+		}
+		Deque<LogEntry> sourceLogs = entry.source.equals(LOG_SOURCE_MINECRAFT)
+				? minecraftLogs
+				: mcdrLogs;
+		synchronized (sourceLogs) {
+			sourceLogs.addLast(entry);
+			while (sourceLogs.size() > MAX_LOGS_PER_SOURCE) {
+				sourceLogs.removeFirst();
+			}
+		}
+		eventSink.accept(
+				"{\"type\":\"log\",\"source\":" + Json.write(entry.source)
+						+ ",\"line\":" + Json.write(stamped) + "}"
+		);
+	}
+
+	private static String rootMessage(Throwable error) {
+		Throwable current = error;
+		while (current.getCause() != null) {
+			current = current.getCause();
+		}
+		return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
+	}
+
+	@Override
+	public void close() {
+		Process current = process;
+		if (current != null && current.isAlive()) {
+			if (config.mode() == RunMode.MANAGED) {
+				try {
+					command("!!MCDR server stop");
+				} catch (IOException ignored) {
+				}
+				try {
+					Thread.sleep(3000);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			}
+			try {
+				if (stdin != null) {
+					stdin.write("stop");
+					stdin.newLine();
+					stdin.flush();
+				}
+				if (!current.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+					current.destroy();
+				}
+			} catch (Exception ignored) {
+				current.destroyForcibly();
+			}
+		}
+		lifecycleExecutor.shutdownNow();
+	}
+
+	private record LogEntry(String source, String line) {
+	}
+}
+

@@ -1,0 +1,795 @@
+prime_backup:
+  command:
+    disabled:
+      disabled_by_config: '{}已在配置文件中被禁用'
+      read_doc: '请阅读并遵循文档指引，以启用{0}: {1}'
+      doc_url: 'https://tisunion.github.io/PrimeBackup/zh/quick_start.html'
+    help:
+      no_help: 指令{}无详细帮助内容
+    confirm:
+      sent: 正在确认{}任务
+      noop: 没有什么是需要确认的
+      not_your_task: 你没有什么是需要确认的
+    abort:
+      sent: 正在终止{}任务
+      noop: 没有什么是需要终止的
+      no_permission: 权限不足，无法终止当前任务
+      not_abort_able: 当前任务{}无法被终止
+
+  task:
+    _base:
+      no_confirm: 未做出选择, {}任务已终止
+      aborted: '{}任务已终止'
+    backup_clear_tag:
+      name: 清除备份标签
+      cleared: 已清除备份{0}的标签{1}
+      not_exists: 备份{0}不存在标签{1}
+    backup_create:
+      name: 创建备份
+      start: 创建备份中...请稍等
+      abort.save_wait_time_out: 等待世界保存超时, 备份任务终止
+      abort.unloaded: 插件卸载, 备份任务终止
+      completed: '备份完成, ID {}, 耗时{}, 体积{} (+{})'
+      cost.hover: |-
+        等待世界保存: {}
+        创建备份: {}
+    backup_create_scheduled:
+      name: 创建定时备份
+      notice: 定时备份将在{}后开始
+      start: 定时备份开始
+    backup_delete_base:
+      to_delete_count: '将要删除以下{}个备份: '
+      ellipsis.hover: 省略{}个备份
+      confirm_target: 删除
+      start: 任务开始, 正在删除{}个备份
+      deleted: 已删除{}
+      deleted.skipped: 已跳过{} (备份不存在)
+      done: 任务完成, 共删除{}个备份, 共释放{}
+    backup_delete:
+      name: 删除备份
+      protected: 备份{}受到保护, 无法删除
+      no_backup: 未找到可删除的备份
+    backup_delete_range:
+      name: 范围删除备份
+      no_backup: 未找到可删除的备份
+    backup_diff:
+      name: 对比备份
+      no_diff: 备份{}与{}间没有任何差异
+      found_diff: '备份{1}与{2}间存在{0}个差异: {3}'
+      diff:
+        mode: 模式变动
+        blob: 数据变动
+        link_target: 符号链接目标变动
+        owner: uid/gid变动
+        mtime: 修改日期变动
+        other: 其他
+    backup_import:
+      name: 导入备份
+      file_not_found: 文件{}不存在
+      not_a_file: 目标{}不是一个文件
+      cannot_infer_backup_format: 无法从文件名{}推断格式, 请显式指定
+      start: 正在从{}导入备份, 使用格式{}
+      backup_metadata_not_found: '备份导入失败, 文件{}中不存在可用的备份元数据: {}'
+      backup_metadata_not_found.suggestion:
+        请确保要导入的备份是一个由{name}导出的备份。你也可以带上参数§7--auto-meta§r来自动生成新的元数据
+      backup_metadata_invalid: '备份导入失败, 文件{}中存在无效的备份元数据: {}'
+      invalid_path: '备份导入失败，备份文件 {} 中存在非法路径：{}'
+      backup_metadata_invalid.suggestion:
+        请修正备份元数据，或使用 §7--meta-override§r 提供有效的元数据
+      done: '已从{}导入备份, ID {}'
+    backup_export:
+      name: 导出备份
+      already_exists: 文件{}已存在
+      exporting: 正在导出备份{}
+      unfinished: 备份导出未完成
+      exported: 已将备份{}导出至{}, 耗时{}, 文件大小{}
+      failures: '在导出过程中发现{}个错误:'
+    backup_get_ids:
+      name: 获取备份id列表
+    backup_list:
+      name: 列出备份
+      title: 备份列表
+      backup_count_zero: 共有{}个备份
+      backup_count: '共有{}个备份:'
+      out_of_range: '页数 {} 超出了页数范围 [{}, {}]'
+      size: 体积
+      next: 下一页
+      prev: 上一页
+      aborted: 列出备份任务终止
+    backup_prune:
+      name: 清理备份
+      nothing_to_prune: 未找到需要被清理的备份
+      list_to_be_pruned: '将要清理的备份 (共{}个): {}'
+      prune: 正在删除{}
+      aborted: 清理备份任务终止
+      done: 清理完成, 共删除{}个备份、{}个数据对象, 共释放{}
+    backup_prune_all:
+      name: 全范围清理备份
+      nothing_to_do: 没有生效的清理子任务, 清理终止
+      what:
+        regular: 普通备份
+        temporary: 临时备份
+        scheduled: 定时备份
+      start: 开始清理{}
+      done: 已完成所有清理子任务, 共删除{}个备份、{}个数据对象, 共释放{}
+    backup_rename:
+      name: 重命名备份
+      modified: 已将备份{}的注释修改为{}
+    backup_restore:
+      name: 回档
+      no_backup: 未找到可用于回档的备份
+      show_backup: 将要回档至{}
+      confirm_target: 回档
+      countdown: '{}秒后将§c回档§r至{}'
+      countdown.hover: 点我或输入{}以终止回档
+    backup_set_tag:
+      name: 设置备份标签
+      set: 已将备份{0}的标签{1}设置为{2}
+    backup_show:
+      name: 展示备份
+      title: '备份{}'
+      date: '创建日期: {}'
+      comment: '注释: {}'
+      comment_edit: '点我修改备份{}的注释'
+      stored_size: '存储大小: {} ({})'
+      raw_size: '原始大小: {}'
+      creator: '创建者: {}'
+      creator.hover: '点击以列出{}创建的所有备份'
+      tag.title: '标签(共{}条):'
+      tag.empty_title: '标签: {}'
+      tag.empty: 空
+    backup_show_tag:
+      name: 展示备份标签
+      title: 备份{}的标签
+      amount: '标签数量: {}'
+      value_type: '值类型: {}'
+      create: 点我创建标签{}
+      edit: 点我编辑标签{}
+      clear: 点我清除标签{}
+      not_exists: 不存在
+    backup_show_tag_single:
+      name: 展示备份的单个标签
+      value: 备份{0}的标签{1}是{2}
+      not_exists: 备份{0}不存在标签{1}
+    backup_transform_backup_id:
+      name: 转换备份ID
+    crontab_list_job:
+      name: 列出定时作业
+      title: 定时作业列表
+      enabled: 已启用
+      disabled: 已禁用
+      running: 正在运行
+      paused: 已暂停
+      line.running: '{} {}, 下次运行: {} ({})'
+      line.paused: '{} {}'
+    crontab_operate:
+      name: 操控定时作业
+      disabled: 定时作业{}已被禁用，无法操作
+      pause.already: 定时作业{}已处于暂停状态
+      pause.done: 定时作业{}已暂停至本插件卸载
+      pause.done.notes: 如果你想要永久禁用这个作业, 你需要修改配置文件中的相关项
+      resume.already: '定时作业{}已处于运行状态, 下次运行: {}'
+      resume.done: '定时作业{}已继续, 下次运行: {}'
+    crontab_show:
+      name: 展示定时作业状态
+      title: 定时作业{}
+      enabled: '已启用: {}'
+      running: '运行中: {}'
+      interval: '间隔: {}'
+      crontab: '定时: {}'
+      jitter: '抖动: {}'
+      next_run_date: '下次运行: {}'
+      quick_actions: '快捷操作: {}'
+      pause: 暂停
+      pause.hover: 点击以暂停运行作业{}
+      resume: 继续
+      resume.hover: 点击以继续运行作业{}
+    db_delete_backup_file:
+      name: 删除备份中的文件
+      start: '正在删除备份{0}中的文件{1}'
+      info.regular: '文件类型: {0}, 原始大小: {1}'
+      info.directory: '文件类型: {0}，文件总数: {1} ({2}个文件、{3}个文件夹), 总原始大小: {4}'
+      cannot_delete_root: '无法删除根路径'
+      cannot_delete_directory: '无法删除文件夹{0}。如需删除，请带上--recursive参数'
+      confirm_target: 删除
+      done: '已删除备份{0}中的文件{1}, 共释放{2}'
+    db_get_fileset_ids:
+      name: 获取文件集ID列表
+    db_get_backup_file_paths:
+      name: 获取备份的文件路径列表
+    db_get_fileset_file_paths:
+      name: 获取文件集的文件路径列表
+    db_inspect_backup:
+      name: 审查备份
+      title: '备份{}'
+      id: 'ID: {}'
+      timestamp: '时间戳 (纳秒): {} (日期: {})'
+      creator: '创建者: {} ({})'
+      comment.regular: '注释: {}'
+      comment.translated: '注释: {} ({})'
+      targets: '备份目标: {}'
+      tags: '标签: {}'
+      fileset: '基础文件集: {}, 增量文件集: {}'
+      raw_size: '原始大小: {} ({})'
+      stored_size: '储存大小: {} ({})'
+      file_count:
+        all: '文件总数: {}'
+        file: '普通文件: {}'
+        directory: '文件夹: {}'
+        symlink: '符号链接: {}'
+    db_inspect_blob:
+      name: 审查数据对象
+      title: '数据对象{}'
+      id: 'ID: {}'
+      storage_method: '存储方法: {}'
+      hash: '哈希: {} ({})'
+      compress: '压缩方法: {}'
+      raw_size: '原始大小: {} ({})'
+      stored_size: '储存大小: {} ({})'
+      chunk_count: '数据块组数: {}; 数据块数: {}, 样本：'
+      chunk_sample: '偏移={}, 长度={}, 哈希={}'
+      used_by: '关联文件数: {}。样本：'
+      file_sample: '文件集{}, 路径: {}'
+    db_inspect_chunk:
+      name: 审查数据块
+      title: '数据块{}'
+      id: 'ID: {}'
+      hash: '哈希: {} ({})'
+      compress: '压缩方法: {}'
+      raw_size: '原始大小: {} ({})'
+      stored_size: '储存大小: {} ({})'
+      pack: '打包条目: {}, ID {}, 偏移 {}'
+    db_inspect_pack:
+      name: 审查打包文件
+      title: '打包文件 {}'
+      id: 'ID: {}'
+      pack_file_name: '文件名: {}'
+      size: '文件大小: {} ({})'
+      entry_count: '条目数量: {}'
+      live_size: '存活大小: {} ({}, {})'
+      live_entry_count: '存活条目数量: {} ({})'
+    db_inspect_chunk_group:
+      name: 审查数据块组
+      title: '数据块组{}'
+      id: 'ID: {}'
+      hash: '哈希: {} ({})'
+      chunk_count: '数据块数: {}'
+      chunk_raw_size_sum: '数据块原始大小总和: {} ({})'
+      chunk_stored_size_sum: '数据块储存大小总和: {} ({})'
+    db_inspect_file:
+      name: 审查文件
+      title: '文件集{0}的文件{1}'
+      fileset_id: '所属文件集: {}'
+      path: '路径: {}'
+      role: '角色: {}'
+      mode: '模式: {} ({})'
+      content: '内容: {}'
+      blob.hash: '数据对象哈希: {}'
+      blob.compress: '数据对象压缩方法: {}'
+      blob.raw_size: '数据对象原始大小: {} ({})'
+      blob.stored_size: '数据对象储存大小: {} ({})'
+      uid.full: 'Uid: {} / {}'
+      uid.simple: 'Uid: {}'
+      gid.full: 'Gid: {} / {}'
+      gid.simple: 'Gid: {}'
+      mtime: '修改时间: {} ({})'
+      used_by: '包含此文件的备份数量: {} (样本: {})'
+    db_inspect_fileset:
+      name: 审查文件集
+      title: '文件集{}'
+      id: 'ID: {}'
+      kind: '类型: {}'
+      file_object_count: '文件对象数: {}'
+      file_count.base: '文件数: {}'
+      file_count.delta: '文件数 (增量): {}'
+      raw_size.base: '原始大小: {} ({})'
+      raw_size.delta: '原始大小 (增量): {} ({})'
+      stored_size.base: '储存大小: {} ({})'
+      stored_size.delta: '储存大小 (增量): {} ({})'
+      used_by: '关联备份数: {} (样本: {})'
+    db_inspect_object_base:
+      hover:
+        backup_id: 点击以审查备份{}
+        fileset_id: 点击以审查文件集{}
+        blob_hash: 点击以审查数据对象{}
+        chunk_hash: 点击以审查数据块{}
+        chunk_group_hash: 点击以审查数据块组{}
+        pack_file_name: 点击以审查打包文件 {}
+    db_migrate_compress_method:
+      name: 压缩方法迁移
+      missing_library:
+        无法导入目标压缩方法, 请确保你已经安装了{}方法所需的Python依赖库。
+        在文档{}中搜索compress_method以获得更多帮助
+      show_whats_going_on: 准备把文件池所使用的压缩方法迁移至{}，压缩阈值为{}
+      confirm_target: 迁移
+      start: 正在将压缩方法迁移至{}，见控制台以了解进度
+      done: '已将压缩方法迁移至{}, 数据对象总储存大小: {} -> {} ({})'
+    db_migrate_hash_method:
+      name: 哈希算法迁移
+      hash_method_unchanged: 哈希算法已经是{}了
+      missing_library:
+        无法导入目标哈希算法, 请确保你已经安装了算法{}所需的Python依赖库。
+        在文档{}中搜索hash_method以获得更多帮助
+      show_whats_going_on: 准备把文件池所使用的哈希算法从{}迁移至{}
+      confirm_target: 迁移
+      start: 正在将哈希算法从{}迁移至{}，见控制台以了解进度
+      done: 已将哈希算法从{}迁移至{}
+    db_reassign_backup_id:
+      name: 重排备份ID
+      no_backups: 数据库中没有备份，无需重排
+      show_whats_going_on: '准备对全部{}个备份重新分配ID（当前最大ID: {}，排序方式: {}）'
+      warning: '警告: 此操作不可逆，所有备份的ID将被重写'
+      confirm_target: 重排备份ID
+      start: 正在重排备份ID，请稍等...
+      done: '备份ID重排完成，已将{1}个备份的ID重排为{0}~{1}'
+    db_overview:
+      name: 概览数据库
+      title: 数据库概览
+      compression_ratio: 压缩率，越小代表效果越好
+      db_version: '数据库版本: {}'
+      db_file_size: '数据库文件大小: {}'
+      hash_method: '哈希算法: {}'
+      section_backup: 备份
+      backup_count: '备份数: {}'
+      backup_storage_stored_size: '备份文件数据总储存大小: {} ({})'
+      backup_storage_raw_size: '备份文件数据总未压缩大小: {}'
+      backup_all_file_raw_size: '所有备份文件总大小: {}'
+      backup_overall_compression_ratio: '最终存储压缩率 (去重+压缩): {}'
+      section_file: 文件
+      fileset_count: '文件集数: {}'
+      file_count: '文件数: {} ({} 个对象)'
+      file_dedup_stats: '文件对象去重统计: 数量 {}'
+      section_blob: 数据对象
+      blob_count: '数据对象数: {}（直存: {}，分块: {}）'
+      blob_stored_size: '数据对象总储存大小: {}（{}；直存: {}，分块: {}）'
+      blob_raw_size: '数据对象总原始大小: {}（直存: {}，分块: {}）'
+      blob_dedup_stats: '数据对象去重统计: 数量 {}, 大小 {}'
+      section_chunk: 数据块
+      chunk_count: '数据块数: {}'
+      chunk_stored_size: '数据块总储存大小: {} ({})'
+      chunk_raw_size: '数据块总原始大小: {}'
+      chunk_dedup_stats: '数据块去重统计: 数量 {}, 大小 {}'
+      section_pack: 打包文件
+      pack_count: '打包文件数量: {}'
+      pack_size: '打包文件总大小: {}'
+      pack_live_size: '打包文件存活数据大小: {} ({})'
+      pack_live_size_ratio: 存活数据 / 打包文件大小
+      pack_live_entry_count: '打包文件存活条目数量: {}'
+    db_prune:
+      name: 清理数据库
+      start: 正在清理数据库, 删除其中的无效数据, 请稍等...
+      done: 清理完成, 共删除{}个孤立对象 (含{}个数据对象、{}个文件对象、{}个文件集)、{}个未使用的文件集文件、{}个未知的数据对象文件，回收{}个打包文件并释放{}字节，删除{}个未知打包文件
+      done_clean: 清理完成, 没有任何需删除的对象, 数据库是干净的
+    db_compact_packs:
+      name: 整理打包文件
+      start: 正在以{}阈值整理全部打包文件, 请稍等...
+      done: 打包文件整理完成, 回收{}个打包文件并释放{}
+      done_clean: 打包文件整理完成, 没有需要整理的打包文件
+    db_vacuum:
+      name: 整理数据库文件
+      start: 正在整理数据库文件, 请稍等...
+      done: '数据库文件整理完毕, 耗时{}, 体积变化: {} -> {} ({}) ({})'
+    db_validate:
+      name: 验证数据库
+      nothing_to_validate: 没有要验证的内容
+      start_multi: '开始校验{}个组件: {}'
+      part:
+        packs: 打包文件
+        blobs: 数据对象
+        chunks: 数据块相关对象
+        files: 文件对象
+        filesets: 文件集
+        backups: 备份
+      validate_blobs:
+        .: 正在验证所有数据对象, 请稍等...
+        done: 已验证{}/{}个数据对象
+        all_ok: 全部{}个数据对象都是健康的
+        found_bad_blobs: 发现了{}/{}个异常数据对象
+        bad_type:
+          invalid: '非法数据对象: {}个'
+          missing: '文件缺失的数据对象: {}个'
+          corrupted: '文件损坏的数据对象: {}个'
+          mismatched: '信息不匹配的数据对象: {}个'
+          bad_layout: '分块布局异常的数据对象: {}个'
+          orphan: '孤立数据对象: {}个'
+        affected: '影响范围: {}/{}个文件对象, {}/{}个文件集, {}/{}个备份'
+        see_log: '见日志文件 {} 以了解这些数据对象的详细信息及影响范围'
+      validate_chunks:
+        . : 正在验证所有数据块相关对象 (包括数据块、数据块组、关系绑定), 请稍等...
+        all_ok: 全部{}个数据块、{}个数据块组、{} + {} 个数据块关系绑定对象都是健康的
+        chunk:
+          found_bad_chunks: 发现了{}/{}个异常数据块
+          bad_type:
+            invalid: '非法数据块: {}个'
+            orphan: '孤立数据块: {}个'
+            missing_pack: '打包文件关系缺失的数据块: {}个'
+            missing_file: '打包文件缺失的数据块: {}个'
+            bad_pack_entry: '异常打包条目: {}个'
+            corrupted: '损坏的数据块内容: {}个'
+            mismatched: '统计信息异常的数据块: {}个'
+        chunk_group:
+          found_bad_chunk_groups: 发现了{}/{}个异常的数据块组
+          bad_type:
+            invalid: '非法数据块组: {}个'
+            orphan: '孤立数据块组: {}个'
+            bad_layout: '分块布局异常的数据块组: {}个'
+            bad_chunk_stats: '统计信息异常的数据块组: {}个'
+        chunk_group_chunk_binding:
+          found_bad_bindings: 发现了{}/{}个异常的数据块组-数据块绑定对象
+          bad_type:
+            orphan: '孤立数据块组-数据块绑定对象: {}个'
+        blob_chunk_group_binding:
+          found_bad_bindings: 发现了{}/{}个异常的数据对象-数据块组绑定对象
+          bad_type:
+            orphan: '孤立数据对象-数据块组: {}个'
+            bad_storage_method: '数据对象的storage_method非预期: {}'
+      validate_packs:
+        .: 正在验证所有打包文件, 请稍等...
+        all_ok: 全部{}个打包文件都是健康的
+        found_bad_packs: 发现了{}/{}个异常打包文件
+        bad_type:
+          missing_file: '文件缺失的打包文件: {}个'
+          mismatched: '统计信息异常的打包文件: {}个'
+      validate_files:
+        .: 正在验证所有文件对象 (包括文件、文件夹、符号链接), 请稍等...
+        done: 已验证{}/{}个文件
+        all_ok: 全部{}个文件都是健康的
+        found_bad_files: 发现了{}/{}个异常文件
+        bad_type:
+          invalid: '非法文件对象: {}个'
+          orphan: '孤立文件对象: {}个'
+          bad_blob_relation: '与数据对象错误关联: {}个'
+          bad_fileset_relation: '与文件集对象错误关联: {}个'
+          file_blob_mismatched: '文件与数据对象间信息不匹配: {}个'
+      validate_filesets:
+        .: 正在验证所有文件集, 请稍等...
+        done: 已验证{}/{}个文件集
+        all_ok: 全部{}个文件集都是健康的
+        found_bad_filesets: 发现了{}/{}个异常文件集
+        fix_orphan_tip: 幸运的是，异常文件集都仅为孤立文件集，因此不会有任何影响，同时可使用指令{}来进行修复
+        bad_type:
+          invalid: '非法文件集对象: {}个'
+          orphan: '孤立文件集对象: {}个'
+          bad_base_fileset: '基础文件集异常: {}个'
+          bad_file_stats: '文件集的文件统计信息异常: {}个'
+          bad_file_role: '文件集的文件角色异常: {}个'
+      validate_backups:
+        .: 正在验证所有备份, 请稍等...
+        done: 已验证{}/{}个备份
+        all_ok: 全部{}个备份都是健康的
+        found_bad_backups: 发现了{}/{}个异常备份
+      done: 验证完成, 耗时{}。{}
+      result:
+        good: 健康
+        bad: 异常
+      summary:
+        success: 成功
+        failure: 失败
+        all_success: '全部{}个组件的校验均成功！'
+        partial_success: '部分{}！{}{}个，{}{}个'
+        all_failed: '全部{}！{}{}个'
+    help:
+      name: 展示帮助
+      commands:
+        title: 【指令帮助】
+        content: |-
+          §7{prefix}§r: 展示欢迎界面
+          §7{prefix} help §e[<指令>]§r: 展示全部指令/给定指令的详细帮助
+          §7{prefix} make §e[<注释>]§r: 创建一个备份。§e<注释>§r为可选注释
+          §7{prefix} back §6[<备份ID>]§r: 回档至给定备份。详见§7{prefix} help back§r
+          §7{prefix} list [...]§r: 列出备份, 展示备份列表。详见§7{prefix} help list§r
+          §7{prefix} show §6<备份ID>§r: 展示给定备份的详细信息
+          §7{prefix} rename §6<备份ID>§r §e<新注释>§r: 修改给定备份的注释
+          §7{prefix} delete §6<备份ID> [<备份ID>...]§r: 删除给定备份。可输入多个备份ID
+          §7{prefix} delete_range §6<备份ID范围>§r: 删除给定ID范围的备份
+          §7{prefix} export §6<备份ID> §7[...]§r: 导出给定备份到文件。详见§7{prefix} help export§r
+          §7{prefix} import §3<文件路径> §7[...]§r: 导入外部的备份文件。详见§7{prefix} help import§r
+          §7{prefix} prune §6<备份ID>§r: 手动触发一次备份清理
+          §7{prefix} diff §6<旧备份ID> §6<新备份ID>§r: 展示两个备份之间的文件差异
+          §7{prefix} crontab §a<作业ID> §7[...]§r: 操作定时作业。详见§7{prefix} help crontab§r
+          §7{prefix} tag §6<备份ID> §7[...]§r: 操作给定备份的标签。详见§7{prefix} help tag§r
+          §7{prefix} database [...]§r: 操作数据库。详见§7{prefix} help database§r
+          §7{prefix} confirm§r: 确认当前的任务操作
+          §7{prefix} abort§r: 终止当前的任务操作
+      arguments:
+        title: 【参数帮助】
+        content: |-
+          §6<备份ID>§r: 用于指定唯一备份的标识符，可以是以下几种之一：
+          §7a)§r 一个正整数，表示该备份的唯一ID，例如：§612§r
+          §7b)§r §6~§r或§6latest§r，表示时间上最新的那个备份，忽略临时备份
+          §7c)§r 一个带有§6~§r前缀的非负整数，例如§6~1§r、§6~3§r，表示相对于最新备份的偏移量所对应的备份
+          §6<备份ID范围>§r: 一个整数闭区间, 如: §63-12§r, §6-4§r, §64-§r, §6*§r
+      other:
+        title: 【其它】
+        nodes_with_help: '含详细帮助页的子命令: {}'
+        docs: '文档: {}'
+        docs.hover: 点击以打开链接
+      node_help:
+        back: |-
+          §d【back指令帮助】§r
+          §7{prefix} back §6[<备份ID>] §7[--可选参数]§r
+          回档至给定备份
+          §d【参数帮助】§r
+          §6<备份ID>§r: 备份的ID。若未给出，则使用非临时备份的最新的备份
+          §d【可选参数】§r
+          §7--confirm§r: 跳过确认步骤，直接开始回档
+          §7--fail-soft§r: 在导出过程中跳过导出失败的文件，因此单个文件的失败不会导致整个导出的失败
+          §7--no-verify§r: 不校验导出文件的内容
+        crontab: |-
+          §d【crontab指令帮助】§r
+          操作定时作业
+          §d【指令帮助】§r
+          §7{prefix}§r: 查看当前启用的所有定时作业
+          §7{prefix} §a<作业ID>§r: 查看给定作业的状态
+          §7{prefix} §a<作业ID> §7pause§r: 临时暂停给定作业。下次插件重载时，该作业将继续运行
+          §7{prefix} §a<作业ID> §7resume§r: 取消给定作业的暂停状态，继续运行
+          §d【参数帮助】§r
+          §a<作业ID>§r: 可用选项: {job_ids}
+        database: |-
+          §d【database指令帮助】§r
+          操作{name}的核心SQLite数据库
+          §d【指令帮助】§r
+          §7{prefix} database overview§r: 查看数据库信息概览
+          §7{prefix} database inspect backup §6<备份ID>§r: 审查给定备份的原始信息
+          §7{prefix} database inspect file §6<备份ID> §3<文件路径>§r: 审查给定文件的原始信息
+          §7{prefix} database inspect file2 §3<文件集ID> §3<文件路径>§r: 审查给定文件集中文件的原始信息
+          §7{prefix} database inspect fileset §3<文件集ID>§r: 审查给定文件集的原始信息
+          §7{prefix} database inspect blob §d<ID或哈希>§r: 审查给定数据对象的原始信息
+          §7{prefix} database inspect chunk §d<ID或哈希>§r: 审查给定数据块的原始信息
+          §7{prefix} database inspect chunk_group §d<ID或哈希>§r: 审查给定数据块组的原始信息
+          §7{prefix} database inspect pack §d<ID或文件名前缀>§r: 审查给定打包文件的原始信息；支持打包文件ID或打包文件名的前缀
+          §7{prefix} database delete file §6<备份ID> §3<文件路径> §7[--recursive]§r: 删除给定备份中的某个文件。若带有§7--recursive§r且目标为文件夹，则递归删除其内部的所有内容
+          §7{prefix} database validate §a<组件> [<组件> ...]§r: 验证数据库内容的正确性。耗时可能较长
+          §7{prefix} database vacuum§r: 手动执行SQLite数据库的文件整理操作，减少数据库文件的体积
+          §7{prefix} database prune§r: 清理数据库中的无效数据。正常情况下该操作无需手动执行
+          §7{prefix} database compact_packs§r: 以100%阈值整理所有打包文件，从而完全清理其中的无效数据
+          §7{prefix} database migrate_compress_method <压缩方法>§r: 将当前使用的压缩方法迁移至另一种方法。这将影响所有数据，耗时可能较长
+          §7{prefix} database migrate_hash_method <哈希算法>§r: 将当前使用的哈希算法迁移至另一种算法。这将影响所有数据，耗时可能较长
+          §7{prefix} database reassign_backup_id §3[<重排排序方式>]§r: 按给定排序方式顺序重排所有备份的ID。默认排序: id
+          {scheduled_compact_notes}
+          {scheduled_compact_pack_notes}
+          §d【参数帮助】§r
+          §3<文件路径>§r: 要审查的文件的路径，相对备份根目录
+          §d<ID或哈希>§r: 要审查的对象的ID或哈希值。也可以是哈希串的前缀，只要确保唯一即可
+          §d<ID或文件名前缀>§r: 打包文件ID，或派生打包文件名的前缀；前缀需能唯一匹配
+          §d<压缩方法>§r: 可用选项: {compress_methods}
+          §d<哈希算法>§r: 可用选项: {hash_methods}
+          §3<重排排序方式>§r: ID重排的排序方式。可用选项: id, id_r, time, time_r
+          §a<组件>§r:
+          - §apacks§r: 验证打包文件的正确性，如打包文件大小
+          - §ablobs§r: 验证数据对象的正确性，如数据大小、哈希值
+          - §afiles§r: 验证文件对象的正确性，如文件与数据的关联
+          - §afilesets§r: 验证文件集对象的正确性，如文件集与其文件的关联
+          - §abackups§r: 验证备份对象的正确性，如备份与文件集的关联
+          - §aall§r: 验证上述全部
+        database.scheduled_compact.on: '注意: 在当前配置下，{name}会定期执行数据库整理操作。详见{cmd}'
+        database.scheduled_compact.off: '注意: 在当前配置下，定时数据库整理操作已被禁用'
+        database.scheduled_compact_pack.on: '注意: 在当前配置下，{name}会定期执行打包文件整理操作。详见{cmd}'
+        database.scheduled_compact_pack.off: '注意: 在当前配置下，定时打包文件整理操作已被禁用'
+        export: |-
+          §d【export指令帮助】§r
+          以给定格式导出给定备份到§3export§r文件夹
+          §7{prefix} export §6<备份ID> §3[<导出格式>] §7[--可选参数]§r
+          §d【参数帮助】§r
+          §3<导出格式>§r: 可用选项: {export_formats}。若未指定，则使用§3tar§r格式
+          §d【可选参数】§r
+          §7--overwrite§r: 覆盖已存在的备份导出文件。默认情况下，若输出文件已存在则不导出
+          §7--fail-soft§r: 在导出过程中跳过导出失败的文件，因此单个文件的失败不会导致整个导出的失败。注意: 损坏的文件可能会破坏tar一类的导出文件
+          §7--no-verify§r: 不校验导出文件的内容
+          §7--no-meta§r: 在导出的文件中不添加备份元信息文件{backup_meta_file_name}
+          §d【例子】§r
+          §7{prefix} export 12§r: 使用默认的§3tar§r格式导出备份§612§r
+          §7{prefix} export 12 tar_gz§r: 使用§3tar_gz§r格式导出备份§612§r
+          §7{prefix} export 12 tar --fail-soft --no-verify§r: 使用§3tar§r格式尽力而为地导出备份§612§r
+        import: |-
+          §d【import指令帮助】§r
+          从给定路径导入一个外部的备份
+          §7{prefix} import §3<文件路径> §3[<备份格式>] §7[--可选参数]§r
+          §d【参数帮助】§r
+          §3<文件路径>§r: 需要导入的备份文件的路径。可以是一个绝对路径，或者一个相对路径 (相对 MCDR 的根目录)。
+          如果路径中含有空格字符，你需要把整个路径用英文双引号包起来
+          §3<备份格式>§r: 可用选项: {backup_formats}。若未指定，则尝试从文件名推断
+          §d【可选参数】§r
+          §7--auto-meta§r: 若备份元信息文件不存在，基于文件内容自动生成一个
+          §7--meta-override §e<备份元信息json>§r: 一个json对象字符串。若给定，无论备份元信息文件是否存在，都会用给定的值作为导入的备份的元数据内容
+          §d【例子】§r
+          §7{prefix} import /path/to/the/backup.tar.gz§r
+          §7{prefix} import /path/to/a/tarball/foo.bar tar§r
+          §7{prefix} import D:\storage\my_backup.zip§r
+          §7{prefix} import ./pb_files/export/backup_1.tgz tar_gz§r
+        list: |-
+          §d【list指令帮助】§r
+          列出备份, 展示备份列表
+          §7{prefix} list [<页数>] [--参数 <值>]§r
+          §d【可选参数】§r
+          §7--per-page §e<每页行数>§r: 设置每页展示的备份数量。默认: §e10§r
+          §7--sort §e<排序方式>§r: 设置排序方式。默认: time (逆序)
+          §7--creator §e<创建者>§r: 仅列出给定创建者的备份
+          §7--me§r: 仅列出你自己创建的备份
+          §7--from §b<起始日期>§r: 仅列出给定日期之后的备份
+          §7--to §b<结束日期>§r: 仅列出给定日期之前的备份
+          §7-a, --all§r: 展示所有的备份。默认情况下, 隐藏备份、临时备份不会被展示
+          §7--flags§r: 展示备份标志位, 这些标志位是基于备份的标签生成的
+          §d【例子】§r
+          §7{prefix} list --all --flags§r
+          §7{prefix} list --from 20231130§r
+          §7{prefix} list 3 --per-page 20§r
+        tag: |-
+          §d【tag指令帮助】§r
+          操作给定备份的标签
+          §d【指令帮助】§r
+          §7{prefix} tag §6<备份ID>§r: 查看备份的所有标签。对于已知的标签，无论是否存在，都会被列出
+          §7{prefix} tag §6<备份ID> §b<标签名>§r: 查看备份给定标签的值
+          §7{prefix} tag §6<备份ID> §b<标签名> §7set §e<标签值>§r: 设置备份给定标签的值
+          §7{prefix} tag §6<备份ID> §b<标签名> §7clear§r: 清空备份的给定标签
+      permission_denied: 你没有权限查看子命令{}的帮助信息
+    welcome:
+      title: '{name} {version}'
+      common_commands: '【常用指令】'
+      common_commands.hover: '输入指令{}以查看完整的指令列表'
+      recent_backups: '【最新的{}个备份】'
+      quick_actions:
+        title: 【快捷操作】
+        create: 创建一个新备份
+        create.comment: 我是一个注释
+        restore: 回档到最新的备份
+        restore_explain: 准确地说，回档到最新的非临时备份
+
+  job:
+    _base:
+      found_ongoing:
+        unknown_task: 未知
+        skip: '发现正在进行的任务{}, 跳过本次{}作业执行'
+        wait_retry: '发现正在进行的任务{}, {}作业将在{}后重试'
+      completed: '{}完成, 下次执行: {}'
+      completed_with_error: '{}失败, 下次执行: {}'
+      job_aborted: '作业终止'
+      aborted: '{}被终止, 原因: {}'
+      next_run_date_paused: 已暂停
+    create_db_backup:
+      name: 创建数据库备份
+      name_titled: 创建数据库备份
+    prune_backup:
+      name: 清理备份
+      name_titled: 清理备份
+    schedule_backup:
+      name: 定时备份
+      name_titled: 定时备份
+      detected_created_backup: 检测到新增的备份
+      reset_on_backup: '检测到新增的备份, 重置定时器。下次定时备份: {}'
+    vacuum_sqlite:
+      name: 整理数据库
+      name_titled: 整理数据库
+    compact_pack:
+      name: 整理打包文件
+      name_titled: 整理打包文件
+
+  error:
+    backup_not_found: ID为{}的备份不存在
+    offset_backup_not_found: 距最新备份偏移量为{}的备份不存在
+    backup_file_not_found: 备份{}不存在文件{}
+    fileset_not_found: ID为{}的文件集不存在
+    fileset_file_not_found: 文件集{}不存在文件{}
+    blob_id_not_found: ID为{}的数据对象不存在
+    blob_hash_not_found: 哈希值为{}的数据对象不存在
+    blob_hash_not_unique: '给定的哈希值{}无法唯一确定一个数据对象'
+    blob_hash_not_unique.candidates: '找到了至少{}个可能的数据对象: {}'
+    chunk_id_not_found: ID为{}的数据块不存在
+    chunk_hash_not_found: 哈希值为{}的数据块不存在
+    chunk_hash_not_unique: '给定的哈希值{}无法唯一确定一个数据块'
+    chunk_hash_not_unique.candidates: '找到了至少{}个可能的数据块: {}'
+    chunk_group_id_not_found: ID为{}的数据块组不存在
+    chunk_group_hash_not_found: 哈希值为{}的数据块组不存在
+    chunk_group_hash_not_unique: '给定的哈希值{}无法唯一确定一个数据块组'
+    chunk_group_hash_not_unique.candidates: '找到了至少{}个可能的数据块组: {}'
+    pack_id_not_found: ID为{}的打包文件不存在
+    pack_file_name_not_found: 前缀为{}的打包文件不存在
+    pack_file_name_not_unique: '给定的文件名前缀{}无法唯一确定一个打包文件。候选项: {}'
+    db_locked: 任务{}执行失败, 数据库已被锁定。请稍候再试
+    initializing: 插件初始化中
+    disabled: 插件已禁用
+    generic: 任务{}执行失败, 见控制台以了解错误详情
+    missing_backup_id: 请提供备份ID
+    node:
+      bad_date: 非法日期格式
+      bad_id_range: 非法ID范围
+      bad_hex_string: 非法的十六进制字符串
+      bad_backup_id: 非法的备份ID
+      invalid_json:
+        empty: 空输入
+        prefix: 未找到"{{"前缀
+        suffix: 未找到"}}"后缀
+        value: 'Json解析失败: {}'
+    permission_denied: 权限不足
+    too_much_ongoing_task:
+      exclusive: '请等待当前任务{}完成'
+      try_abort: 你也可以选择终止当前任务
+      try_abort.hover: 点我或输入{}以终止当前任务
+      generic: '待处理的任务过多 (最大值{}), 请等待一些任务完成'
+
+  text_components:
+    backup_brief: '备份{}: {}'
+    backup_comment:
+      none: 空
+      scheduled_backup: 定时备份
+      pre_restore: '回档至#{}前的自动备份'
+    backup_full:
+      creator: '创建者: {}'
+      restore: 回档至备份{}
+      delete: 删除备份{}
+      protected: 备份{}受保护
+    backup_id:
+      hover_id: '备份ID: {}'
+      hover_date: '创建日期: {}'
+      hover_comment: '注释: {}'
+      hover_creator: '创建者: {}'
+      hover_click_hint: 点击以展示详情
+    blob_delta_summary:
+      total_blobs: '数据对象: {} ({} / {}, 总磁盘占用 {})'
+      direct_blobs: '直存数据对象: {} ({} / {})'
+      chunks: '数据块: {} ({} / {})'
+      pack_compaction: '打包文件整理: {}个打包文件, {} -> {}, 释放{}'
+    blob_storage_method:
+      unknown: 未知
+      direct: 直存
+      chunked: 分块
+    command:
+      run: '点击以执行{}'
+      suggest: '点击以补全{}'
+    confirm_hint:
+      interactive:
+        base: '请在{}内作出选择: [{}], [{}]'
+        confirm: 确认{}
+        confirm.hover: 点我或输入指令{}以确认{}
+        abort: 终止{}
+        abort.hover: 点我或输入指令{}以终止{}
+      plain:
+        base: '请在{}内作出选择并输入对应指令:'
+        confirm: 确认{}
+        abort: 终止{}
+    crontab:
+      help_url: 'Crontab字符串解释网址: {}'
+    date_diff:
+      ago: '{}前'
+      later: '{}后'
+    dual_size_hover: |-
+      储存大小: {} ({})
+      原始大小: {}
+    duration:
+      text: '{}{}'
+      s: 秒
+      m: 分钟
+      h: 小时
+      d: 天
+      plural_suffix: ''
+    file_role:
+      unknown: 未知
+      standalone: 独立
+      delta_override: 差异-覆盖
+      delta_add: 差异-新增
+      delta_remove: 差异-删除
+    file_type:
+      file: 文件
+      directory: 文件夹
+      symlink: 符号链接
+    fileset_kind:
+      base: 基础文件集
+      delta: 增量文件集
+    operator:
+      player: 玩家{}
+      console: 控制台
+      command_source: 指令源{}
+      unknown: 未知
+      prime_backup:
+        .: Prime Backup
+        cli: 命令行
+        import: 导入
+        test: 测试
+        scheduled_backup: 定时备份
+        pre_restore: 回档前的自动备份
+
+  backup_tag:
+    hidden: 隐藏备份
+    temporary: 临时备份
+    protected: 受保护备份
+    scheduled: 定时备份

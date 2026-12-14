@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="primebackup-version" content="__PRIME_BACKUP_VERSION__">
+	<meta name="primebackup-repository" content="__PRIME_BACKUP_REPOSITORY_URL__">
+	<title>PrimeBackup 登录</title>
+	<link rel="icon" href="/favicon.ico" sizes="any">
+	<link rel="icon" href="/icon.svg" type="image/svg+xml">
+	<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png">
+	<link rel="icon" type="image/png" sizes="16x16" href="/favicon-16x16.png">
+	<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+	<link rel="stylesheet" href="/style.css?v=__PRIME_BACKUP_VERSION__">
+</head>
+<body class="login-page">
+	<main class="login-shell">
+		<div class="brand login-brand">
+			<span class="brand-mark"><img src="/icon.svg" alt="PrimeBackup"></span>
+			<div><strong>PrimeBackup</strong><small>远程管理登录</small></div>
+		</div>
+		<form id="login-form" class="login-form">
+			<h1>账号登录</h1>
+			<p>当前连接不是服务器本机回环地址，需要验证已授权账号。</p>
+			<label>账号<input id="login-username" name="username" autocomplete="username" required></label>
+			<label>密码<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
+			<div id="login-error" class="login-error hidden"></div>
+			<button class="button primary" id="login-submit" type="submit">登录管理后台</button>
+		</form>
+		<p class="login-hint">SSH 隧道：<code>ssh -L 25580:127.0.0.1:25580 用户@服务器</code></p>
+		<div class="login-release">
+			<span class="version-channel" id="login-version-channel">v__PRIME_BACKUP_VERSION__</span>
+			<a href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">GitHub 仓库</a>
+		</div>
+	</main>
+	<script src="/login.js?v=__PRIME_BACKUP_VERSION__"></script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+{
+	"schemaVersion": 1,
+	"id": "primebackup",
+	"version": "${version}",
+	"name": "PrimeBackup Porting",
+	"description": "[ALPHA 测试版] Fabric-native access to MCDReforged and Prime Backup. Based on TISUnion/PrimeBackup and MCDReforged/MCDReforged; infringement removal on request.",
+	"icon": "assets/primebackup/icon.png",
+	"authors": [
+		"匿名"
+	],
+	"contact": {
+		"homepage": "${repository_url}",
+		"sources": "${repository_url}",
+		"issues": "${repository_url}/issues"
+	},
+	"license": "LGPL-3.0-only",
+	"environment": "*",
+	"entrypoints": {
+		"main": [
+			"dev.primebackup.porting.PrimeBackupPorting"
+		]
+	},
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "${minecraft_dependency}",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"custom": {
+		"primebackup:minecraft_compatibility": "${minecraft_dependency}",
+		"primebackup:runtime": "embedded-cpython-venv",
+		"primebackup:repository": "${repository_url}",
+		"primebackup:release_channel": "alpha"
+	}
+}
+
