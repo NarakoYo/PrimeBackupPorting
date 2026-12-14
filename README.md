@@ -10,11 +10,11 @@
 
 - **Prime Backup 备份插件（源头仓库）**：<https://github.com/TISUnion/PrimeBackup>
 - **MCDReforged（MCDR，前置运行框架）**：<https://github.com/MCDReforged/MCDReforged>
-- **本移植项目仓库**：<https://github.com/NarakoYo/PrimeBackupPorting>
+- **本移植项目仓库（公开开源）**：<https://github.com/NarakoYo/PrimeBackupPorting>
 
 PrimeBackup Porting 是面向 Fabric 26.2 至 26.x 的社区移植与管理壳，不是上游作者的官方发行版，与上游作者不存在隶属、授权代理或商业担保关系。若上游作者或任何权利方认为本项目内容侵犯其权利，请通过本仓库 Issues 联系维护者，确认后会立即删除相关代码、构建产物或发布内容。
 
-项目及组合发行版使用 `LGPL-3.0-only`。上游源码快照、提交固定信息和许可证保存在 `vendor/`：
+项目及组合发行版与上游协议一致，使用 `LGPL-3.0-only`。根目录 `LICENSE` 与 MCDReforged、Prime Backup 上游许可证保持一致。上游源码快照、提交固定信息和许可证保存在 `vendor/`：
 
 - `vendor/MCDReforged`：MCDReforged 2.16.3，提交 `8522e1f8897602eddd9e782506b46ba350eaee81`
 - `vendor/PrimeBackup`：Prime Backup 1.15.0，提交 `77d32a17143268a44e0b348c74241f084bb61513`
@@ -105,12 +105,12 @@ build/agent/primebackup-agent.jar
 
 Windows 快速启动文件位于服务器根目录的 `启动PrimeBackup.bat` 或 `Start-PrimeBackup.bat`；Linux/macOS 使用 `Start-PrimeBackup.sh`。这些文件由管理器在运行期动态生成，不包含源码仓库中的固定绝对路径。
 
-## 私有仓库与更新检查
+## 公开开源仓库与更新检查
 
-当前上传仓库默认设为私有。Web 设置页提供“项目仓库与 GitHub 更新”，通过 GitHub Releases 检查新版本。
+本仓库已公开开源。Web 设置页提供“项目仓库与 GitHub 更新”，直接通过 GitHub 公开 Releases 接口检查新版本，普通用户无需配置令牌。
 
 - 公开仓库可直接检查。
-- 私有仓库需要在运行 Manager 的环境中设置只读 GitHub Token：
+- 如果后续将仓库或 fork 设为私有，才需要在运行 Manager 的环境中设置只读 GitHub Token：
 
 ```powershell
 $env:GITHUB_TOKEN = "你的只读令牌"
@@ -136,4 +136,4 @@ node --check src/agent/resources/ui/app.js
 
 ## 许可证
 
-PrimeBackupPorting 采用 `LGPL-3.0-only`。上游 MCDReforged 与 Prime Backup 同样以 LGPL-3.0-only 发布，其完整许可证与源码快照保存在 `vendor/`。继续分发本项目或其组合发行版时，请保留上游版权、许可证和对应源码获取说明。
+PrimeBackupPorting 采用与上游一致的 `LGPL-3.0-only`。上游 MCDReforged 与 Prime Backup 同样以 LGPL-3.0-only 发布，根目录 `LICENSE` 与上游许可证文件一致，完整许可证与源码快照保存在 `vendor/`。继续分发本项目或其组合发行版时，请保留上游版权、许可证和对应源码获取说明。
