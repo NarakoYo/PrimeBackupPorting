@@ -29,6 +29,21 @@ class ManagerConfigTest {
 	}
 
 	@Test
+	void consumesOneShotFabricBootstrapProtection() throws Exception {
+		Path file = tempDirectory.resolve("manager.properties");
+		Files.writeString(file, "mode=MANAGED\nbootstrapMode=ATTACHED_FROM_FABRIC\n");
+
+		ManagerConfig first = ManagerConfig.load(file);
+		assertTrue(first.attachedBootstrap());
+		assertFalse(first.usesManagedRuntime());
+		assertFalse(Files.readString(file).contains("bootstrapMode"));
+
+		ManagerConfig second = ManagerConfig.load(file);
+		assertFalse(second.attachedBootstrap());
+		assertTrue(second.usesManagedRuntime());
+	}
+
+	@Test
 	void persistsEulaAndRuntimeChanges() throws Exception {
 		Path file = tempDirectory.resolve("manager.properties");
 		ManagerConfig config = ManagerConfig.load(file);

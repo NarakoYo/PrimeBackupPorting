@@ -106,6 +106,9 @@
 							<button class="service-menu-item danger" id="service-toggle-mcdr" type="button" role="menuitem">
 								<i data-lucide="power"></i><span id="service-toggle-mcdr-label">关闭 MCDR 与 Minecraft</span>
 							</button>
+							<button class="service-menu-item danger" id="shutdown-manager" type="button" role="menuitem">
+								<i data-lucide="power-off"></i><span>关闭管理服务</span>
+							</button>
 						</div>
 					</div>
 				</div>
@@ -127,6 +130,13 @@
 						<i data-lucide="package-check"></i>停止服务并应用更新
 					</button>
 					<a class="button secondary hidden" id="pending-update-release-link" href="#" target="_blank" rel="noreferrer">发布说明</a>
+				</div>
+			</div>
+			<div class="bootstrap-mode-banner hidden" id="bootstrap-mode-banner" role="status">
+				<i data-lucide="shield-alert"></i>
+				<div class="bootstrap-mode-copy">
+					<strong>首次接入保护模式</strong>
+					<span>检测到 Minecraft 已由原启动方式运行，本次 Manager 自动采用旁挂模式，不会启动第二个 Minecraft。请先停止当前 Minecraft，再点击“关闭管理服务”，最后运行 PrimeBackup 启动脚本切换为 MCDR 托管模式。</span>
 				</div>
 			</div>
 			<div id="notice" class="notice hidden" role="status"></div>
@@ -673,6 +683,15 @@
 					</div>
 					<button class="button secondary" id="accept-eula">确认已接受 EULA</button>
 				</section>
+				<section class="panel eula-panel">
+					<div>
+						<h2>管理服务生命周期</h2>
+						<p>安全停止 Minecraft 与 MCDR，并关闭独立网页管理服务。</p>
+					</div>
+					<button class="button danger" id="shutdown-manager-settings" type="button">
+						<i data-lucide="power-off"></i>关闭管理服务
+					</button>
+				</section>
 				<section class="panel update-panel" id="update-panel">
 					<div class="panel-head auth-panel-head">
 						<div>
@@ -796,6 +815,14 @@
 				</section>
 			</section>
 		</main>
+	</div>
+
+	<div class="manager-shutdown-overlay hidden" id="manager-shutdown-overlay" role="alert">
+		<div class="manager-shutdown-card">
+			<i data-lucide="power-off"></i>
+			<h2 id="manager-shutdown-title">正在关闭管理服务</h2>
+			<p id="manager-shutdown-text">正在安全停止 Minecraft 与 MCDR，请稍候...</p>
+		</div>
 	</div>
 
 	<dialog id="guide-dialog" class="guide-dialog">
@@ -1085,6 +1112,8 @@
 							<div><strong>端口</strong><span>端口冲突不会自动改写配置。设置页会动态显示当前实例的真实配置文件路径；Bridge 与 Minecraft 端口可在设置页修改，Minecraft 需先离线，原配置会先备份。</span></div>
 							<div><strong>保存</strong><span>重要设置保存前会先校验合法性与冲突并弹出二次确认；保存成功后会显示结果和生效条件。页面中的目录、配置、公钥等路径全部从当前实例动态获取。</span></div>
 							<div><strong>启动脚本</strong><span>首次初始化只在 <code>config.yml</code> 不存在时尝试读取原启动脚本中的 Java 参数；脚本本身不会被直接执行。已有 MCDR 配置始终保留，不会静默覆盖。</span></div>
+							<div><strong>首次接入</strong><span>如果先通过原方式启动 Minecraft，模组会让本次 Manager 进入旁挂保护模式，只启动 Bridge 和后台，不启动第二个 Minecraft。停止原服务端并关闭管理服务后，运行启动脚本即可切换为 MCDR 托管。</span></div>
+							<div><strong>单实例</strong><span>启动脚本带操作系统级互斥锁和健康检查，重复快速运行只会打开管理窗口，不会创建多个 Manager 或 Java 进程。顶栏菜单和设置页可关闭管理服务，关闭前会先安全停止 Minecraft 与 MCDR。</span></div>
 							<div><strong>消息</strong><span>消息中心将启动发现、服务启停、配置、安全与备份事件持久化保存，最多保留 500 条；点击消息可查看完整正文和动态参数详情。</span></div>
 							<div><strong>下游仓库</strong><span>PrimeBackup Porting 仓库：<a href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">__PRIME_BACKUP_REPOSITORY_URL__</a>。当前版本 <code>v__PRIME_BACKUP_VERSION__</code>，可在设置页检查 GitHub 更新。如上游权利方认为本移植涉及侵权，请联系后立即删除相关发布内容。</span></div>
 							<div><strong>上游来源</strong><span>备份插件：<a href="https://github.com/TISUnion/PrimeBackup" target="_blank" rel="noreferrer">TISUnion/PrimeBackup</a>；MCDR：<a href="https://github.com/MCDReforged/MCDReforged" target="_blank" rel="noreferrer">MCDReforged/MCDReforged</a>。两者均按 LGPL-3.0-only 保留许可证与源码快照。</span></div>

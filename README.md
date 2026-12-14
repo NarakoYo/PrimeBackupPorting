@@ -4,7 +4,7 @@
 
 <a id="zh-cn"></a>
 
-> **当前版本：`0.8.2-alpha`（ALPHA 测试版）**
+> **当前版本：`0.8.3-alpha`（ALPHA 测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
 
@@ -60,7 +60,7 @@ tests                       Python Bridge 测试
 产物：
 
 ```text
-build/libs/primebackup-server-porting-0.8.2-alpha.jar
+build/libs/primebackup-server-porting-0.8.3-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -93,6 +93,14 @@ build/agent/primebackup-agent.jar
 5. 初始化完成后按需在设置页创建远程管理账号，外部登录默认关闭。
 
 Windows 快速启动文件位于服务器根目录的 `启动PrimeBackup.bat` 或 `Start-PrimeBackup.bat`；Linux/macOS 使用 `Start-PrimeBackup.sh`。这些文件由管理器在运行期动态生成，不包含源码仓库中的固定绝对路径。
+
+## 首次接入与单实例流程
+
+- 如果先按原方式启动 Minecraft，服务器会先加载 Fabric 模组。模组发现 Manager 未运行后，会写入一次性的首次接入保护标记 `bootstrapMode=ATTACHED_FROM_FABRIC` 再启动 Manager。
+- 本次 Manager 只运行旁挂 Bridge 并管理后台，不会启动 MCDR 或第二个 Minecraft；页面会显示“首次接入保护模式”并禁用重复启动按钮。Manager 读取该标记后会自动从配置文件清除，不会永久改变用户设置。
+- 要切换到 MCDR 托管：先停止原 Minecraft，在网页点击“关闭管理服务”，然后运行 `启动PrimeBackup.bat` 或 `Start-PrimeBackup.ps1`。启动脚本会启动 Manager，Manager 再启动 MCDR，由 MCDR 启动唯一一个 Minecraft。
+- 多次快速运行启动脚本时，Windows 使用命名 Mutex、Linux/macOS 使用锁目录和 PID 检测；如果 Manager 已启动或正在启动，只会打开管理页面，不会创建多个 Manager 或 Java 服务进程。
+- 网页顶栏服务菜单和设置页都提供“关闭管理服务”，会先安全停止 Minecraft 与 MCDR，再退出独立管理服务并提示网页可关闭。
 
 ## 公开开源仓库与更新检查
 
@@ -130,7 +138,7 @@ PrimeBackupPorting 采用与上游一致的 `LGPL-3.0-only`。上游 MCDReforged
 
 [简体中文](#zh-cn)
 
-> **Current version: `0.8.2-alpha` (ALPHA)**
+> **Current version: `0.8.3-alpha` (ALPHA)**
 >
 > This is an early test release. Interfaces, pages, and data organization may still change. Back up your worlds and configuration before upgrading or testing.
 
@@ -186,7 +194,7 @@ Requirements: Java 25+, Gradle Wrapper, and network access on the first build to
 Outputs:
 
 ```text
-build/libs/primebackup-server-porting-0.8.2-alpha.jar
+build/libs/primebackup-server-porting-0.8.3-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -219,6 +227,14 @@ Rebuild only the embedded CPython venv runtime:
 5. After setup, create remote management accounts in Settings if needed; external login is disabled by default.
 
 On Windows, use `启动PrimeBackup.bat` or `Start-PrimeBackup.bat` in the server root. On Linux/macOS, use `Start-PrimeBackup.sh`. These files are generated dynamically by the Manager and contain no hard-coded absolute paths from the source repository.
+
+## First-Run Protection and Single Instance
+
+- If Minecraft is started through its original launch method first, the Fabric mod loads before the Manager exists. The mod writes a one-shot `bootstrapMode=ATTACHED_FROM_FABRIC` marker and then starts the Manager.
+- For that first Manager session, only the attached Bridge and web console run. MCDR and a second Minecraft instance are not started, and the web UI shows the first-run protection banner with duplicate-start controls disabled. The Manager consumes and removes the marker on load, so the persistent mode setting remains unchanged.
+- To switch to MCDR-managed mode, stop the original Minecraft server, click "Shutdown Manager Service" in the web UI, then run `启动PrimeBackup.bat` or `Start-PrimeBackup.ps1`. The launcher starts the Manager first; the Manager starts MCDR, and MCDR starts the single Minecraft server.
+- Repeated quick-launch invocations are serialized with an OS-level lock (a named Mutex on Windows, a lock directory and PID check on Linux/macOS) plus health checks. If the Manager is already running or starting, the launcher only opens the web console and never creates duplicate Manager or Java processes.
+- Both the top-bar service menu and Settings provide "Shutdown Manager Service", which safely stops Minecraft and MCDR before exiting the independent Manager and telling the browser it can be closed.
 
 ## Public Repository and Updates
 

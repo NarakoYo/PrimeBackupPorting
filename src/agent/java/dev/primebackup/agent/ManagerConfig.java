@@ -29,6 +29,7 @@ final class ManagerConfig {
 	private int bridgePort;
 	private String bridgeToken;
 	private RunMode mode;
+	private String bootstrapMode;
 	private RuntimeBackend runtimeBackend;
 	private Path workspaceDirectory;
 	private Path serverDirectory;
@@ -70,6 +71,7 @@ final class ManagerConfig {
 		config.bridgePort = integer(properties, "bridgePort", 25581, 1, 65535);
 		config.bridgeToken = properties.getProperty("bridgeToken", randomToken());
 		config.mode = RunMode.parse(properties.getProperty("mode", "MANAGED"));
+		config.bootstrapMode = properties.getProperty("bootstrapMode", "").trim();
 		config.runtimeBackend = RuntimeBackend.parse(properties.getProperty("runtimeBackend", "BUNDLED_CPYTHON"));
 		config.workspaceDirectory = path(properties.getProperty("workspaceDirectory"), home.resolve("workspace"));
 		config.serverDirectory = path(properties.getProperty("serverDirectory"), discoverServerDirectory(home));
@@ -137,6 +139,14 @@ final class ManagerConfig {
 
 	RunMode mode() {
 		return mode;
+	}
+
+	boolean attachedBootstrap() {
+		return "ATTACHED_FROM_FABRIC".equalsIgnoreCase(bootstrapMode);
+	}
+
+	boolean usesManagedRuntime() {
+		return mode == RunMode.MANAGED && !attachedBootstrap();
 	}
 
 	RuntimeBackend runtimeBackend() {

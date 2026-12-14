@@ -178,6 +178,21 @@ final class ManagerHttpApi implements AutoCloseable {
 		String method = exchange.getRequestMethod();
 		switch (path) {
 			case "/api/v1/status" -> get(exchange, method, () -> service.status());
+			case "/api/v1/manager/shutdown" -> {
+				if (!requirePost(exchange, method)) {
+					return;
+				}
+				Map<String, Object> body = readBody(exchange);
+				if (!"shutdown".equals(String.valueOf(body.getOrDefault("confirm", "")))) {
+					sendJson(exchange, 400, Map.of(
+							"error", "confirmation_required",
+							"message", "关闭管理服务需要明确确认"
+					));
+					return;
+				}
+				Map<String, Object> result = service.shutdownManager();
+				sendJson(exchange, result.containsKey("error") ? 409 : 202, result);
+			}
 			case "/api/v1/update" -> get(exchange, method, () -> service.updateStatus());
 			case "/api/v1/update/check" -> {
 				if (!requirePost(exchange, method)) {
@@ -383,6 +398,13 @@ final class ManagerHttpApi implements AutoCloseable {
 				if (!requirePost(exchange, method)) {
 					return;
 				}
+				if (service.config().attachedBootstrap()) {
+					sendJson(exchange, 409, Map.of(
+							"error", "attached_bootstrap",
+							"message", "首次接入保护模式下不会启动第二个 Minecraft，请先停止当前服务端再切换到托管启动"
+					));
+					return;
+				}
 				service.process().start();
 				sendJson(exchange, 202, Map.of("accepted", true));
 			}
@@ -390,11 +412,25 @@ final class ManagerHttpApi implements AutoCloseable {
 				if (!requirePost(exchange, method)) {
 					return;
 				}
+				if (service.config().attachedBootstrap()) {
+					sendJson(exchange, 409, Map.of(
+							"error", "attached_bootstrap",
+							"message", "首次接入保护模式不会从后台停止外部 Minecraft，请先在服务端控制台停止 Minecraft"
+					));
+					return;
+				}
 				service.process().stop();
 				sendJson(exchange, 202, Map.of("accepted", true));
 			}
 			case "/api/v1/server/restart" -> {
 				if (!requirePost(exchange, method)) {
+					return;
+				}
+				if (service.config().attachedBootstrap()) {
+					sendJson(exchange, 409, Map.of(
+							"error", "attached_bootstrap",
+							"message", "首次接入保护模式下请使用原启动方式重启 Minecraft"
+					));
 					return;
 				}
 				service.process().restart();
@@ -409,6 +445,15 @@ final class ManagerHttpApi implements AutoCloseable {
 				).trim();
 				boolean mcdrOnline = service.process().state() == ProcessSupervisor.State.RUNNING;
 				boolean minecraftActive = service.isMinecraftActive();
+				if (service.config().attachedBootstrap()) {
+					sendJson(exchange, 409, Map.of(
+							"error", "attached_bootstrap",
+							"message",
+							"当前是首次接入保护模式，不能通过网页启动第二个 Minecraft。"
+									+ "请先停止当前 Minecraft，再关闭管理服务并运行 PrimeBackup 启动脚本切换到 MCDR 托管模式"
+					));
+					return;
+				}
 				switch (action) {
 					case "start_all", "start_mcdr" -> service.process().start();
 					case "stop_all", "stop_mcdr" -> service.process().stopAll();

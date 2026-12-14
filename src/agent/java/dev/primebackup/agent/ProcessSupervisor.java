@@ -217,7 +217,7 @@ final class ProcessSupervisor implements AutoCloseable {
 		if (!beginOperation("restart")) return;
 		lifecycleExecutor.submit(() -> {
 			try {
-				if (config.mode() == RunMode.MANAGED && process != null && process.isAlive()) {
+				if (config.usesManagedRuntime() && process != null && process.isAlive()) {
 					stopNow(60);
 					if (minecraftActiveProbe != null && minecraftActiveProbe.getAsBoolean()) {
 						log("[manager] Minecraft did not stop; restart aborted without forcing a second process");
@@ -298,21 +298,21 @@ final class ProcessSupervisor implements AutoCloseable {
 			lastError = null;
 			log("[manager] preparing runtime and upstream sources");
 			runtime.prepare();
-			if (config.mode() == RunMode.MANAGED && process != null && process.isAlive()) {
+			if (config.usesManagedRuntime() && process != null && process.isAlive()) {
 				command("!!MCDR server start");
 				state = State.RUNNING;
 				log("[manager] requested MCDR-managed server start");
 				return;
 			}
 			runtime.assertBridgePortAvailable();
-			if (config.mode() == RunMode.MANAGED) {
+			if (config.usesManagedRuntime()) {
 				runtime.assertMinecraftPortAvailable();
 			}
 			state = State.STARTING;
-			if (config.mode() == RunMode.MANAGED && config.serverJar() == null) {
+			if (config.usesManagedRuntime() && config.serverJar() == null) {
 				throw new IOException("No Fabric server launcher JAR was detected in " + config.serverDirectory());
 			}
-			List<String> command = config.mode() == RunMode.MANAGED ? managedCommand() : attachedBridgeCommand();
+			List<String> command = config.usesManagedRuntime() ? managedCommand() : attachedBridgeCommand();
 			ProcessBuilder builder = new ProcessBuilder(command);
 			builder.directory(runtime.mcdrDirectory().toFile());
 			builder.environment().putAll(runtime.pythonEnvironment());
@@ -340,7 +340,7 @@ final class ProcessSupervisor implements AutoCloseable {
 			state = State.STOPPED;
 			return;
 		}
-		if (config.mode() == RunMode.MANAGED) {
+		if (config.usesManagedRuntime()) {
 			try {
 				command("!!MCDR server stop");
 				log("[manager] requested MCDR-managed server stop; MCDR remains online");
@@ -392,14 +392,11 @@ final class ProcessSupervisor implements AutoCloseable {
 		state = State.STOPPING;
 		eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPING\"}");
 		try {
-			if (!current.waitFor(timeoutSeconds, java.util.concurrent.TimeUnit.SECONDS)) {
-				log("[manager] graceful stop timed out; terminating process tree");
-				current.descendants().forEach(ProcessHandle::destroy);
-				current.destroy();
-				if (!current.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
-					current.descendants().forEach(ProcessHandle::destroyForcibly);
-					current.destroyForcibly();
-				}
+			log("[manager] stopping standalone bridge process");
+			current.destroy();
+			if (!current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+				current.descendants().forEach(ProcessHandle::destroyForcibly);
+				current.destroyForcibly();
 			}
 		} catch (Exception e) {
 			lastError = rootMessage(e);
@@ -421,7 +418,7 @@ final class ProcessSupervisor implements AutoCloseable {
 			state = State.STOPPED;
 			return;
 		}
-		if (config.mode() == RunMode.MANAGED) {
+		if (config.usesManagedRuntime()) {
 			try {
 				command("!!MCDR server stop_exit");
 				log("[manager] requested Minecraft stop and MCDR exit");
@@ -436,11 +433,19 @@ final class ProcessSupervisor implements AutoCloseable {
 		state = State.STOPPING;
 		eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPING\"}");
 		try {
-			long deadlineNanos = System.nanoTime()
-					+ java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSeconds);
-			long nextRetryNanos = System.nanoTime()
-					+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
-			if (config.mode() == RunMode.MANAGED) {
+			if (!config.usesManagedRuntime()) {
+				log("[manager] stopping standalone bridge process");
+				current.destroy();
+				if (!current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS)) {
+					current.descendants().forEach(ProcessHandle::destroyForcibly);
+					current.destroyForcibly();
+					current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+				}
+			} else {
+				long deadlineNanos = System.nanoTime()
+						+ java.util.concurrent.TimeUnit.SECONDS.toNanos(timeoutSeconds);
+				long nextRetryNanos = System.nanoTime()
+						+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
 				while (current.isAlive() && System.nanoTime() < deadlineNanos) {
 					try {
 						if (current.waitFor(
@@ -471,19 +476,19 @@ final class ProcessSupervisor implements AutoCloseable {
 								+ java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
 					}
 				}
-			}
-			if (current.isAlive()) {
-				long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
-				current.waitFor(remainingNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
-			}
-			if (current.isAlive()) {
-				log("[manager] full stop timed out; terminating MCDR process tree");
-				current.descendants().forEach(ProcessHandle::destroy);
-				current.destroy();
-				if (!current.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
-					current.descendants().forEach(ProcessHandle::destroyForcibly);
-					current.destroyForcibly();
-					current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+				if (current.isAlive()) {
+					long remainingNanos = Math.max(0L, deadlineNanos - System.nanoTime());
+					current.waitFor(remainingNanos, java.util.concurrent.TimeUnit.NANOSECONDS);
+				}
+				if (current.isAlive()) {
+					log("[manager] full stop timed out; terminating MCDR process tree");
+					current.descendants().forEach(ProcessHandle::destroy);
+					current.destroy();
+					if (!current.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)) {
+						current.descendants().forEach(ProcessHandle::destroyForcibly);
+						current.destroyForcibly();
+						current.waitFor(5, java.util.concurrent.TimeUnit.SECONDS);
+					}
 				}
 			}
 		} catch (InterruptedException e) {
@@ -626,7 +631,7 @@ final class ProcessSupervisor implements AutoCloseable {
 	public void close() {
 		Process current = process;
 		if (current != null && current.isAlive()) {
-			if (config.mode() == RunMode.MANAGED) {
+			if (config.usesManagedRuntime()) {
 				try {
 					command("!!MCDR server stop");
 				} catch (IOException ignored) {

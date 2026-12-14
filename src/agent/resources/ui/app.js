@@ -134,6 +134,7 @@ let messageState = {
 };
 let managerConnectionLost = false;
 let pageReloading = false;
+let managerShutdownRequested = false;
 
 function formatBytes(value) {
 	const bytes = Number(value || 0);
@@ -436,8 +437,11 @@ async function loadStatus() {
 		$("#bridge-label").textContent = bridgeOnline ? "隔离服务已连接" : "隔离服务未就绪";
 		$("#instance-label").textContent = `${status.config.instanceName || "Minecraft Server"} · Fabric 26.3`;
 		$("#metric-server").textContent = minecraftStarting ? "启动中" : minecraftOnline ? "运行中" : "已停止";
-		$("#metric-mode").textContent =
-			`${status.config.mode === "MANAGED" ? "MCDR 托管模式" : "旁挂模式"} · MCDR ${mcdrOnline ? "运行中" : "已停止"}`;
+		const attachedBootstrap = Boolean(status.attachedBootstrap);
+		$("#bootstrap-mode-banner")?.classList.toggle("hidden", !attachedBootstrap);
+		$("#metric-mode").textContent = attachedBootstrap
+			? "首次接入保护 · 旁挂模式（不会重复启动 Minecraft）"
+			: `${status.config.mode === "MANAGED" ? "MCDR 托管模式" : "旁挂模式"} · MCDR ${mcdrOnline ? "运行中" : "已停止"}`;
 		$("#metric-runtime").textContent = backendLabel(status.config.runtimeBackend);
 		$("#metric-python").textContent = status.runtime.pythonCommand || "运行时未安装";
 		$("#detail-url").textContent = status.config.publicUrl || location.origin;
@@ -466,10 +470,18 @@ async function loadStatus() {
 	} catch (error) {
 		managerConnectionLost = true;
 		$("#bridge-dot").className = "status-dot offline";
-		$("#bridge-label").textContent = "管理服务连接失败";
-		if (error.message !== lastStatusError) {
-			notify(error.message, true);
-			lastStatusError = error.message;
+		if (managerShutdownRequested) {
+			$("#bridge-label").textContent = "管理服务已关闭";
+			showManagerShutdownOverlay(
+				"管理服务已关闭",
+				"Minecraft、MCDR 与管理后台均已停止，可以安全关闭此页面。",
+			);
+		} else {
+			$("#bridge-label").textContent = "管理服务连接失败";
+			if (error.message !== lastStatusError) {
+				notify(error.message, true);
+				lastStatusError = error.message;
+			}
 		}
 	} finally {
 		statusLoading = false;
@@ -483,6 +495,7 @@ function updateServiceControls(currentStatus = status) {
 	const minecraftActive = Boolean(currentStatus?.minecraftActive ?? (minecraftOnline || minecraftStarting));
 	const lifecyclePending = Boolean(currentStatus?.process?.lifecyclePending);
 	const pendingOperation = String(currentStatus?.process?.pendingOperation || "");
+	const attachedBootstrap = Boolean(currentStatus?.attachedBootstrap);
 	const toggle = $("#service-toggle");
 	const restart = $("#service-restart");
 	if (!toggle || !restart) return;
@@ -490,9 +503,14 @@ function updateServiceControls(currentStatus = status) {
 	let label;
 	let icon;
 	let buttonClass;
-	let action = "toggle_all";
+	let action = attachedBootstrap ? "" : "toggle_all";
 	let title;
-	if (lifecyclePending) {
+	if (attachedBootstrap) {
+		label = "旁挂保护中";
+		icon = "shield-alert";
+		buttonClass = "button secondary";
+		title = "首次接入保护模式：请先停止当前 Minecraft，关闭管理服务后运行 PrimeBackup 启动脚本切换为 MCDR 托管";
+	} else if (lifecyclePending) {
 		const pendingLabels = {
 			start: "正在启动",
 			stop: "正在停止 Minecraft",
@@ -515,35 +533,35 @@ function updateServiceControls(currentStatus = status) {
 		buttonClass = "button primary";
 		title = "一键启动 MCDR 与 Minecraft";
 	}
-	const renderKey = `${lifecyclePending}:${pendingOperation}:${mcdrOnline}:${minecraftActive}:${minecraftStarting}`;
+	const renderKey = `${attachedBootstrap}:${lifecyclePending}:${pendingOperation}:${mcdrOnline}:${minecraftActive}:${minecraftStarting}`;
 	const stateChanged = toggle.dataset.renderKey !== renderKey;
 	toggle.dataset.action = action;
 	toggle.className = buttonClass;
-	toggle.disabled = lifecyclePending;
+	toggle.disabled = lifecyclePending || attachedBootstrap;
 	toggle.title = title;
 	if (stateChanged) {
 		toggle.dataset.renderKey = renderKey;
 		toggle.innerHTML = `<i data-lucide="${icon}"></i><span id="service-toggle-label">${label}</span>`;
 	}
 
-	restart.disabled = lifecyclePending || (!mcdrOnline && !minecraftActive);
+	restart.disabled = lifecyclePending || attachedBootstrap || (!mcdrOnline && !minecraftActive);
 	restart.title = "一键重启 MCDR 与 Minecraft";
 
 	const toggleMinecraft = $("#service-toggle-minecraft");
 	const restartMinecraft = $("#service-restart-minecraft");
 	const toggleMcdr = $("#service-toggle-mcdr");
 	if (toggleMinecraft) {
-		toggleMinecraft.disabled = lifecyclePending || !mcdrOnline;
+		toggleMinecraft.disabled = lifecyclePending || attachedBootstrap || !mcdrOnline;
 		toggleMinecraft.dataset.action = "toggle_minecraft";
 		$("#service-toggle-minecraft-label").textContent = !mcdrOnline
 			? "先启动 MCDR"
 			: minecraftActive ? "仅停止 Minecraft" : "仅启动 Minecraft";
 	}
 	if (restartMinecraft) {
-		restartMinecraft.disabled = lifecyclePending || !mcdrOnline;
+		restartMinecraft.disabled = lifecyclePending || attachedBootstrap || !mcdrOnline;
 	}
 	if (toggleMcdr) {
-		toggleMcdr.disabled = lifecyclePending;
+		toggleMcdr.disabled = lifecyclePending || attachedBootstrap;
 		toggleMcdr.dataset.action = mcdrOnline ? "stop_mcdr" : "start_mcdr";
 		$("#service-toggle-mcdr-label").textContent = mcdrOnline
 			? "关闭 MCDR 与 Minecraft"
@@ -2186,6 +2204,11 @@ function openFirstRunGuide() {
 }
 
 document.addEventListener("click", async (event) => {
+	const shutdownAction = event.target.closest("#shutdown-manager, #shutdown-manager-settings");
+	if (shutdownAction) {
+		await shutdownManagerService();
+		return;
+	}
 	const applyUpdateAction = event.target.closest("#apply-pending-update, .apply-update-action");
 	if (applyUpdateAction) {
 		await applyPendingUpdate();
@@ -2374,6 +2397,46 @@ $("#confirm-restore").addEventListener("click", async (event) => {
 		notify(error.message, true);
 	}
 });
+
+function showManagerShutdownOverlay(title, text) {
+	const overlay = $("#manager-shutdown-overlay");
+	if (!overlay) return;
+	$("#manager-shutdown-title").textContent = title;
+	$("#manager-shutdown-text").textContent = text;
+	overlay.classList.remove("hidden");
+	renderIcons();
+}
+
+function hideManagerShutdownOverlay() {
+	$("#manager-shutdown-overlay")?.classList.add("hidden");
+}
+
+async function shutdownManagerService() {
+	if (!confirm(
+		"将先安全停止 Minecraft 与 MCDR，然后关闭 PrimeBackup 管理服务，网页将无法继续使用。确认关闭？",
+	)) {
+		return;
+	}
+	closeServiceMenu();
+	managerShutdownRequested = true;
+	showManagerShutdownOverlay(
+		"正在关闭管理服务",
+		status?.attachedBootstrap
+			? "正在关闭旁挂 Bridge 与管理服务，请稍候..."
+			: "正在安全停止 Minecraft 与 MCDR，请稍候...",
+	);
+	try {
+		const result = await post("/api/v1/manager/shutdown", { confirm: "shutdown" });
+		showManagerShutdownOverlay(
+			"管理服务正在关闭",
+			result.message || "请稍候，网页连接即将断开。",
+		);
+	} catch (error) {
+		managerShutdownRequested = false;
+		hideManagerShutdownOverlay();
+		notify(error.message, true);
+	}
+}
 
 function closeServiceMenu() {
 	const menu = $("#service-menu");

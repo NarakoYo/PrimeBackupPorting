@@ -33,6 +33,7 @@ final class ManagerService implements AutoCloseable {
 	private volatile String lastAttachedResult;
 	private volatile String lastStartupError;
 	private volatile long lastStopMessageAt;
+	private volatile boolean shuttingDown;
 
 	ManagerService(ManagerConfig config, EventHub events) throws IOException {
 		this.config = config;
@@ -64,7 +65,7 @@ final class ManagerService implements AutoCloseable {
 				updateInstaller.markAppliedIfCurrent();
 				runtime.prepare();
 				publishStartupDiscoveryMessage();
-				if (config.mode() == RunMode.ATTACHED || config.autoStartServer()) {
+				if (!config.usesManagedRuntime() || config.autoStartServer()) {
 					process.start();
 				}
 			} catch (Exception e) {
@@ -180,11 +181,11 @@ final class ManagerService implements AutoCloseable {
 			output.put("message", "更新已暂存，请重新运行 PrimeBackup 启动脚本");
 			return output;
 		}
-		if (config.mode() == RunMode.ATTACHED && isMinecraftActive()) {
+		if (!config.usesManagedRuntime() && isMinecraftActive()) {
 			return error("server_online", "旁挂模式请先手动停止 Minecraft 后再应用更新");
 		}
 		try {
-			if (config.mode() == RunMode.MANAGED
+			if (config.usesManagedRuntime()
 					&& (process.state() != ProcessSupervisor.State.STOPPED || isMinecraftActive())) {
 				boolean stopped = process.stopAllForUpdate(60);
 				if (!stopped || isMinecraftActive()) {
@@ -204,6 +205,42 @@ final class ManagerService implements AutoCloseable {
 		} catch (Exception e) {
 			return error("apply_failed", "应用更新失败：" + rootMessage(e));
 		}
+	}
+
+	Map<String, Object> shutdownManager() {
+		synchronized (this) {
+			if (shuttingDown) {
+				Map<String, Object> output = new LinkedHashMap<>();
+				output.put("accepted", true);
+				output.put("message", "管理服务正在关闭");
+				return output;
+			}
+			if (Boolean.TRUE.equals(process.status().get("lifecyclePending"))) {
+				return error("lifecycle_busy", "另一个服务生命周期操作正在执行，请稍后再关闭管理服务");
+			}
+			shuttingDown = true;
+		}
+		Thread.ofPlatform()
+				.name("primebackup-manager-shutdown-request")
+				.daemon(true)
+				.start(() -> {
+					try {
+						if (process.state() != ProcessSupervisor.State.STOPPED) {
+							process.stopAllForUpdate(60);
+						}
+					} catch (Exception e) {
+						lastStartupError = rootMessage(e);
+					} finally {
+						markOffline();
+						ManagerMain.requestShutdown();
+					}
+				});
+		Map<String, Object> output = new LinkedHashMap<>();
+		output.put("accepted", true);
+		output.put("message", config.usesManagedRuntime()
+				? "正在安全停止 Minecraft 与 MCDR，并关闭管理服务"
+				: "正在关闭管理服务");
+		return output;
 	}
 
 	private void publishUpdateDownloadedMessage(Map<String, Object> pending) {
@@ -280,6 +317,11 @@ final class ManagerService implements AutoCloseable {
 		Map<String, Object> output = new LinkedHashMap<>();
 		output.put("version", ManagerMain.VERSION);
 		output.put("repositoryUrl", ManagerMain.GITHUB_URL);
+		output.put("effectiveMode",
+				config.attachedBootstrap()
+						? "ATTACHED_BOOTSTRAP"
+						: config.mode().name());
+		output.put("attachedBootstrap", config.attachedBootstrap());
 		output.put("config", config.json());
 		output.put("runtime", runtime.status());
 		output.put("process", process.status());
@@ -408,7 +450,7 @@ final class ManagerService implements AutoCloseable {
 				return;
 			}
 			String state = payload.has("state") ? payload.get("state").getAsString() : "";
-			boolean attached = config.mode() == RunMode.ATTACHED;
+			boolean attached = !config.usesManagedRuntime();
 			if (state.equals("RUNNING")) {
 				publishMessage(
 						"server",
@@ -540,7 +582,7 @@ final class ManagerService implements AutoCloseable {
 	}
 
 	synchronized Map<String, Object> requestBackup(String reason) throws Exception {
-		if (config.mode() == RunMode.MANAGED) {
+		if (config.usesManagedRuntime()) {
 			return bridge.post("/api/v1/backups/create", Map.of("comment", reason)).asMap();
 		}
 		if (process.state() != ProcessSupervisor.State.RUNNING) {
@@ -616,7 +658,7 @@ final class ManagerService implements AutoCloseable {
 	}
 
 	synchronized Map<String, Object> proxyBackupAction(String path, Map<String, Object> body) throws Exception {
-		if (config.mode() == RunMode.MANAGED) {
+		if (config.usesManagedRuntime()) {
 			return bridge.post(path, body).asMap();
 		}
 		if ("/api/v1/backups/create".equals(path)) {
@@ -649,7 +691,7 @@ final class ManagerService implements AutoCloseable {
 	}
 
 	private MinecraftRuntimeState minecraftRuntimeState() {
-		if (config.mode() == RunMode.MANAGED) {
+		if (config.usesManagedRuntime()) {
 			if (process.state() != ProcessSupervisor.State.RUNNING) {
 				return MinecraftRuntimeState.STOPPED;
 			}

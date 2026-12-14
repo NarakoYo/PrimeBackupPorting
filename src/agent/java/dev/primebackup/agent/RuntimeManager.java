@@ -722,6 +722,15 @@ final class RuntimeManager {
 				    Remove-Item -LiteralPath $pendingAgent -Force
 				}
 				$config = Join-Path $baseDir 'manager.properties'
+				$managerPort = 25580
+				if (Test-Path -LiteralPath $config) {
+				    $portLine = Select-String -LiteralPath $config -Pattern '^port=(\\d+)$' | Select-Object -First 1
+				    if ($portLine) { $managerPort = [int]$portLine.Matches[0].Groups[1].Value }
+				}
+				try {
+				    Invoke-WebRequest -Uri "http://127.0.0.1:$managerPort/health" -UseBasicParsing -TimeoutSec 1 | Out-Null
+				    exit 0
+				} catch { }
 				$mcdrConfig = Join-Path $baseDir 'workspace\\mcdr\\config.yml'
 				$logs = Join-Path $baseDir 'logs'
 				New-Item -ItemType Directory -Force -Path $logs | Out-Null
@@ -769,6 +778,14 @@ final class RuntimeManager {
 				    mv -f "$home/primebackup-agent.next.jar" "$agent"
 				fi
 				config="$home/manager.properties"
+				manager_port=25580
+				if [ -f "$config" ]; then
+				    port_line=$(sed -n 's/^port=\\([0-9][0-9]*\\)$/\\1/p' "$config" | head -n 1)
+				    if [ -n "$port_line" ]; then manager_port="$port_line"; fi
+				fi
+				if command -v curl >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:$manager_port/health" >/dev/null 2>&1; then
+				    exit 0
+				fi
 				mcdr_config="$home/workspace/mcdr/config.yml"
 				java_path=""
 				if [ -f "$mcdr_config" ]; then
@@ -821,6 +838,19 @@ final class RuntimeManager {
 				+ "function Test-PrimeBackupHealth {\n"
 				+ "    try { Invoke-WebRequest -Uri \"http://127.0.0.1:$port/health\" -UseBasicParsing -TimeoutSec 1 | Out-Null; return $true } catch { return $false }\n"
 				+ "}\n"
+				+ "$mutexFactory = [Security.Cryptography.SHA256]::Create()\n"
+				+ "$mutexHash = [BitConverter]::ToString($mutexFactory.ComputeHash([Text.Encoding]::UTF8.GetBytes($root.ToLowerInvariant()))).Replace('-', '').Substring(0, 24)\n"
+				+ "$mutexFactory.Dispose()\n"
+				+ "$launchMutex = New-Object -TypeName System.Threading.Mutex -ArgumentList $false, (\"Local\\PrimeBackupPorting-$mutexHash\")\n"
+				+ "$ownsLaunchMutex = $false\n"
+				+ "try { $ownsLaunchMutex = $launchMutex.WaitOne(0, $false) } catch [System.Threading.AbandonedMutexException] { $ownsLaunchMutex = $true }\n"
+				+ "if (-not $ownsLaunchMutex) {\n"
+				+ "    for ($i = 0; $i -lt 240; $i++) { if (Test-PrimeBackupHealth) { break }; Start-Sleep -Milliseconds 500 }\n"
+				+ "    if (Test-PrimeBackupHealth) { try { Start-Process \"http://127.0.0.1:$port/#console\" } catch { } }\n"
+				+ "    $launchMutex.Dispose()\n"
+				+ "    exit 0\n"
+				+ "}\n"
+				+ "try {\n"
 				+ "if (-not (Test-PrimeBackupHealth)) {\n"
 				+ "    try {\n"
 				+ "        $start = Start-Process powershell.exe -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $launcherArg) -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $launcherOut -RedirectStandardError $launcherErr\n"
@@ -871,6 +901,10 @@ final class RuntimeManager {
 				+ "    Set-Content -LiteralPath $errorFile -Value @('PrimeBackup manager started, but MCDR/Minecraft did not become ready within 120 seconds.', $state) -Encoding utf8\n"
 				+ "    Start-Process notepad.exe -ArgumentList $errorFile\n"
 				+ "    exit 1\n"
+				+ "}\n"
+				+ "} finally {\n"
+				+ "    try { $launchMutex.ReleaseMutex() } catch { }\n"
+				+ "    $launchMutex.Dispose()\n"
 				+ "}\n";
 		String quickSh = """
 				#!/usr/bin/env sh
@@ -887,6 +921,28 @@ final class RuntimeManager {
 				healthy() {
 				    command -v curl >/dev/null 2>&1 && curl -fsS "http://127.0.0.1:$port/health" >/dev/null 2>&1
 				}
+				lock_dir="$root/.primebackup-launch.lock"
+				if ! mkdir "$lock_dir" 2>/dev/null; then
+				    lock_pid=$(cat "$lock_dir/pid" 2>/dev/null || true)
+				    if [ -n "$lock_pid" ] && ! kill -0 "$lock_pid" 2>/dev/null; then
+				        rm -f "$lock_dir/pid"
+				        rmdir "$lock_dir" 2>/dev/null || true
+				    fi
+				fi
+				if ! mkdir "$lock_dir" 2>/dev/null; then
+				    for i in $(seq 1 240); do
+				        if healthy; then break; fi
+				        sleep 0.5
+				    done
+				    if healthy; then
+				        if command -v xdg-open >/dev/null 2>&1; then xdg-open "http://127.0.0.1:$port/#console" >/dev/null 2>&1 || true
+				        elif command -v open >/dev/null 2>&1; then open "http://127.0.0.1:$port/#console" >/dev/null 2>&1 || true
+				        fi
+				    fi
+				    exit 0
+				fi
+				printf '%s\n' "$$" > "$lock_dir/pid"
+				trap 'rm -f "$lock_dir/pid"; rmdir "$lock_dir" 2>/dev/null || true' EXIT HUP INT TERM
 				if ! healthy; then
 				    nohup "$launcher" > "$root/manager-console.log" 2>&1 &
 				fi

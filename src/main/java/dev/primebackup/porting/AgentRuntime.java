@@ -91,7 +91,7 @@ final class AgentRuntime {
 		}
 		ensureAgent();
 		heartbeat(server);
-		if (isAttachedMode() && System.currentTimeMillis() - lastControlRequest > 900) {
+		if (agentReady && System.currentTimeMillis() - lastControlRequest > 900) {
 			lastControlRequest = System.currentTimeMillis();
 			pollControl(server);
 		}
@@ -184,6 +184,7 @@ final class AgentRuntime {
 					agentReady = true;
 					return;
 				}
+				markFabricBootstrap(config);
 				Path jar = extractAgentJar();
 				Path logs = config.getParent().resolve("logs");
 				Files.createDirectories(logs);
@@ -270,6 +271,22 @@ final class AgentRuntime {
 		return destination;
 	}
 
+	private static void markFabricBootstrap(Path config) throws IOException {
+		Properties properties = new Properties();
+		try (InputStream input = Files.newInputStream(config)) {
+			properties.load(input);
+		}
+		if ("ATTACHED".equalsIgnoreCase(properties.getProperty("mode", "MANAGED"))) {
+			return;
+		}
+		properties.setProperty("bootstrapMode", "ATTACHED_FROM_FABRIC");
+		Path temp = config.resolveSibling(config.getFileName() + ".tmp");
+		try (var output = Files.newOutputStream(temp)) {
+			properties.store(output, "PrimeBackup Porting manager");
+		}
+		Files.move(temp, config, StandardCopyOption.REPLACE_EXISTING);
+	}
+
 	private static void heartbeat(MinecraftServer server) {
 		if (!agentReady) {
 			return;
@@ -341,10 +358,6 @@ final class AgentRuntime {
 
 	private static void runServerCommand(MinecraftServer server, String command) {
 		server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);
-	}
-
-	private static boolean isAttachedMode() {
-		return "ATTACHED".equalsIgnoreCase(readConfig().getProperty("mode", "MANAGED"));
 	}
 
 	private static Properties readConfig() {

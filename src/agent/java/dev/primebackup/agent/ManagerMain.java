@@ -3,11 +3,13 @@ package dev.primebackup.agent;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
 
 public final class ManagerMain {
-	public static final String VERSION = "0.8.2-alpha";
+	public static final String VERSION = "0.8.3-alpha";
 	public static final String GITHUB_REPOSITORY = "NarakoYo/PrimeBackupPorting";
 	public static final String GITHUB_URL = "https://github.com/NarakoYo/PrimeBackupPorting";
+	private static final CountDownLatch SHUTDOWN_LATCH = new CountDownLatch(1);
 
 	private ManagerMain() {
 	}
@@ -66,9 +68,16 @@ public final class ManagerMain {
 		System.out.printf("PrimeBackup Porting manager %s listening on %s (%s:%d)%n",
 				VERSION, config.publicUrl(), config.host(), api.port());
 		System.out.println("Mode: " + config.mode());
+		if (config.attachedBootstrap()) {
+			System.out.println("Bootstrap protection: first-run attached mode from Fabric");
+		}
 		System.out.println("Workspace: " + config.workspaceDirectory());
 		System.out.println("Server: " + config.serverDirectory());
-		Thread.currentThread().join();
+		SHUTDOWN_LATCH.await();
+	}
+
+	public static void requestShutdown() {
+		SHUTDOWN_LATCH.countDown();
 	}
 
 	private static Map<String, String> parseArguments(String[] args) {

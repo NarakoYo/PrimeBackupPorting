@@ -592,6 +592,82 @@ h2 {
 	justify-content: flex-end;
 }
 
+.bootstrap-mode-banner {
+	display: flex;
+	gap: 12px;
+	align-items: flex-start;
+	margin: -6px 0 18px;
+	padding: 12px 14px;
+	border: 1px solid #9bb8d8;
+	border-left: 5px solid #386da8;
+	border-radius: 8px;
+	background: #edf5ff;
+	color: #1d4b7d;
+	font-size: 13px;
+	line-height: 1.6;
+}
+
+.bootstrap-mode-banner > i {
+	width: 20px;
+	height: 20px;
+	margin-top: 1px;
+	flex: 0 0 auto;
+}
+
+.bootstrap-mode-copy {
+	display: grid;
+	gap: 2px;
+	min-width: 0;
+}
+
+.bootstrap-mode-copy strong {
+	font-size: 14px;
+}
+
+.bootstrap-mode-copy span {
+	overflow-wrap: anywhere;
+}
+
+.manager-shutdown-overlay {
+	position: fixed;
+	inset: 0;
+	z-index: 500;
+	display: grid;
+	place-items: center;
+	padding: 20px;
+	background: rgba(13, 21, 27, .74);
+}
+
+.manager-shutdown-card {
+	display: grid;
+	justify-items: center;
+	gap: 10px;
+	width: min(460px, 100%);
+	padding: 28px;
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--surface);
+	box-shadow: 0 24px 70px rgba(0, 0, 0, .28);
+	text-align: center;
+}
+
+.manager-shutdown-card > i {
+	width: 34px;
+	height: 34px;
+	color: var(--danger);
+}
+
+.manager-shutdown-card h2 {
+	margin: 0;
+	font-size: 20px;
+}
+
+.manager-shutdown-card p {
+	margin: 0;
+	color: var(--muted);
+	line-height: 1.65;
+}
+
 .message-filters {
 	display: inline-flex;
 	gap: 3px;

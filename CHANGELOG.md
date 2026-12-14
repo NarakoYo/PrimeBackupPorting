@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.8.3-alpha
+
+- 新增 Web 端“关闭管理服务”，安全停止 Minecraft/MCDR 后退出独立 Manager，并保留网页关闭提示。
+- 快速启动脚本增加操作系统级单实例锁和健康检查，避免重复运行产生多个 Manager/Java 进程。
+- 首次从 Fabric 模组启动时自动进入一次性旁挂保护模式，避免在已有 Minecraft 运行的情况下再次启动服务端；下次通过启动脚本即可切换为 MCDR 托管。
+
 ## 0.8.2-alpha
 
 - Fabric 26.2+ 模组与隔离 Java Manager，托管真实 MCDReforged 和 Prime Backup。

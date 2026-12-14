@@ -74,12 +74,42 @@ class RuntimeManagerTest {
 		assertTrue(powershellOpen > 0);
 		assertTrue(powershellWait > powershellOpen);
 		assertTrue(powershell.indexOf("Start-Process \"http://127.0.0.1:$port/\"") < 0);
+		assertTrue(powershell.contains("System.Threading.Mutex"));
+		assertTrue(powershell.contains("Local\\PrimeBackupPorting-"));
 
 		String shell = Files.readString(server.resolve("Start-PrimeBackup.sh"));
 		int shellOpen = shell.indexOf("http://127.0.0.1:$port/#console");
 		int shellWait = shell.indexOf("services_ready=false");
 		assertTrue(shellOpen > 0);
 		assertTrue(shellWait > shellOpen);
+		assertTrue(shell.contains(".primebackup-launch.lock"));
 		assertTrue(Files.readString(server.resolve("START-HERE.txt")).contains("#console"));
+		assertTrue(Files.readString(tempDirectory.resolve("start-primebackup.ps1"))
+				.contains("$managerPort"));
+		assertTrue(Files.readString(tempDirectory.resolve("start-primebackup.sh"))
+				.contains("manager_port"));
+		assertPowerShellParses(server.resolve("Start-PrimeBackup.ps1"));
+		assertPowerShellParses(tempDirectory.resolve("start-primebackup.ps1"));
+	}
+
+	private static void assertPowerShellParses(Path script) throws Exception {
+		if (!System.getProperty("os.name").toLowerCase().contains("win")) {
+			return;
+		}
+		String command = "$tokens=$null; $errors=$null; "
+				+ "[System.Management.Automation.Language.Parser]::ParseFile("
+				+ "$env:PB_SCRIPT,[ref]$tokens,[ref]$errors) | Out-Null; "
+				+ "if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }";
+		ProcessBuilder builder = new ProcessBuilder(
+				"powershell.exe",
+				"-NoProfile",
+				"-Command",
+				command
+		);
+		builder.environment().put("PB_SCRIPT", script.toAbsolutePath().toString());
+		builder.redirectErrorStream(true);
+		Process process = builder.start();
+		String output = new String(process.getInputStream().readAllBytes());
+		assertEquals(0, process.waitFor(), output);
 	}
 }
