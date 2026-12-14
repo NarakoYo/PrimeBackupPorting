@@ -109,6 +109,21 @@ final class UpdateChecker {
 			output.put("htmlUrl", string(latest, "html_url"));
 			output.put("publishedAt", string(latest, "published_at"));
 			output.put("notes", abbreviate(string(latest, "body"), 4000));
+			JsonObject jarAsset = selectJarAsset(latest, latestVersion);
+			if (jarAsset != null) {
+				String assetName = string(jarAsset, "name");
+				output.put("assetName", assetName);
+				output.put("assetUrl", string(jarAsset, "browser_download_url"));
+				output.put("assetApiUrl", string(jarAsset, "url"));
+				output.put("assetSize", longValue(jarAsset.get("size")));
+				output.put("assetDigest", string(jarAsset, "digest"));
+				JsonObject checksumAsset = findChecksumAsset(latest, assetName);
+				if (checksumAsset != null) {
+					output.put("checksumName", string(checksumAsset, "name"));
+					output.put("checksumUrl", string(checksumAsset, "browser_download_url"));
+					output.put("checksumApiUrl", string(checksumAsset, "url"));
+				}
+			}
 			output.put("updateAvailable", updateAvailable);
 			output.put("message", updateAvailable
 					? "发现新版本 " + latestVersion
@@ -283,6 +298,63 @@ final class UpdateChecker {
 
 	private static boolean booleanValue(JsonElement element) {
 		return element != null && !element.isJsonNull() && element.getAsBoolean();
+	}
+
+	private static long longValue(JsonElement element) {
+		try {
+			return element == null || element.isJsonNull() ? 0L : element.getAsLong();
+		} catch (RuntimeException ignored) {
+			return 0L;
+		}
+	}
+
+	static JsonObject selectJarAsset(JsonObject release, String version) {
+		JsonElement assetsElement = release.get("assets");
+		if (assetsElement == null || !assetsElement.isJsonArray()) {
+			return null;
+		}
+		String expected = "primebackup-server-porting-" + version + ".jar";
+		JsonObject fallback = null;
+		for (JsonElement element : assetsElement.getAsJsonArray()) {
+			if (!element.isJsonObject()) {
+				continue;
+			}
+			JsonObject asset = element.getAsJsonObject();
+			String name = string(asset, "name");
+			if (!name.endsWith(".jar") || name.endsWith("-sources.jar")) {
+				continue;
+			}
+			if (name.equals(expected)) {
+				return asset;
+			}
+			if (name.contains("primebackup-server-porting") && fallback == null) {
+				fallback = asset;
+			}
+		}
+		return fallback;
+	}
+
+	static JsonObject findChecksumAsset(JsonObject release, String jarName) {
+		JsonElement assetsElement = release.get("assets");
+		if (assetsElement == null || !assetsElement.isJsonArray() || jarName == null) {
+			return null;
+		}
+		String expected = jarName + ".sha256";
+		JsonObject fallback = null;
+		for (JsonElement element : assetsElement.getAsJsonArray()) {
+			if (!element.isJsonObject()) {
+				continue;
+			}
+			JsonObject asset = element.getAsJsonObject();
+			String name = string(asset, "name");
+			if (name.equals(expected)) {
+				return asset;
+			}
+			if (name.endsWith(".sha256") && name.startsWith(jarName) && fallback == null) {
+				fallback = asset;
+			}
+		}
+		return fallback;
 	}
 
 	private static String string(JsonObject object, String key) {

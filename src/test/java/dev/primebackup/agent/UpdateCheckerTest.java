@@ -47,4 +47,27 @@ class UpdateCheckerTest {
 		);
 		assertEquals(false, status.get("checked"));
 	}
+
+	@Test
+	void selectsVersionedJarAndChecksumAssets() {
+		JsonObject release = JsonParser.parseString("""
+				{
+				  "assets": [
+				    {"name":"notes.txt","browser_download_url":"https://example.test/notes.txt"},
+				    {"name":"primebackup-server-porting-9.9.0-test.jar","browser_download_url":"https://example.test/mod.jar"},
+				    {"name":"primebackup-server-porting-9.9.0-test.jar.sha256","browser_download_url":"https://example.test/mod.jar.sha256"}
+				  ]
+				}
+				""").getAsJsonObject();
+		JsonObject jar = UpdateChecker.selectJarAsset(release, "9.9.0-test");
+		assertEquals("primebackup-server-porting-9.9.0-test.jar", jar.get("name").getAsString());
+		JsonObject checksum = UpdateChecker.findChecksumAsset(
+				release,
+				"primebackup-server-porting-9.9.0-test.jar"
+		);
+		assertEquals(
+				"primebackup-server-porting-9.9.0-test.jar.sha256",
+				checksum.get("name").getAsString()
+		);
+	}
 }

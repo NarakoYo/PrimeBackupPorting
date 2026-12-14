@@ -1676,10 +1676,41 @@ async function loadDatabase() {
 	}
 }
 
+function renderPendingUpdateBanner(pending) {
+	const banner = $("#pending-update-banner");
+	if (!banner) return;
+	if (!pending || !pending.version) {
+		banner.classList.add("hidden");
+		return;
+	}
+	const staged = pending.status === "staged";
+	banner.classList.remove("hidden");
+	banner.classList.toggle("staged", staged);
+	$("#pending-update-title").textContent = staged
+		? `更新已暂存：v${pending.version}`
+		: `更新已下载：v${pending.version}`;
+	$("#pending-update-text").textContent = staged
+		? "请重新运行 PrimeBackup 启动脚本（启动PrimeBackup.bat / Start-PrimeBackup.ps1），启动时会自动替换 Manager Agent 并加载最新模组。"
+		: `安装包已下载到 ${pending.jarPath || "当前实例 updates 目录"}。点击“停止服务并应用更新”后可完成版本切换准备。`;
+	const applyButton = $("#apply-pending-update");
+	if (applyButton) {
+		applyButton.classList.toggle("hidden", staged);
+		applyButton.disabled = false;
+		applyButton.innerHTML = '<i data-lucide="package-check"></i>停止服务并应用更新';
+	}
+	const link = $("#pending-update-release-link");
+	const releaseUrl = safeHttpUrl(pending.releaseUrl);
+	if (link) {
+		link.classList.toggle("hidden", !releaseUrl);
+		if (releaseUrl) link.href = releaseUrl;
+	}
+	renderIcons();
+}
+
 function renderUpdateStatus(result) {
 	const target = $("#update-result");
 	if (!target) return;
-	const repo = safeHttpUrl(result.repositoryUrl || repositoryUrl);
+	const repo = safeHttpUrl(result?.repositoryUrl || repositoryUrl);
 	if (repo) {
 		const repoLink = $("#update-repository-link");
 		if (repoLink) {
@@ -1687,19 +1718,39 @@ function renderUpdateStatus(result) {
 			repoLink.textContent = repo;
 		}
 	}
+	const pending = result?.pendingUpdate || result?.download?.pendingUpdate || null;
+	renderPendingUpdateBanner(pending);
 	if (!result || result.checked === false) {
 		target.className = "update-result";
-		target.textContent = result?.message || "点击“检查更新”访问 GitHub Release 获取最新版本信息。";
+		if (pending) {
+			target.innerHTML = `
+				<strong><i data-lucide="download"></i>更新包已准备好：v${escapeHtml(pending.version)}</strong>
+				<span>${pending.status === "staged" ? "已暂存到 mods 目录并准备好新 Agent，请重新运行启动脚本。" : "已自动下载并校验，可停止服务并应用更新。"}</span>
+				${pending.status === "staged"
+					? ""
+					: '<button class="button primary apply-update-action" type="button"><i data-lucide="package-check"></i>停止服务并应用更新</button>'}
+			`;
+		} else {
+			target.textContent = result?.message || "点击“检查更新”访问 GitHub Release 获取最新版本信息。";
+		}
+		renderIcons();
 		return;
 	}
 	const latest = result.latestVersion ? `v${result.latestVersion}` : "";
 	const releaseUrl = safeHttpUrl(result.htmlUrl);
 	const hasError = Boolean(result.error) || /无法|不存在|私有|令牌|拒绝|失败|中断/.test(String(result.message || ""));
+	const downloadFailed = result.download && result.download.success === false;
 	if (result.updateAvailable) {
-		target.className = "update-result available";
+		target.className = `update-result ${downloadFailed ? "warning" : "available"}`;
 		target.innerHTML = `
-			<strong><i data-lucide="sparkles"></i>发现新版本 ${escapeHtml(latest)}</strong>
+			<strong><i data-lucide="${downloadFailed ? "triangle-alert" : "sparkles"}"></i>${downloadFailed ? "发现新版本，但自动下载失败" : `发现新版本 ${escapeHtml(latest)} 并已自动下载`}</strong>
 			<span>${result.prerelease ? "预发布版本" : "正式版本"} · ${result.authenticated ? "已通过 GitHub 令牌认证" : "公开接口检查"}</span>
+			${downloadFailed ? `<span>${escapeHtml(result.download.message || "更新包下载失败")}</span><button class="button secondary retry-download-action" type="button"><i data-lucide="download"></i>重试下载更新</button>` : ""}
+			${pending && pending.status === "staged"
+				? `<span>更新已暂存到 ${escapeHtml(pending.modPath || "mods 目录")}，请重新运行启动脚本。</span>`
+				: pending
+					? `<span>安装包：<code>${escapeHtml(pending.jarPath || "")}</code></span><button class="button primary apply-update-action" type="button"><i data-lucide="package-check"></i>停止服务并应用更新</button>`
+					: ""}
 			${releaseUrl ? `<a href="${escapeHtml(releaseUrl)}" target="_blank" rel="noreferrer">打开 GitHub Release 发布页</a>` : ""}
 			${result.notes ? `<pre>${escapeHtml(result.notes)}</pre>` : ""}
 		`;
@@ -1708,7 +1759,7 @@ function renderUpdateStatus(result) {
 		target.innerHTML = `
 			<strong><i data-lucide="triangle-alert"></i>更新检查未完成</strong>
 			<span>${escapeHtml(result.message || "无法访问 GitHub")}</span>
-			<span>私有仓库可设置环境变量 <code>GITHUB_TOKEN</code> 或 <code>PRIMEBACKUP_GITHUB_TOKEN</code> 后重启 Manager。</span>
+			<span>私有仓库需要设置环境变量 <code>GITHUB_TOKEN</code> 或 <code>PRIMEBACKUP_GITHUB_TOKEN</code>；公开仓库无需令牌。</span>
 		`;
 	} else {
 		target.className = "update-result current";
@@ -1734,18 +1785,20 @@ async function checkForUpdate() {
 	if (!button || button.disabled) return;
 	const original = button.innerHTML;
 	button.disabled = true;
-	button.innerHTML = '<i data-lucide="loader-circle"></i>正在检查...';
+	button.innerHTML = '<i data-lucide="loader-circle"></i>正在检查并下载...';
 	renderIcons();
 	const target = $("#update-result");
 	if (target) {
 		target.className = "update-result";
-		target.textContent = "正在连接 GitHub Release...";
+		target.textContent = "正在检查 GitHub Release 并自动下载可用更新...";
 	}
 	try {
 		const result = await post("/api/v1/update/check");
 		renderUpdateStatus(result);
-		if (result.updateAvailable) {
-			notify(`发现新版本 v${result.latestVersion}`);
+		if (result.updateAvailable && result.download?.success) {
+			notify(`发现新版本 v${result.latestVersion}，更新包已自动下载`);
+		} else if (result.updateAvailable) {
+			notify(`发现新版本 v${result.latestVersion}，但下载失败`, true);
 		} else if (result.error || /无法|私有|不存在|拒绝|令牌/.test(String(result.message || ""))) {
 			notify(result.message || "更新检查未完成", true);
 		} else {
@@ -1757,6 +1810,48 @@ async function checkForUpdate() {
 	} finally {
 		button.disabled = false;
 		button.innerHTML = original;
+		renderIcons();
+	}
+}
+
+async function retryDownloadUpdate() {
+	const buttons = $$(".retry-download-action");
+	buttons.forEach((button) => {
+		button.disabled = true;
+		button.innerHTML = '<i data-lucide="loader-circle"></i>正在下载...';
+	});
+	renderIcons();
+	try {
+		const result = await post("/api/v1/update/download");
+		renderUpdateStatus(result);
+		notify(`更新包 v${result.latestVersion || ""} 已下载并校验`);
+	} catch (error) {
+		notify(error.message, true);
+		await loadUpdateStatus();
+	}
+}
+
+async function applyPendingUpdate() {
+	const button = $("#apply-pending-update");
+	const actionButtons = $$("#apply-pending-update, .apply-update-action");
+	if (actionButtons.some((item) => item.disabled)) return;
+	if (!confirm("将停止 Minecraft 与 MCDR，并应用已下载的更新包。确认继续？")) return;
+	actionButtons.forEach((item) => {
+		item.disabled = true;
+		item.innerHTML = '<i data-lucide="loader-circle"></i>正在停止服务并应用...';
+	});
+	renderIcons();
+	try {
+		const result = await post("/api/v1/update/apply");
+		renderPendingUpdateBanner(result.pendingUpdate);
+		notify(result.message || "更新已暂存，请重新运行 PrimeBackup 启动脚本");
+		await loadUpdateStatus();
+		await loadStatus();
+	} catch (error) {
+		notify(error.message, true);
+		await loadUpdateStatus();
+		if (button) button.disabled = false;
+	} finally {
 		renderIcons();
 	}
 }
@@ -2091,6 +2186,16 @@ function openFirstRunGuide() {
 }
 
 document.addEventListener("click", async (event) => {
+	const applyUpdateAction = event.target.closest("#apply-pending-update, .apply-update-action");
+	if (applyUpdateAction) {
+		await applyPendingUpdate();
+		return;
+	}
+	const retryDownloadAction = event.target.closest(".retry-download-action");
+	if (retryDownloadAction) {
+		await retryDownloadUpdate();
+		return;
+	}
 	const nav = event.target.closest(".nav-item");
 	if (nav) {
 		setActiveView(nav.dataset.view);
@@ -3146,6 +3251,7 @@ connectEvents();
 loadStatus();
 loadBackups();
 loadMessages();
+loadUpdateStatus();
 setTimeout(openFirstRunGuide, 250);
 
 setInterval(renderConsoleStatus, 1000);
@@ -3155,10 +3261,14 @@ setInterval(() => {
 	loadStatus();
 	if ($('[data-panel="console"]').classList.contains("active")) loadLogs();
 }, 2000);
+setInterval(() => {
+	if (!document.hidden) loadUpdateStatus();
+}, 15000);
 
 document.addEventListener("visibilitychange", () => {
 	if (!document.hidden) {
 		loadStatus();
+		loadUpdateStatus();
 		refreshActiveView(true);
 		if ($('[data-panel="console"]').classList.contains("active")) loadLogs();
 	}

@@ -5,7 +5,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 public final class ManagerMain {
-	public static final String VERSION = "0.8.1-alpha";
+	public static final String VERSION = "0.8.2-alpha";
 	public static final String GITHUB_REPOSITORY = "NarakoYo/PrimeBackupPorting";
 	public static final String GITHUB_URL = "https://github.com/NarakoYo/PrimeBackupPorting";
 

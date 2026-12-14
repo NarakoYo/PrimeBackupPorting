@@ -195,6 +195,24 @@ final class ProcessSupervisor implements AutoCloseable {
 		});
 	}
 
+	boolean stopAllForUpdate(int timeoutSeconds) {
+		synchronized (this) {
+			if (operationPending.get()) {
+				throw new IllegalStateException(
+						"Another server lifecycle operation is pending: " + pendingOperation
+				);
+			}
+			pendingOperation = "apply_update";
+			operationPending.set(true);
+		}
+		try {
+			stopAllNow(timeoutSeconds);
+			return state() == State.STOPPED;
+		} finally {
+			finishOperation();
+		}
+	}
+
 	void restart() {
 		if (!beginOperation("restart")) return;
 		lifecycleExecutor.submit(() -> {

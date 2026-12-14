@@ -116,6 +116,19 @@
 				<strong id="prerelease-title">ALPHA 测试版</strong>
 				<span id="prerelease-text">当前为预发布测试版本，功能与数据格式可能继续调整，请先备份。</span>
 			</div>
+			<div class="pending-update-banner hidden" id="pending-update-banner" role="status">
+				<i data-lucide="download"></i>
+				<div class="pending-update-copy">
+					<strong id="pending-update-title">更新已下载</strong>
+					<span id="pending-update-text"></span>
+				</div>
+				<div class="pending-update-actions">
+					<button class="button primary" id="apply-pending-update" type="button">
+						<i data-lucide="package-check"></i>停止服务并应用更新
+					</button>
+					<a class="button secondary hidden" id="pending-update-release-link" href="#" target="_blank" rel="noreferrer">发布说明</a>
+				</div>
+			</div>
 			<div id="notice" class="notice hidden" role="status"></div>
 
 			<section class="view active" data-panel="overview">

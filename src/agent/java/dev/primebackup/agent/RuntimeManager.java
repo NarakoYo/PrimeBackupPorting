@@ -716,6 +716,11 @@ final class RuntimeManager {
 				$ErrorActionPreference = 'Stop'
 				$baseDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 				$agent = Join-Path $baseDir 'primebackup-agent.jar'
+				$pendingAgent = Join-Path $baseDir 'primebackup-agent.next.jar'
+				if (Test-Path -LiteralPath $pendingAgent) {
+				    Copy-Item -LiteralPath $pendingAgent -Destination $agent -Force
+				    Remove-Item -LiteralPath $pendingAgent -Force
+				}
 				$config = Join-Path $baseDir 'manager.properties'
 				$mcdrConfig = Join-Path $baseDir 'workspace\\mcdr\\config.yml'
 				$logs = Join-Path $baseDir 'logs'
@@ -760,6 +765,9 @@ final class RuntimeManager {
 				set -eu
 				home=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 				agent="$home/primebackup-agent.jar"
+				if [ -f "$home/primebackup-agent.next.jar" ]; then
+				    mv -f "$home/primebackup-agent.next.jar" "$agent"
+				fi
 				config="$home/manager.properties"
 				mcdr_config="$home/workspace/mcdr/config.yml"
 				java_path=""

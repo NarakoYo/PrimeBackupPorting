@@ -19,6 +19,7 @@ final class ManagerService implements AutoCloseable {
 	private final ManagerUsers users;
 	private final ManagerMessages messages;
 	private final UpdateChecker updateChecker;
+	private final UpdateInstaller updateInstaller;
 	private final PythonBridgeClient bridge;
 	private final EventHub events;
 	private final ProcessSupervisor process;
@@ -45,6 +46,7 @@ final class ManagerService implements AutoCloseable {
 				config.path().resolveSibling("manager-messages.json")
 		);
 		this.updateChecker = new UpdateChecker();
+		this.updateInstaller = new UpdateInstaller(config, runtime);
 		this.bridge = new PythonBridgeClient(config);
 		this.process = new ProcessSupervisor(
 				config,
@@ -59,6 +61,7 @@ final class ManagerService implements AutoCloseable {
 		Thread.ofPlatform().name("primebackup-service-startup").daemon(true).start(() -> {
 			try {
 				lastStartupError = null;
+				updateInstaller.markAppliedIfCurrent();
 				runtime.prepare();
 				publishStartupDiscoveryMessage();
 				if (config.mode() == RunMode.ATTACHED || config.autoStartServer()) {
@@ -100,29 +103,158 @@ final class ManagerService implements AutoCloseable {
 	}
 
 	Map<String, Object> updateStatus() {
-		return updateChecker.status();
+		Map<String, Object> output = new LinkedHashMap<>(updateChecker.status());
+		Map<String, Object> pending = updateInstaller.pending();
+		output.put("pendingUpdate", pending.isEmpty() ? null : pending);
+		return output;
 	}
 
 	Map<String, Object> checkUpdate() {
 		Map<String, Object> result = updateChecker.check();
 		if (Boolean.TRUE.equals(result.get("updateAvailable"))) {
 			String latest = stringValue(result.get("latestVersion"));
-			publishMessage(
-					"system",
-					"info",
-					"发现新版本 " + latest,
-					"GitHub 发布了 PrimeBackup Porting " + latest,
-					"当前版本为 " + ManagerMain.VERSION + "。请前往 GitHub Release 查看更新说明并下载正式构建产物。",
-					List.of(
-							Map.of("label", "当前版本", "value", ManagerMain.VERSION),
-							Map.of("label", "最新版本", "value", latest),
-							Map.of("label", "仓库", "value", ManagerMain.GITHUB_URL),
-							Map.of("label", "发布页面", "value", stringValue(result.get("htmlUrl")))
-					),
-					"update-available:" + latest
-			);
+			try {
+				Map<String, Object> pending = updateInstaller.download(result);
+				result.put("pendingUpdate", pending);
+				result.put("download", Map.of(
+						"success", true,
+						"message", "更新包已自动下载并校验",
+						"pendingUpdate", pending
+				));
+				publishUpdateDownloadedMessage(pending);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				result.put("download", Map.of("success", false, "message", "更新包下载被中断"));
+				publishUpdateDownloadFailedMessage(latest, "更新包下载被中断");
+			} catch (Exception e) {
+				String message = "自动下载更新包失败：" + rootMessage(e);
+				result.put("download", Map.of("success", false, "message", message));
+				publishUpdateDownloadFailedMessage(latest, message);
+			}
+		} else {
+			Map<String, Object> pending = updateInstaller.pending();
+			if (!pending.isEmpty()) {
+				result.put("pendingUpdate", pending);
+			}
 		}
 		return result;
+	}
+
+	Map<String, Object> downloadUpdate() {
+		Map<String, Object> result = updateChecker.check();
+		if (!Boolean.TRUE.equals(result.get("updateAvailable"))) {
+			result.put("error", "no_update");
+			result.put("message", result.getOrDefault("message", "当前已是最新版本"));
+			return result;
+		}
+		try {
+			Map<String, Object> pending = updateInstaller.download(result);
+			result.put("pendingUpdate", pending);
+			result.put("download", Map.of(
+					"success", true,
+					"message", "更新包已下载并校验",
+					"pendingUpdate", pending
+			));
+			publishUpdateDownloadedMessage(pending);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			result.put("error", "interrupted");
+			result.put("message", "更新包下载被中断");
+		} catch (Exception e) {
+			result.put("error", "download_failed");
+			result.put("message", "下载更新包失败：" + rootMessage(e));
+		}
+		return result;
+	}
+
+	Map<String, Object> applyUpdate() {
+		Map<String, Object> pending = updateInstaller.pending();
+		if (pending.isEmpty()) {
+			return error("no_pending_update", "没有已下载的更新包，请先检查更新");
+		}
+		if ("staged".equals(stringValue(pending.get("status")))) {
+			Map<String, Object> output = new LinkedHashMap<>();
+			output.put("staged", true);
+			output.put("restartRequired", true);
+			output.put("pendingUpdate", pending);
+			output.put("message", "更新已暂存，请重新运行 PrimeBackup 启动脚本");
+			return output;
+		}
+		if (config.mode() == RunMode.ATTACHED && isMinecraftActive()) {
+			return error("server_online", "旁挂模式请先手动停止 Minecraft 后再应用更新");
+		}
+		try {
+			if (config.mode() == RunMode.MANAGED
+					&& (process.state() != ProcessSupervisor.State.STOPPED || isMinecraftActive())) {
+				boolean stopped = process.stopAllForUpdate(60);
+				if (!stopped || isMinecraftActive()) {
+					return error("stop_timeout", "Minecraft 或 MCDR 未能安全停止，更新未应用");
+				}
+			}
+			Map<String, Object> staged = updateInstaller.stage(pending);
+			publishUpdateStagedMessage(staged);
+			Map<String, Object> output = new LinkedHashMap<>();
+			output.put("staged", true);
+			output.put("restartRequired", true);
+			output.put("pendingUpdate", staged);
+			output.put("message", "更新已暂存，请重新运行 PrimeBackup 启动脚本以切换到最新版本");
+			return output;
+		} catch (IllegalStateException e) {
+			return error("lifecycle_busy", rootMessage(e));
+		} catch (Exception e) {
+			return error("apply_failed", "应用更新失败：" + rootMessage(e));
+		}
+	}
+
+	private void publishUpdateDownloadedMessage(Map<String, Object> pending) {
+		String version = stringValue(pending.get("version"));
+		List<Map<String, String>> details = new java.util.ArrayList<>();
+		addDetail(details, "版本", version);
+		addDetail(details, "安装包", stringValue(pending.get("jarPath")));
+		addDetail(details, "SHA-256", stringValue(pending.get("sha256")));
+		addDetail(details, "发布页面", stringValue(pending.get("releaseUrl")));
+		publishMessage(
+				"system",
+				"info",
+				"更新包已下载 " + version,
+				"新版本安装包已自动下载并校验，等待应用与重启",
+				"更新包已保存到当前实例的 updates 目录。请在设置页或顶部更新提示中停止服务并应用更新，然后重新运行 PrimeBackup 启动脚本完成版本切换。",
+				details,
+				"update-downloaded:" + version
+		);
+	}
+
+	private void publishUpdateDownloadFailedMessage(String version, String message) {
+		publishMessage(
+				"system",
+				"warning",
+				"更新包下载失败 " + version,
+				message,
+				"已发现新版本，但自动下载安装包没有完成。网络恢复后可在设置页点击“重试下载更新”。",
+				List.of(
+						Map.of("label", "版本", "value", version),
+						Map.of("label", "错误", "value", message)
+				),
+				"update-download-failed:" + version
+		);
+	}
+
+	private void publishUpdateStagedMessage(Map<String, Object> staged) {
+		String version = stringValue(staged.get("version"));
+		List<Map<String, String>> details = new java.util.ArrayList<>();
+		addDetail(details, "版本", version);
+		addDetail(details, "新模组", stringValue(staged.get("modPath")));
+		addDetail(details, "待切换 Agent", stringValue(staged.get("agentNextPath")));
+		addDetail(details, "旧版本备份", stringValue(staged.get("backupDirectory")));
+		publishMessage(
+				"system",
+				"info",
+				"更新已暂存，等待重启 Manager",
+				"v" + version + " 已替换到 mods 目录并准备好新的 Manager Agent",
+				"Minecraft 与 MCDR 已停止。请重新运行服务器根目录的 PrimeBackup 启动脚本；启动脚本会自动替换 Manager Agent，并由新版本加载最新模组。",
+				details,
+				"update-staged:" + version
+		);
 	}
 
 	PythonBridgeClient bridge() {

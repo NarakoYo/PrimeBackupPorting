@@ -185,6 +185,20 @@ final class ManagerHttpApi implements AutoCloseable {
 				}
 				sendJson(exchange, 200, service.checkUpdate());
 			}
+			case "/api/v1/update/download" -> {
+				if (!requirePost(exchange, method)) {
+					return;
+				}
+				Map<String, Object> result = service.downloadUpdate();
+				sendJson(exchange, result.containsKey("error") ? 409 : 200, result);
+			}
+			case "/api/v1/update/apply" -> {
+				if (!requirePost(exchange, method)) {
+					return;
+				}
+				Map<String, Object> result = service.applyUpdate();
+				sendJson(exchange, result.containsKey("error") ? 409 : 200, result);
+			}
 			case "/api/v1/messages" -> get(
 					exchange,
 					method,
