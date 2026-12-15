@@ -188,6 +188,18 @@ class RuntimeManagerTest {
 		assertEquals("25565", command.get(command.size() - 2));
 		assertEquals("nogui", command.get(command.size() - 1));
 
+		assertTrue(runtime.updateMinecraftMemoryLimit(3072));
+		Map<String, Object> memorySnapshot = runtime.minecraftStartupSnapshot();
+		assertEquals(3072, memorySnapshot.get("memoryMb"));
+		@SuppressWarnings("unchecked")
+		List<String> memoryCommand = (List<String>) memorySnapshot.get("command");
+		assertTrue(memoryCommand.contains("-Xms1024M"));
+		assertTrue(memoryCommand.contains("-Xmx3072M"));
+		assertTrue(memoryCommand.contains("-Dfile.encoding=UTF-8"));
+		assertTrue(memoryCommand.contains("-XX:+UseG1GC"));
+		assertTrue(memoryCommand.contains("--port"));
+		assertEquals("nogui", memoryCommand.get(memoryCommand.size() - 1));
+
 		runtime.updateMinecraftStartup(Map.of(
 				"extraJvmArgs", "-Dfile.encoding=UTF-8",
 				"extraServerArgs", ""
@@ -196,11 +208,14 @@ class RuntimeManagerTest {
 		List<String> commandAfter = (List<String>) runtime.minecraftStartupSnapshot().get("command");
 		assertEquals(0, commandAfter.stream().filter("-XX:+UseG1GC"::equals).count());
 		assertEquals(1, commandAfter.stream().filter("-Dfile.encoding=UTF-8"::equals).count());
+		assertTrue(commandAfter.contains("-Xmx3072M"));
 		assertTrue(!commandAfter.contains("--port 25565"));
 		assertThrows(IllegalArgumentException.class,
 				() -> runtime.updateMinecraftStartup(Map.of("extraJvmArgs", "-Xmx4096M")));
 		assertThrows(IllegalArgumentException.class,
 				() -> runtime.updateMinecraftStartup(Map.of("extraJvmArgs", "-jar other.jar")));
+		assertThrows(java.io.IOException.class,
+				() -> RuntimeManager.replaceMemoryArgs(List.of("java", "-jar"), 2048));
 		assertThrows(IllegalArgumentException.class,
 				() -> runtime.updateMinecraftConfig(Map.of("level-name", "../escape")));
 	}

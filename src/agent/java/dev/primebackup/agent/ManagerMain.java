@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 
 public final class ManagerMain {
-	public static final String VERSION = "0.8.8-alpha";
+	public static final String VERSION = "0.8.9-alpha";
 	public static final String GITHUB_REPOSITORY = "NarakoYo/PrimeBackupPorting";
 	public static final String GITHUB_URL = "https://github.com/NarakoYo/PrimeBackupPorting";
 	private static final CountDownLatch SHUTDOWN_LATCH = new CountDownLatch(1);
@@ -22,6 +22,13 @@ public final class ManagerMain {
 
 	public static void main(String[] args) throws Exception {
 		Map<String, String> options = parseArguments(args);
+		if ("true".equals(options.get(ManagerRestart.HELPER_FLAG))) {
+			int exitCode = ManagerRestart.runHelper(options);
+			if (exitCode != 0) {
+				System.exit(exitCode);
+			}
+			return;
+		}
 		Path configPath = Path.of(options.getOrDefault("config", "primebackup-manager.properties"))
 				.toAbsolutePath()
 				.normalize();

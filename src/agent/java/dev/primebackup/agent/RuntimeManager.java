@@ -676,10 +676,25 @@ final class RuntimeManager {
 		output.put("configPath", mcdrDirectory().resolve("config.yml").toString());
 		output.put("command", command);
 		output.put("commandDisplay", formatArgumentList(command));
+		output.put("memoryMb", readMemoryLimitMb(command));
 		output.put("extraJvmArgs", formatArgumentList(extras.jvmArgs()));
 		output.put("extraServerArgs", formatArgumentList(extras.serverArgs()));
 		output.put("startupDiscovery", startupDiscovery());
 		return output;
+	}
+
+	synchronized boolean updateMinecraftMemoryLimit(int memoryMb) throws IOException {
+		Path configFile = mcdrDirectory().resolve("config.yml");
+		if (!Files.isRegularFile(configFile)) {
+			return false;
+		}
+		List<String> current = readMcdrStartCommand();
+		List<String> updated = replaceMemoryArgs(current, memoryMb);
+		if (updated.equals(current)) {
+			return false;
+		}
+		writeMcdrStartCommand(updated);
+		return true;
 	}
 
 	synchronized Map<String, Object> updateMinecraftStartup(Map<String, Object> body) throws IOException {
@@ -1170,6 +1185,47 @@ final class RuntimeManager {
 			}
 		}
 		return List.copyOf(tokens);
+	}
+
+	static List<String> replaceMemoryArgs(List<String> command, int memoryMb) throws IOException {
+		if (memoryMb < 512 || memoryMb > 65536) {
+			throw new IllegalArgumentException("Java 内存上限必须在 512-65536 MiB 之间");
+		}
+		int jarIndex = command.indexOf("-jar");
+		if (jarIndex < 0 || jarIndex + 1 >= command.size()) {
+			throw new IOException("当前 MCDR start_command 缺少 '-jar <服务器 JAR>'，无法安全调整内存参数");
+		}
+		List<String> result = new ArrayList<>();
+		for (String token : command) {
+			String lower = token.toLowerCase(Locale.ROOT);
+			if (lower.startsWith("-xms") || lower.startsWith("-xmx")) {
+				continue;
+			}
+			result.add(token);
+		}
+		int updatedJarIndex = result.indexOf("-jar");
+		result.add(updatedJarIndex, "-Xmx" + memoryMb + "M");
+		result.add(updatedJarIndex, "-Xms" + Math.min(1024, memoryMb) + "M");
+		return result;
+	}
+
+	static Integer readMemoryLimitMb(List<String> command) {
+		for (String token : command) {
+			String lower = token.toLowerCase(Locale.ROOT);
+			if (!lower.startsWith("-xmx")) {
+				continue;
+			}
+			String value = token.substring(4).trim();
+			if (value.toLowerCase(Locale.ROOT).endsWith("m")) {
+				value = value.substring(0, value.length() - 1);
+			}
+			try {
+				return Integer.parseInt(value);
+			} catch (NumberFormatException ignored) {
+				return null;
+			}
+		}
+		return null;
 	}
 
 	private static boolean removeSequence(List<String> values, List<String> sequence) {

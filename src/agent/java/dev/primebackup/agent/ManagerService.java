@@ -7,6 +7,7 @@
 package dev.primebackup.agent;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
@@ -16,20 +17,36 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 final class ManagerService implements AutoCloseable {
 	private static final long HEARTBEAT_STALE_MILLIS = 45_000L;
+	private static final long AUTO_UPDATE_INITIAL_DELAY_SECONDS = 2L;
+	private static final long AUTO_UPDATE_INTERVAL_SECONDS = 6L * 60L * 60L;
+	private static final long AUTO_UPDATE_EVENT_THROTTLE_MILLIS = 10L * 60L * 1000L;
 
 	private final ManagerConfig config;
 	private final RuntimeManager runtime;
 	private final ManagerUsers users;
 	private final ManagerMessages messages;
+	private final LocalizationManager localization;
 	private final UpdateChecker updateChecker;
 	private final UpdateInstaller updateInstaller;
 	private final PythonBridgeClient bridge;
 	private final EventHub events;
 	private final ProcessSupervisor process;
 	private final Deque<ControlJob> controlJobs = new ArrayDeque<>();
+	private final RestartScheduler restartScheduler;
+	private final ScheduledExecutorService updateScheduler = Executors.newSingleThreadScheduledExecutor(
+			runnable -> {
+				Thread thread = new Thread(runnable, "primebackup-update-check");
+				thread.setDaemon(true);
+				return thread;
+			}
+	);
+	private long lastBackgroundUpdateCheckAt;
 
 	private volatile long heartbeatAt;
 	private volatile String worldDirectory;
@@ -43,8 +60,13 @@ final class ManagerService implements AutoCloseable {
 	private volatile String shutdownError;
 
 	ManagerService(ManagerConfig config, EventHub events) throws IOException {
+		this(config, events, ManagerRestart::schedule);
+	}
+
+	ManagerService(ManagerConfig config, EventHub events, RestartScheduler restartScheduler) throws IOException {
 		this.config = config;
 		this.events = events;
+		this.restartScheduler = restartScheduler;
 		this.runtime = new RuntimeManager(config);
 		this.users = ManagerUsers.load(
 				config.path().resolveSibling("manager-users.json"),
@@ -53,6 +75,7 @@ final class ManagerService implements AutoCloseable {
 		this.messages = ManagerMessages.load(
 				config.path().resolveSibling("manager-messages.json")
 		);
+		this.localization = new LocalizationManager(config);
 		this.updateChecker = new UpdateChecker();
 		this.updateInstaller = new UpdateInstaller(config, runtime);
 		this.bridge = new PythonBridgeClient(config);
@@ -61,11 +84,18 @@ final class ManagerService implements AutoCloseable {
 				runtime,
 				this::handleProcessEvent,
 				this::isMinecraftActive,
-				this::isMinecraftStarting
+				this::isMinecraftStarting,
+				this::requestBackgroundUpdateCheck
 		);
 	}
 
 	void start() {
+		updateScheduler.scheduleWithFixedDelay(
+				this::runScheduledUpdateCheck,
+				AUTO_UPDATE_INITIAL_DELAY_SECONDS,
+				AUTO_UPDATE_INTERVAL_SECONDS,
+				TimeUnit.SECONDS
+		);
 		Thread.ofPlatform().name("primebackup-service-startup").daemon(true).start(() -> {
 			try {
 				lastStartupError = null;
@@ -110,6 +140,10 @@ final class ManagerService implements AutoCloseable {
 		return messages;
 	}
 
+	LocalizationManager localization() {
+		return localization;
+	}
+
 	Map<String, Object> updateStatus() {
 		Map<String, Object> output = new LinkedHashMap<>(updateChecker.status());
 		Map<String, Object> pending = updateInstaller.pending();
@@ -119,37 +153,19 @@ final class ManagerService implements AutoCloseable {
 
 	Map<String, Object> checkUpdate() {
 		Map<String, Object> result = updateChecker.check();
-		if (Boolean.TRUE.equals(result.get("updateAvailable"))) {
-			String latest = stringValue(result.get("latestVersion"));
-			try {
-				Map<String, Object> pending = updateInstaller.download(result);
-				result.put("pendingUpdate", pending);
-				result.put("download", Map.of(
-						"success", true,
-						"message", "更新包已自动下载并校验",
-						"pendingUpdate", pending
-				));
-				publishUpdateDownloadedMessage(pending);
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
-				result.put("download", Map.of("success", false, "message", "更新包下载被中断"));
-				publishUpdateDownloadFailedMessage(latest, "更新包下载被中断");
-			} catch (Exception e) {
-				String message = "自动下载更新包失败：" + rootMessage(e);
-				result.put("download", Map.of("success", false, "message", message));
-				publishUpdateDownloadFailedMessage(latest, message);
-			}
-		} else {
-			Map<String, Object> pending = updateInstaller.pending();
-			if (!pending.isEmpty()) {
-				result.put("pendingUpdate", pending);
-			}
+		Map<String, Object> pending = updateInstaller.pending();
+		if (!pending.isEmpty()) {
+			result.put("pendingUpdate", pending);
 		}
 		return result;
 	}
 
 	Map<String, Object> downloadUpdate() {
-		Map<String, Object> result = updateChecker.check();
+		Map<String, Object> result = updateChecker.status();
+		if (!Boolean.TRUE.equals(result.get("checked"))
+				|| !Boolean.TRUE.equals(result.get("updateAvailable"))) {
+			result = updateChecker.check();
+		}
 		if (!Boolean.TRUE.equals(result.get("updateAvailable"))) {
 			result.put("error", "no_update");
 			result.put("message", result.getOrDefault("message", "当前已是最新版本"));
@@ -180,14 +196,6 @@ final class ManagerService implements AutoCloseable {
 		if (pending.isEmpty()) {
 			return error("no_pending_update", "没有已下载的更新包，请先检查更新");
 		}
-		if ("staged".equals(stringValue(pending.get("status")))) {
-			Map<String, Object> output = new LinkedHashMap<>();
-			output.put("staged", true);
-			output.put("restartRequired", true);
-			output.put("pendingUpdate", pending);
-			output.put("message", "更新已暂存，请重新运行 PrimeBackup 启动脚本");
-			return output;
-		}
 		if (!config.usesManagedRuntime() && isMinecraftActive()) {
 			return error("server_online", "旁挂模式请先手动停止 Minecraft 后再应用更新");
 		}
@@ -200,18 +208,68 @@ final class ManagerService implements AutoCloseable {
 				}
 			}
 			Map<String, Object> staged = updateInstaller.stage(pending);
+			String nextAgentPath = stringValue(staged.get("agentNextPath"));
+			if (nextAgentPath.isBlank() || !Files.isRegularFile(Path.of(nextAgentPath))) {
+				return error(
+						"missing_update_agent",
+						"更新已暂存，但缺少待切换的 Manager Agent，请重新下载更新"
+				);
+			}
+			try {
+				restartScheduler.schedule(config.path(), Path.of(nextAgentPath));
+			} catch (Exception e) {
+				return error(
+						"restart_failed",
+						"更新已暂存，但自动重启管理服务失败，请重新运行 PrimeBackup 启动脚本："
+								+ rootMessage(e)
+				);
+			}
 			publishUpdateStagedMessage(staged);
 			Map<String, Object> output = new LinkedHashMap<>();
+			output.put("accepted", true);
 			output.put("staged", true);
+			output.put("restarting", true);
 			output.put("restartRequired", true);
 			output.put("pendingUpdate", staged);
-			output.put("message", "更新已暂存，请重新运行 PrimeBackup 启动脚本以切换到最新版本");
+			output.put("message", "更新已暂存，管理服务正在自动重启并加载新版本");
 			return output;
 		} catch (IllegalStateException e) {
 			return error("lifecycle_busy", rootMessage(e));
 		} catch (Exception e) {
 			return error("apply_failed", "应用更新失败：" + rootMessage(e));
 		}
+	}
+
+	private void runScheduledUpdateCheck() {
+		requestBackgroundUpdateCheck(true);
+	}
+
+	void requestBackgroundUpdateCheck() {
+		requestBackgroundUpdateCheck(false);
+	}
+
+	private void requestBackgroundUpdateCheck(boolean force) {
+		if (shuttingDown || !updateInstaller.pending().isEmpty()) {
+			return;
+		}
+		long now = System.currentTimeMillis();
+		synchronized (this) {
+			if (!shouldRunBackgroundUpdateCheck(now, lastBackgroundUpdateCheckAt, force)) {
+				return;
+			}
+			lastBackgroundUpdateCheckAt = now;
+		}
+		try {
+			Map<String, Object> result = updateChecker.check();
+			if (Boolean.TRUE.equals(result.get("updateAvailable"))) {
+				events.broadcast("{\"type\":\"update-available\"}");
+			}
+		} catch (RuntimeException ignored) {
+		}
+	}
+
+	static boolean shouldRunBackgroundUpdateCheck(long now, long lastCheckAt, boolean force) {
+		return force || lastCheckAt == 0L || now - lastCheckAt >= AUTO_UPDATE_EVENT_THROTTLE_MILLIS;
 	}
 
 	Map<String, Object> shutdownManager() {
@@ -284,25 +342,10 @@ final class ManagerService implements AutoCloseable {
 				"system",
 				"info",
 				"更新包已下载 " + version,
-				"新版本安装包已自动下载并校验，等待应用与重启",
-				"更新包已保存到当前实例的 updates 目录。请在设置页或顶部更新提示中停止服务并应用更新，然后重新运行 PrimeBackup 启动脚本完成版本切换。",
+				"新版本安装包已下载并校验，等待手动应用与重启",
+				"更新包已保存到当前实例的 updates 目录。请在设置页或顶部更新提示中点击应用更新；Minecraft 与 MCDR 会先安全停止，随后管理服务自动重启并加载新版本。",
 				details,
 				"update-downloaded:" + version
-		);
-	}
-
-	private void publishUpdateDownloadFailedMessage(String version, String message) {
-		publishMessage(
-				"system",
-				"warning",
-				"更新包下载失败 " + version,
-				message,
-				"已发现新版本，但自动下载安装包没有完成。网络恢复后可在设置页点击“重试下载更新”。",
-				List.of(
-						Map.of("label", "版本", "value", version),
-						Map.of("label", "错误", "value", message)
-				),
-				"update-download-failed:" + version
 		);
 	}
 
@@ -318,7 +361,7 @@ final class ManagerService implements AutoCloseable {
 				"info",
 				"更新已暂存，等待重启 Manager",
 				"v" + version + " 已替换到 mods 目录并准备好新的 Manager Agent",
-				"Minecraft 与 MCDR 已停止。请重新运行服务器根目录的 PrimeBackup 启动脚本；启动脚本会自动替换 Manager Agent，并由新版本加载最新模组。",
+			"Minecraft 与 MCDR 已停止。管理服务正在自动重启并替换 Manager Agent；浏览器恢复连接后会重新加载新版本页面。",
 				details,
 				"update-staged:" + version
 		);
@@ -818,7 +861,13 @@ final class ManagerService implements AutoCloseable {
 
 	@Override
 	public void close() {
+		updateScheduler.shutdownNow();
 		process.close();
+	}
+
+	@FunctionalInterface
+	interface RestartScheduler {
+		void schedule(Path configPath, Path nextAgent) throws IOException;
 	}
 }
 

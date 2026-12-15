@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "locale": "zh_cn",
+  "name": "简体中文",
+  "htmlLang": "zh-CN",
+  "packVersion": "1",
+  "fallback": "",
+  "text": {},
+  "messages": {
+    "channel.alpha": "早期测试版",
+    "channel.beta": "公开测试版",
+    "channel.stable": "稳定版",
+    "update.installed": "当前已是最新版本",
+    "update.available": "发现新版本"
+  },
+  "patterns": []
+}

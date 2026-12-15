@@ -4,7 +4,7 @@
 
 <a id="zh-cn"></a>
 
-> **当前版本：`0.8.8-alpha`（早期测试版）**
+> **当前版本：`0.8.9-alpha`（早期测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
 
@@ -41,7 +41,7 @@
 - 概览页显示实例状态、运行时长、当前身份、本机环境、最近消息、路径与快捷操作。
 - 用户与公钥页支持指定用户、备注、公钥文件识别、OpenSSH 指纹预览、重复/归属检测和合并 `authorized_keys` 使用说明。
 - 持久邮件式消息中心，记录启动发现、服务生命周期、配置、安全与备份事件。
-- Web 页面可通过 GitHub Release 检查更新、自动下载并校验更新包，并常驻提醒停止服务、应用更新和重启切换版本。
+- Manager 启动/重启、Minecraft 或 MCDR 启动/重启后都会后台检查一次 GitHub Release，并每 6 小时兜底检查；事件触发的检查有 10 分钟节流。发现新版本会显示 `NEW` 角标，点击版本号进入更新设置。检查更新不会自动下载，需手动下载并校验，确认后自动停止服务、重启管理服务并加载新版本。
 
 ## 目录结构
 
@@ -56,6 +56,8 @@ scripts                     通用 JAR 与多版本构建脚本
 tests                       Python Bridge 测试
 ```
 
+语言包格式、回退规则和外置包升级方式见 [docs/LOCALIZATION.md](docs/LOCALIZATION.md)。
+
 ## 构建方法
 
 要求：Java 25+、Gradle Wrapper，以及首次构建时访问网络下载 Minecraft/Fabric 依赖。
@@ -67,7 +69,7 @@ tests                       Python Bridge 测试
 产物：
 
 ```text
-build/libs/primebackup-server-porting-0.8.8-alpha.jar
+build/libs/primebackup-server-porting-0.8.9-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -138,7 +140,7 @@ Linux/macOS 说明：
 
 ## 公开开源仓库与更新检查
 
-本仓库已公开开源。Web 设置页提供“项目仓库与 GitHub 更新”，直接通过 GitHub 公开 Releases 接口检查新版本，普通用户无需配置令牌。发现新版本后会自动下载并校验安装包，下载完成后在页面顶部持续显示重启与替换提示；应用更新时会安全停止服务、替换模组并准备新的 Manager Agent，再运行一次启动脚本即可切换到最新版本。
+本仓库已公开开源。Web 设置页提供“项目仓库与 GitHub 更新”，直接通过 GitHub 公开 Releases 接口检查新版本，普通用户无需配置令牌。Manager 每次启动或重启、Minecraft/MCDR 每次启动或重启后都会后台检查一次，并每 6 小时兜底检查；事件触发的检查最多每 10 分钟执行一次，避免频繁访问 GitHub。发现新版本后，版本号旁会显示 `NEW` 角标，点击可跳转到更新设置。点击“检查更新”只查询版本，不会自动下载安装包；需要点击“下载更新”并校验后，再由用户确认停止服务、替换模组、重启管理后台与 Web 服务并加载新版本。
 
 - 公开仓库可直接检查，无需配置 GitHub Token。
 - 只有后续将仓库或 fork 设为私有，才需要在运行环境中自行提供只读令牌；切勿将真实令牌写入或提交到仓库文件。程序只从环境变量读取，不写入项目、配置页面响应或消息中心。
@@ -185,7 +187,7 @@ PrimeBackupPorting 采用与上游一致的 `LGPL-3.0-only`。上游 MCDReforged
 
 [简体中文](#zh-cn)
 
-> **Current version: `0.8.8-alpha` (Early Access)**
+> **Current version: `0.8.9-alpha` (Early Access)**
 >
 > This is an early test release. Interfaces, pages, and data organization may still change. Back up your worlds and configuration before upgrading or testing.
 
@@ -222,7 +224,7 @@ This project and its combined distributions use `LGPL-3.0-only`, matching upstre
 - Overview shows instance state, uptime, current identity, host environment, recent messages, paths, and quick actions.
 - Accounts and Keys provides per-user notes, public-key file recognition, OpenSSH fingerprint preview, duplicate/owner detection, and merged `authorized_keys` guidance.
 - Persistent mail-style message center for startup discovery, service lifecycle, configuration, security, and backup events.
-- Web update checks through GitHub Releases, automatic package download and verification, and a persistent reminder to stop services, apply the update, and restart into the new version.
+- The Manager checks GitHub Releases after every Manager startup/restart and every Minecraft/MCDR startup or restart, with a 6-hour fallback interval and a 10-minute throttle for event-driven checks. When a newer version exists, a `NEW` badge appears on the version label and clicking it opens update settings. Checking for updates never downloads automatically; download and verification are explicit, and applying the update stops services, restarts the management web service, and loads the new version.
 
 ## Project Layout
 
@@ -237,6 +239,8 @@ scripts                     Universal JAR and compatibility build scripts
 tests                       Python Bridge tests
 ```
 
+Localization pack schema, fallback rules, and external pack upgrades are documented in [docs/LOCALIZATION.md](docs/LOCALIZATION.md).
+
 ## Build
 
 Requirements: Java 25+, Gradle Wrapper, and network access on the first build to download Minecraft/Fabric dependencies.
@@ -248,7 +252,7 @@ Requirements: Java 25+, Gradle Wrapper, and network access on the first build to
 Outputs:
 
 ```text
-build/libs/primebackup-server-porting-0.8.8-alpha.jar
+build/libs/primebackup-server-porting-0.8.9-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -319,7 +323,7 @@ Linux/macOS notes:
 
 ## Public Repository and Updates
 
-This repository is public open source. The Settings page provides project repository and GitHub update controls using the public GitHub Releases API, so regular users do not need a token. When a new release is found, the update package is downloaded and verified automatically. A persistent banner then reminds you to stop services, apply the update, and restart with the latest version.
+This repository is public open source. The Settings page provides project repository and GitHub update controls using the public GitHub Releases API, so regular users do not need a token. The Manager checks for updates after every Manager startup/restart and every Minecraft/MCDR startup or restart, with a 6-hour fallback interval and a 10-minute throttle for event-driven checks. A newer version is marked with a `NEW` badge next to the version label; clicking the badge opens update settings. Checking for updates only queries release information and does not download automatically. After an explicit download and verification, applying the update stops Minecraft/MCDR, replaces the mod and Manager Agent, and automatically restarts the management web service into the new version.
 
 - Public repositories can be checked without a GitHub token.
 - Only if the repository or a fork is later made private would a read-only token need to be supplied by the runtime environment. Never write or commit a real token to repository files. The program reads it only from environment variables and never writes it to project files, API responses, or the message center.

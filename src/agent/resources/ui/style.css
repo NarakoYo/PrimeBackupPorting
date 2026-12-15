@@ -199,12 +199,15 @@ button {
 .brand-version {
 	display: inline-flex;
 	align-items: center;
+	gap: 5px;
 	width: fit-content;
 	margin-top: 6px;
 	padding: 2px 6px;
+	border: 0;
 	border-radius: 4px;
 	background: rgba(255, 255, 255, .1);
 	color: #a6d8ff;
+	cursor: pointer;
 	font: 700 10px/1.35 "Cascadia Mono", Consolas, monospace;
 }
 
@@ -216,6 +219,29 @@ button {
 .brand-version.beta {
 	background: #23466f;
 	color: #d9eaff;
+}
+
+.brand-version:hover,
+.brand-version:focus-visible {
+	filter: brightness(1.12);
+	outline: none;
+}
+
+.brand-version.has-update {
+	box-shadow: 0 0 0 1px rgba(255, 203, 107, .5);
+}
+
+.update-new-badge {
+	display: inline-flex;
+	align-items: center;
+	padding: 1px 4px;
+	border-radius: 3px;
+	background: #f5b942;
+	color: #281900;
+	font-size: 8px;
+	font-weight: 850;
+	letter-spacing: 0;
+	line-height: 1.25;
 }
 
 .brand small {
@@ -2530,6 +2556,10 @@ select {
 	background: #fbf5e9;
 }
 
+.warning-text {
+	color: var(--warning);
+}
+
 .eula-panel {
 	display: flex;
 	align-items: center;
@@ -2646,6 +2676,10 @@ select {
 	width: fit-content;
 	color: var(--accent-strong);
 	font-weight: 650;
+}
+
+.update-result .button {
+	justify-self: start;
 }
 
 .update-result pre {

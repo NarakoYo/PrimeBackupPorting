@@ -51,6 +51,7 @@ final class ProcessSupervisor implements AutoCloseable {
 	private final Consumer<String> eventSink;
 	private final BooleanSupplier minecraftActiveProbe;
 	private final BooleanSupplier minecraftStartingProbe;
+	private final Runnable lifecycleRestartListener;
 	private final ExecutorService lifecycleExecutor = Executors.newSingleThreadExecutor(
 			Thread.ofPlatform().name("primebackup-lifecycle").daemon(true).factory()
 	);
@@ -69,13 +70,15 @@ final class ProcessSupervisor implements AutoCloseable {
 			RuntimeManager runtime,
 			Consumer<String> eventSink,
 			BooleanSupplier minecraftActiveProbe,
-			BooleanSupplier minecraftStartingProbe
+			BooleanSupplier minecraftStartingProbe,
+			Runnable lifecycleRestartListener
 	) {
 		this.config = config;
 		this.runtime = runtime;
 		this.eventSink = eventSink;
 		this.minecraftActiveProbe = minecraftActiveProbe;
 		this.minecraftStartingProbe = minecraftStartingProbe;
+		this.lifecycleRestartListener = lifecycleRestartListener;
 	}
 
 	State state() {
@@ -179,6 +182,7 @@ final class ProcessSupervisor implements AutoCloseable {
 		lifecycleExecutor.submit(() -> {
 			try {
 				startNow();
+				notifyLifecycleRestart();
 			} finally {
 				finishOperation();
 			}
@@ -235,10 +239,12 @@ final class ProcessSupervisor implements AutoCloseable {
 						return;
 					}
 					startNow();
+					notifyLifecycleRestart();
 					log("[manager] restarted Minecraft while MCDR remains online");
 				} else {
 					stopNow(30);
 					startNow();
+					notifyLifecycleRestart();
 				}
 			} catch (Exception e) {
 				lastError = rootMessage(e);
@@ -256,6 +262,7 @@ final class ProcessSupervisor implements AutoCloseable {
 				stopAllNow(60);
 				if (!Thread.currentThread().isInterrupted()) {
 					startNow();
+					notifyLifecycleRestart();
 				}
 			} catch (Exception e) {
 				lastError = rootMessage(e);
@@ -278,6 +285,16 @@ final class ProcessSupervisor implements AutoCloseable {
 		pendingOperation = operation;
 		operationPending.set(true);
 		return true;
+	}
+
+	private void notifyLifecycleRestart() {
+		if (lifecycleRestartListener == null) {
+			return;
+		}
+		try {
+			lifecycleRestartListener.run();
+		} catch (RuntimeException ignored) {
+		}
 	}
 
 	private synchronized void finishOperation() {

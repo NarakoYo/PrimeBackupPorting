@@ -62,16 +62,7 @@ final class UpdateInstaller {
 	}
 
 	synchronized void markAppliedIfCurrent() {
-		Map<String, Object> pending = pending();
-		if (pending.isEmpty()) {
-			return;
-		}
-		if (ManagerMain.VERSION.equals(string(pending.get("version")))) {
-			try {
-				Files.deleteIfExists(pendingFile);
-			} catch (IOException ignored) {
-			}
-		}
+		pending();
 	}
 
 	synchronized Map<String, Object> pending() {
@@ -89,6 +80,13 @@ final class UpdateInstaller {
 			String version = string(value.get("version"));
 			if (!version.isBlank() && version.equals(ManagerMain.VERSION)) {
 				Files.deleteIfExists(pendingFile);
+				String nextAgentPath = string(value.get("agentNextPath"));
+				if (!nextAgentPath.isBlank()) {
+					try {
+						Files.deleteIfExists(Path.of(nextAgentPath));
+					} catch (IOException ignored) {
+					}
+				}
 				return Map.of();
 			}
 			return value;
@@ -147,7 +145,7 @@ final class UpdateInstaller {
 			pending.put("size", Files.size(finalJar));
 			pending.put("downloadedAt", Instant.now().toString());
 			pending.put("status", "downloaded");
-			pending.put("message", "更新包已下载，等待应用并重启相关服务");
+			pending.put("message", "更新包已下载并校验，等待应用并自动重启管理服务");
 			writePending(pending);
 			return pending;
 		} catch (IOException | InterruptedException | RuntimeException e) {
@@ -218,7 +216,7 @@ final class UpdateInstaller {
 		staged.put("previousMods", previousMods);
 		staged.put("backupDirectory", backupDirectory.toString());
 		staged.put("stagedAt", Instant.now().toString());
-		staged.put("message", "更新已暂存，请重新运行 PrimeBackup 启动脚本以切换到最新版本");
+		staged.put("message", "更新已暂存，等待 Manager 自动重启并加载新版本");
 		writePending(staged);
 		return staged;
 	}

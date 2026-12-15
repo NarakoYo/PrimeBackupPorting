@@ -28,7 +28,10 @@
 				<div>
 					<strong>PrimeBackup</strong>
 					<small id="instance-label">Fabric 26.3</small>
-					<span class="brand-version" id="app-version-badge">v__PRIME_BACKUP_VERSION__</span>
+					<button class="brand-version" id="app-version-badge" type="button" title="打开版本与更新设置">
+						<span id="app-version-text">v__PRIME_BACKUP_VERSION__</span>
+						<span class="update-new-badge hidden" id="app-update-new">NEW</span>
+					</button>
 				</div>
 			</div>
 			<nav class="nav" aria-label="主导航">
@@ -726,7 +729,7 @@
 								<div>
 									<p class="eyebrow">General</p>
 									<h3>基础运行</h3>
-									<p>实例名称、运行模式、服务器目录和 Java 内存。</p>
+									<p>实例名称、运行模式、服务器目录和 Minecraft 内存。</p>
 								</div>
 							</div>
 							<div class="panel settings-panel">
@@ -750,7 +753,7 @@
 									<label>Minecraft 版本
 										<input name="minecraftVersion" form="settings-form">
 									</label>
-									<label>Java 内存上限（MiB）
+									<label>Minecraft 服务端 Java 内存上限（MiB）
 										<input name="memoryMb" type="number" min="512" max="65536" form="settings-form">
 									</label>
 									<label>服务器 JAR
@@ -774,7 +777,7 @@
 									</label>
 								</div>
 								<div class="field-note">
-									网页只显示实例相对路径，不暴露本机绝对目录。服务器 JAR 可填写服务器目录内的相对文件名；如需移动服务器目录或工作区，请在 <code>config/primebackup/manager.properties</code> 中维护。
+									网页只显示实例相对路径，不暴露本机绝对目录。内存上限用于设置 Minecraft 服务端 JVM 的 <code>-Xms/-Xmx</code>，不影响独立管理后台与 MCDR；保存后会同步更新 MCDR 的 <code>config.yml</code> 并备份原文件，需重启 MCDR 与 Minecraft 后生效。服务器 JAR 可填写服务器目录内的相对文件名；如需移动服务器目录或工作区，请在 <code>config/primebackup/manager.properties</code> 中维护。
 								</div>
 								<div class="form-actions">
 									<button class="button primary" id="save-settings" type="submit" form="settings-form">
@@ -1017,6 +1020,38 @@
 								</div>
 								<div class="field-note">主题、动画偏好保存在当前浏览器，不会影响服务器配置，也不会写入日志或同步到其他用户。</div>
 							</div>
+							<section class="panel settings-panel localization-panel" id="localization-panel">
+								<div class="panel-head">
+									<div>
+										<h2>语言与本地化</h2>
+										<p>选择内置语言或外置 JSON 语言包；外置包可独立升级并自动回退到中文基线。</p>
+									</div>
+								</div>
+								<div class="settings-grid">
+									<label>界面语言
+										<select id="ui-locale-select">
+											<option value="zh_cn">简体中文（zh_cn）</option>
+										</select>
+									</label>
+									<label>外置语言包（.json）
+										<span class="inline-field">
+											<input id="locale-pack-file" type="file" accept=".json,application/json">
+											<button class="button secondary" id="import-locale-pack" type="button">
+												<i data-lucide="file-json"></i>导入
+											</button>
+										</span>
+									</label>
+								</div>
+								<div class="field-note" id="localization-status">正在读取语言包信息...</div>
+								<div class="form-actions">
+									<button class="button primary" id="save-ui-locale" type="button">
+										<i data-lucide="languages"></i>保存并刷新界面
+									</button>
+									<button class="button secondary" id="reload-locale-packs" type="button">
+										<i data-lucide="refresh-cw"></i>重新加载语言包
+									</button>
+								</div>
+							</section>
 						</section>
 
 						<section class="settings-section" data-settings-section="accounts">
@@ -1258,14 +1293,14 @@
 								<div>
 									<p class="eyebrow">Updates</p>
 									<h3>更新与维护</h3>
-									<p>检查 GitHub Release、下载并暂存更新包，或查看当前版本信息。</p>
+									<p>定期检查 GitHub Release；确认后再下载并重启更新。</p>
 								</div>
 							</div>
 							<section class="panel update-panel" id="update-panel">
 								<div class="panel-head auth-panel-head">
 									<div>
 										<h2>项目仓库与 GitHub 更新</h2>
-										<p>通过 GitHub Release 检查新版本，自动下载并校验安装包。</p>
+										<p>检查更新不会自动下载安装包；发现新版本后可手动下载并重启应用。</p>
 									</div>
 									<div class="panel-head-actions">
 										<a class="button secondary" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">
@@ -1281,7 +1316,7 @@
 									<div><span>发布渠道</span><strong id="update-channel">-</strong></div>
 									<div><span>上传仓库</span><a id="update-repository-link" href="__PRIME_BACKUP_REPOSITORY_URL__" target="_blank" rel="noreferrer">__PRIME_BACKUP_REPOSITORY_URL__</a></div>
 								</div>
-								<div class="update-result" id="update-result">点击“检查更新”访问 GitHub Release 获取最新版本信息。</div>
+								<div class="update-result" id="update-result">点击“检查更新”访问 GitHub Release 查看新版本；确认后再下载并重启更新。</div>
 							</section>
 						</section>
 
@@ -1808,6 +1843,7 @@
 		</form>
 	</dialog>
 
+	<script src="/localization.js?v=__PRIME_BACKUP_VERSION__"></script>
 	<script src="/lucide.min.js?v=__PRIME_BACKUP_VERSION__"></script>
 	<script type="module" src="/app.js?v=__PRIME_BACKUP_VERSION__"></script>
 </body>

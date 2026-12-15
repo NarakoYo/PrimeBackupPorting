@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.8.9-alpha
+
+- 应用更新后会安全停止 Minecraft 与 MCDR，替换模组和 Manager Agent，并自动重启管理后台与 Web 服务；浏览器恢复连接后自动重新加载新版本页面。
+- Manager 启动/重启、Minecraft 或 MCDR 启动/重启后都后台检查一次 GitHub Release，并每 6 小时兜底检查；事件触发的检查有 10 分钟节流。发现新版本时版本号旁显示 `NEW` 角标，点击跳转更新设置。
+- “检查更新”改为只查询版本信息，不再自动下载安装包；下载、校验和应用重启均由用户确认后执行。
+- Minecraft 内存上限明确作用于服务端 JVM 的 `-Xms/-Xmx`；保存时同步更新 MCDR `config.yml` 并备份原文件，需重启 MCDR 与 Minecraft 生效。
+- 新增可配置本地化文本方案：内置简体中文与英文预览包，支持 `config/primebackup/locales/` 外置 JSON 语言包、版本化 schema、回退合并、设置页选择/导入/重载与运行时文本翻译。
+- 补充自动重启、Agent 替换、内存参数写回及自定义 JVM/服务端启动参数生效测试。
+
 ## 0.8.8-alpha
 
 - 管理服务与游戏服务解耦：支持单独关闭管理后台；关闭时按子进程树安全停止 Minecraft 与 MCDR；快速启动脚本使用实例级单实例锁并自动打开管理后台。

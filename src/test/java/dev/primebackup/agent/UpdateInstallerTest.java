@@ -109,13 +109,18 @@ class UpdateInstallerTest {
 		UpdateInstaller installer = new UpdateInstaller(config, new RuntimeManager(config));
 		Files.createDirectories(installer.updatesDirectory());
 		Path pendingFile = installer.updatesDirectory().resolve("pending-update.json");
+		Path nextAgent = tempDirectory.resolve("primebackup-agent.next.jar");
+		Files.writeString(nextAgent, "next-agent", StandardCharsets.UTF_8);
 		Files.writeString(
 				pendingFile,
-				"{\"version\":\"" + ManagerMain.VERSION + "\",\"status\":\"staged\"}\n",
+				"{\"version\":\"" + ManagerMain.VERSION + "\",\"status\":\"staged\","
+						+ "\"agentNextPath\":\"" + nextAgent.toString().replace("\\", "\\\\")
+						+ "\"}\n",
 				StandardCharsets.UTF_8
 		);
 		installer.markAppliedIfCurrent();
 		assertFalse(Files.exists(pendingFile));
+		assertFalse(Files.exists(nextAgent));
 		assertTrue(installer.pending().isEmpty());
 	}
 

@@ -132,7 +132,7 @@ final class UpdateChecker {
 			}
 			output.put("updateAvailable", updateAvailable);
 			output.put("message", updateAvailable
-					? "发现新版本 " + latestVersion
+					? "发现新版本 " + latestVersion + "，下载后请重启更新"
 					: "当前已是最新版本");
 			cached = output;
 			return output;

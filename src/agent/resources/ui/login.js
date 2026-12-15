@@ -11,6 +11,7 @@ const passwordInput = document.getElementById("login-password");
 const submitButton = document.getElementById("login-submit");
 const versionMeta = document.querySelector('meta[name="primebackup-version"]')?.content || "";
 const versionChannel = document.getElementById("login-version-channel");
+window.PrimeBackupI18n?.init?.();
 
 function applySavedTheme() {
 	let mode = "system";

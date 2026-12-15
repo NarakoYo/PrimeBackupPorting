@@ -166,6 +166,22 @@ class ManagerConfigTest {
 	}
 
 	@Test
+	void persistsAndValidatesUiLocale() throws Exception {
+		Path file = tempDirectory.resolve("manager.properties");
+		ManagerConfig config = ManagerConfig.load(file);
+
+		assertEquals("zh_cn", config.uiLocale());
+		Map<String, Object> validation = config.validateChanges(Map.of("uiLocale", "EN-us"));
+		assertEquals(true, validation.get("valid"));
+		config.update(Map.of("uiLocale", "EN-us"));
+		assertEquals("en_us", config.uiLocale());
+		assertEquals("en_us", ManagerConfig.load(file).uiLocale());
+
+		Map<String, Object> invalid = config.validateChanges(Map.of("uiLocale", "../escape"));
+		assertEquals(false, invalid.get("valid"));
+	}
+
+	@Test
 	void validatesImportantChangesWithoutPartiallyWritingThem() throws Exception {
 		Path file = tempDirectory.resolve("manager.properties");
 		ManagerConfig config = ManagerConfig.load(file);
@@ -177,6 +193,8 @@ class ManagerConfigTest {
 		assertEquals(true, validation.get("valid"));
 		assertEquals(true, validation.get("important"));
 		assertEquals(true, validation.get("requiresServiceRestart"));
+		assertTrue(((java.util.List<?>) validation.get("warnings")).stream()
+				.anyMatch(item -> String.valueOf(item).contains("-Xms/-Xmx")));
 		assertEquals(2048, config.memoryMb());
 
 		assertThrows(IllegalArgumentException.class,

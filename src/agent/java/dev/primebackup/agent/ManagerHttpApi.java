@@ -84,6 +84,10 @@ final class ManagerHttpApi implements AutoCloseable {
 				sendUi(exchange, "boot-theme.js", "text/javascript; charset=utf-8");
 				return;
 			}
+			if (path.equals("/localization.js")) {
+				sendUi(exchange, "localization.js", "text/javascript; charset=utf-8");
+				return;
+			}
 			if (path.equals("/style.css")) {
 				sendUi(exchange, "style.css", "text/css; charset=utf-8");
 				return;
@@ -98,6 +102,11 @@ final class ManagerHttpApi implements AutoCloseable {
 			}
 			if (path.equals("/health")) {
 				sendJson(exchange, 200, Map.of("ok", true, "version", ManagerMain.VERSION));
+				return;
+			}
+			if (path.equals("/api/v1/localization") && exchange.getRequestMethod().equals("GET")) {
+				String requestedLocale = query(exchange).get("locale");
+				sendJson(exchange, 200, service.localization().bundle(requestedLocale));
 				return;
 			}
 			if (path.equals("/api/v1/auth/status") && exchange.getRequestMethod().equals("GET")) {
@@ -200,6 +209,47 @@ final class ManagerHttpApi implements AutoCloseable {
 		String method = exchange.getRequestMethod();
 		switch (path) {
 			case "/api/v1/status" -> get(exchange, method, () -> service.status());
+			case "/api/v1/localization" -> {
+				if (!requirePost(exchange, method)) {
+					return;
+				}
+				String locale = LocalizationManager.normalizeLocale(
+						stringValue(readBody(exchange).get("locale"))
+				);
+				if (locale.isBlank()) {
+					sendJson(exchange, 400, Map.of(
+							"error", "invalid_locale",
+							"message", "界面语言代码格式无效，例如 zh_cn 或 en_us"
+					));
+					return;
+				}
+				service.config().update(Map.of("uiLocale", locale));
+				sendJson(exchange, 200, Map.of(
+						"updated", true,
+						"locale", locale,
+						"bundle", service.localization().bundle(locale)
+				));
+			}
+			case "/api/v1/localization/install" -> {
+				if (!requirePost(exchange, method)) {
+					return;
+				}
+				Map<String, Object> body = readBody(exchange);
+				Map<String, Object> result = service.localization().install(
+						stringValue(body.get("fileName")),
+						stringValue(body.get("content"))
+				);
+				sendJson(exchange, 200, result);
+			}
+			case "/api/v1/localization/reload" -> {
+				if (!requirePost(exchange, method)) {
+					return;
+				}
+				sendJson(exchange, 200, Map.of(
+						"reloaded", true,
+						"bundle", service.localization().bundle()
+				));
+			}
 			case "/api/v1/system/info" -> get(exchange, method, () -> systemInfo(exchange));
 			case "/api/v1/events/ticket" -> {
 				if (!requirePost(exchange, method)) {
@@ -394,14 +444,33 @@ final class ManagerHttpApi implements AutoCloseable {
 						sendJson(exchange, 400, response);
 						return;
 					}
+					@SuppressWarnings("unchecked")
+					List<Map<String, Object>> changedConfigs =
+							(List<Map<String, Object>>) validation.get("changes");
+					int proposedMemoryMb = service.config().memoryMb();
+					boolean memoryChanged = false;
+					for (Map<String, Object> change : changedConfigs) {
+						if ("memoryMb".equals(String.valueOf(change.get("field")))) {
+							proposedMemoryMb = jsonInteger(change.get("after"), "Java 内存上限");
+							memoryChanged = true;
+						}
+					}
+					if (memoryChanged) {
+						try {
+							service.runtime().updateMinecraftMemoryLimit(proposedMemoryMb);
+						} catch (Exception e) {
+							sendJson(exchange, 500, Map.of(
+									"error", "minecraft_startup_update_failed",
+									"message", "无法更新 Minecraft 启动内存参数：" + rootMessage(e)
+							));
+							return;
+						}
+					}
 					boolean wasRemoteLoginEnabled = service.config().remoteLoginEnabled();
 					service.config().update(changes);
 					if (wasRemoteLoginEnabled && !service.config().remoteLoginEnabled()) {
 						auth.invalidateAll();
 					}
-					@SuppressWarnings("unchecked")
-					List<Map<String, Object>> changedConfigs =
-							(List<Map<String, Object>>) validation.get("changes");
 					String actor = actorLabel(exchange);
 					service.publishMessage(
 							"config",
@@ -1457,9 +1526,21 @@ final class ManagerHttpApi implements AutoCloseable {
 	private static final class RequestBodyTooLargeException extends RuntimeException {
 	}
 
-	private static Map<String, String> strings(Map<String, Object> source) {
+	static Map<String, String> strings(Map<String, Object> source) {
 		Map<String, String> output = new LinkedHashMap<>();
-		source.forEach((key, value) -> output.put(key, value == null ? "" : String.valueOf(value)));
+		source.forEach((key, value) -> {
+			String text;
+			if (value == null) {
+				text = "";
+			} else if (value instanceof Number number
+					&& Double.isFinite(number.doubleValue())
+					&& number.doubleValue() == Math.rint(number.doubleValue())) {
+				text = Long.toString(number.longValue());
+			} else {
+				text = String.valueOf(value);
+			}
+			output.put(key, text);
+		});
 		return output;
 	}
 

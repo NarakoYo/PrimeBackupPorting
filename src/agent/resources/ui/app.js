@@ -6,6 +6,19 @@
 
 import { api, post, appVersion, repositoryUrl } from "/api-client.js?v=__PRIME_BACKUP_VERSION__";
 
+const i18n = window.PrimeBackupI18n;
+await i18n?.init?.();
+const t = (key, variables, fallback) => (
+	i18n?.t ? i18n.t(key, variables, fallback) : String(fallback ?? key)
+);
+const translateText = (value) => (
+	i18n?.translateText ? i18n.translateText(value) : String(value ?? "")
+);
+const nativeConfirm = window.confirm.bind(window);
+const confirm = (message) => nativeConfirm(translateText(message));
+const nativePrompt = window.prompt.bind(window);
+const prompt = (message, defaultValue) => nativePrompt(translateText(message), defaultValue);
+
 const guideStorageKey = "primebackup.guide.v1";
 const guideCookieKey = "primebackup_guide";
 const pageReloadStorageKey = "primebackup.page-reload-at";
@@ -25,13 +38,14 @@ const configFieldLabels = {
 	serverDirectory: "服务器目录",
 	serverJar: "服务器 JAR",
 	pythonCommand: "系统 Python 命令",
-	memoryMb: "Java 内存上限",
+	memoryMb: "Minecraft Java 内存上限",
 	minecraftVersion: "Minecraft 版本",
 	instanceName: "实例名称",
 	eulaAccepted: "Minecraft EULA",
 	autoStartServer: "启动时自动启动 Minecraft",
 	trustedNetworkAdmin: "内网玩家自动管理员",
 	remoteLoginEnabled: "外部用户登录",
+	uiLocale: "界面语言",
 	language: "MCDR 语言",
 	handler: "服务端 Handler",
 	encoding: "输入编码",
@@ -155,6 +169,7 @@ let messageState = {
 let managerConnectionLost = false;
 let pageReloading = false;
 let managerShutdownRequested = false;
+let updateRestartRequested = false;
 let identityState = null;
 let systemInfo = null;
 let activeSettingsTab = "general";
@@ -219,9 +234,9 @@ function releaseChannel(version = appVersion) {
 
 function releaseChannelLabel(version = appVersion) {
 	const channel = releaseChannel(version);
-	if (channel === "alpha") return "早期测试版";
-	if (channel === "beta") return "公开测试版";
-	return "稳定版";
+	if (channel === "alpha") return t("channel.alpha", null, "早期测试版");
+	if (channel === "beta") return t("channel.beta", null, "公开测试版");
+	return t("channel.stable", null, "稳定版");
 }
 
 function applyVersionPresentation() {
@@ -229,9 +244,10 @@ function applyVersionPresentation() {
 	const versionText = `v${appVersion}`;
 	const badge = $("#app-version-badge");
 	if (badge) {
-		badge.textContent = versionText;
 		badge.className = `brand-version ${channel}`;
 	}
+	const badgeText = $("#app-version-text");
+	if (badgeText) badgeText.textContent = versionText;
 	const sidebarVersion = $("#sidebar-version");
 	if (sidebarVersion) sidebarVersion.textContent = versionText;
 	const currentVersion = $("#update-current-version");
@@ -338,9 +354,49 @@ function initAppearancePreferences() {
 	});
 }
 
+async function loadLocalizationSettings(force = false) {
+	const select = $("#ui-locale-select");
+	if (!select) return;
+	try {
+		const suffix = force ? `?refresh=1&_=${Date.now()}` : "";
+		const bundle = await api(`/api/v1/localization${suffix}`);
+		const available = Array.isArray(bundle.available) ? bundle.available : [];
+		const selected = bundle.requestedLocale || bundle.locale || "zh_cn";
+		select.innerHTML = available.map((item) => {
+			const source = item.builtin ? "" : " · 外置";
+			return `<option value="${escapeHtml(item.locale)}">${escapeHtml(item.name || item.locale)}（${escapeHtml(item.locale)}${source}）</option>`;
+		}).join("");
+		if (selected && ![...select.options].some((option) => option.value === selected)) {
+			select.insertAdjacentHTML(
+				"beforeend",
+				`<option value="${escapeHtml(selected)}">${escapeHtml(selected)}</option>`,
+			);
+		}
+		select.value = selected;
+		const current = available.find((item) => item.locale === bundle.locale);
+		const warnings = Array.isArray(bundle.warnings) ? bundle.warnings : [];
+		const lines = [
+			`当前语言包：<strong>${escapeHtml(current?.name || bundle.name || bundle.locale || "zh_cn")}</strong>（schema v${escapeHtml(bundle.schemaVersion || 1)} · 包版本 ${escapeHtml(bundle.packVersion || "1")}）`,
+			"外置语言包目录：<code>config/primebackup/locales</code>",
+		];
+		if (bundle.missingLocale) {
+			lines.push("配置的语言包不存在，已回退到简体中文。");
+		}
+		if (warnings.length) {
+			lines.push(`<span class="warning-text">${warnings.map((item) => escapeHtml(item)).join("；")}</span>`);
+		}
+		const status = $("#localization-status");
+		if (status) status.innerHTML = lines.join("<br>");
+		renderIcons();
+	} catch (error) {
+		const status = $("#localization-status");
+		if (status) status.textContent = `读取语言包失败：${error.message}`;
+	}
+}
+
 function notify(message, error = false) {
 	const notice = $("#notice");
-	notice.textContent = message;
+	notice.textContent = translateText(message);
 	notice.classList.toggle("error", error);
 	notice.classList.remove("hidden");
 	clearTimeout(notify.timer);
@@ -407,6 +463,7 @@ function setActiveView(view) {
 		loadPreferences();
 		loadAuthUsers();
 		loadUpdateStatus();
+		loadLocalizationSettings();
 		loadSystemInfo();
 		loadIdentityStatus();
 		loadMinecraftConfig();
@@ -728,7 +785,13 @@ async function loadStatus() {
 	} catch (error) {
 		managerConnectionLost = true;
 		$("#bridge-dot").className = "status-dot offline";
-		if (managerShutdownRequested) {
+		if (updateRestartRequested) {
+			$("#bridge-label").textContent = "管理服务正在重启";
+			showManagerShutdownOverlay(
+				"正在重启管理服务",
+				"正在切换到新版本并等待管理后台恢复连接，请稍候...",
+			);
+		} else if (managerShutdownRequested) {
 			$("#bridge-label").textContent = "管理服务已关闭";
 			showManagerShutdownOverlay(
 				"管理服务已关闭",
@@ -2834,6 +2897,18 @@ async function loadDatabase() {
 	}
 }
 
+function renderVersionUpdateBadge(updateAvailable, version = "") {
+	const badge = $("#app-version-badge");
+	const marker = $("#app-update-new");
+	if (marker) marker.classList.toggle("hidden", !updateAvailable);
+	if (badge) {
+		badge.classList.toggle("has-update", Boolean(updateAvailable));
+		badge.title = updateAvailable
+			? `发现新版本${version ? ` v${version}` : ""}，点击打开更新设置`
+			: "打开版本与更新设置";
+	}
+}
+
 function renderPendingUpdateBanner(pending) {
 	const banner = $("#pending-update-banner");
 	if (!banner) return;
@@ -2846,15 +2921,17 @@ function renderPendingUpdateBanner(pending) {
 	banner.classList.toggle("staged", staged);
 	$("#pending-update-title").textContent = staged
 		? `更新已暂存：v${pending.version}`
-		: `更新已下载：v${pending.version}`;
+		: `更新包已下载：v${pending.version}`;
 	$("#pending-update-text").textContent = staged
-		? "请重新运行 PrimeBackup 启动脚本（启动PrimeBackup.bat / Start-PrimeBackup.ps1），启动时会自动替换 Manager Agent 并加载最新模组。"
-		: `安装包已下载到 ${displayPath(pending.jarPath || "当前实例 updates 目录")}。点击“停止服务并应用更新”后可完成版本切换准备。`;
+		? "新版本已暂存到 mods 目录并准备好新的 Manager Agent，点击“重启管理服务”完成切换。"
+		: `安装包已下载并校验到 ${displayPath(pending.jarPath || "当前实例 updates 目录")}。点击“停止服务并应用更新”后将自动重启管理服务并加载新版本。`;
 	const applyButton = $("#apply-pending-update");
 	if (applyButton) {
-		applyButton.classList.toggle("hidden", staged);
+		applyButton.classList.remove("hidden");
 		applyButton.disabled = false;
-		applyButton.innerHTML = '<i data-lucide="package-check"></i>停止服务并应用更新';
+		applyButton.innerHTML = staged
+			? '<i data-lucide="refresh-cw"></i>重启管理服务并应用更新'
+			: '<i data-lucide="package-check"></i>停止服务并应用更新';
 	}
 	const link = $("#pending-update-release-link");
 	const releaseUrl = safeHttpUrl(pending.releaseUrl);
@@ -2878,18 +2955,20 @@ function renderUpdateStatus(result) {
 	}
 	const pending = result?.pendingUpdate || result?.download?.pendingUpdate || null;
 	renderPendingUpdateBanner(pending);
+	renderVersionUpdateBadge(
+		Boolean(result?.updateAvailable) || Boolean(pending),
+		result?.latestVersion || pending?.version || "",
+	);
 	if (!result || result.checked === false) {
 		target.className = "update-result";
 		if (pending) {
 			target.innerHTML = `
 				<strong><i data-lucide="download"></i>更新包已准备好：v${escapeHtml(pending.version)}</strong>
-				<span>${pending.status === "staged" ? "已暂存到 mods 目录并准备好新 Agent，请重新运行启动脚本。" : "已自动下载并校验，可停止服务并应用更新。"}</span>
-				${pending.status === "staged"
-					? ""
-					: '<button class="button primary apply-update-action" type="button"><i data-lucide="package-check"></i>停止服务并应用更新</button>'}
+				<span>${pending.status === "staged" ? "已暂存到 mods 目录并准备好新 Agent，重启管理服务即可完成切换。" : "已下载并校验，可停止服务、应用更新并自动重启管理服务。"}</span>
+				<button class="button primary apply-update-action" type="button"><i data-lucide="${pending.status === "staged" ? "refresh-cw" : "package-check"}"></i>${pending.status === "staged" ? "重启管理服务并应用更新" : "停止服务并应用更新"}</button>
 			`;
 		} else {
-			target.textContent = result?.message || "点击“检查更新”访问 GitHub Release 获取最新版本信息。";
+			target.textContent = result?.message || "点击“检查更新”访问 GitHub Release 查看新版本；确认后再下载并重启更新。";
 		}
 		renderIcons();
 		return;
@@ -2897,18 +2976,25 @@ function renderUpdateStatus(result) {
 	const latest = result.latestVersion ? `v${result.latestVersion}` : "";
 	const releaseUrl = safeHttpUrl(result.htmlUrl);
 	const hasError = Boolean(result.error) || /无法|不存在|私有|令牌|拒绝|失败|中断/.test(String(result.message || ""));
-	const downloadFailed = result.download && result.download.success === false;
 	if (result.updateAvailable) {
-		target.className = `update-result ${downloadFailed ? "warning" : "available"}`;
+		const staged = pending?.status === "staged";
+		const updateAction = staged
+			? '<button class="button primary apply-update-action" type="button"><i data-lucide="refresh-cw"></i>重启管理服务并应用更新</button>'
+			: pending
+				? '<button class="button primary apply-update-action" type="button"><i data-lucide="package-check"></i>停止服务并应用更新</button>'
+				: '<button class="button primary download-update-action" type="button"><i data-lucide="download"></i>下载更新</button>';
+		const stateText = staged
+			? `更新已暂存到 ${escapeHtml(displayPath(pending.modPath || "mods 目录"))}，重启管理服务后将加载新版本。`
+			: pending
+				? "更新包已下载并校验，应用时会停止 Minecraft 与 MCDR，并自动重启管理服务。"
+				: "检查更新不会自动下载安装包。点击“下载更新”获取并校验更新包，然后在确认后重启更新。";
+		target.className = "update-result available";
 		target.innerHTML = `
-			<strong><i data-lucide="${downloadFailed ? "triangle-alert" : "sparkles"}"></i>${downloadFailed ? "发现新版本，但自动下载失败" : `发现新版本 ${escapeHtml(latest)} 并已自动下载`}</strong>
+			<strong><i data-lucide="sparkles"></i>发现新版本 ${escapeHtml(latest)}</strong>
 			<span>${result.prerelease ? "预发布版本" : "正式版本"} · ${result.authenticated ? "已通过 GitHub 令牌认证" : "公开接口检查"}</span>
-			${downloadFailed ? `<span>${escapeHtml(result.download.message || "更新包下载失败")}</span><button class="button secondary retry-download-action" type="button"><i data-lucide="download"></i>重试下载更新</button>` : ""}
-			${pending && pending.status === "staged"
-				? `<span>更新已暂存到 ${escapeHtml(displayPath(pending.modPath || "mods 目录"))}，请重新运行启动脚本。</span>`
-				: pending
-					? `<span>安装包：<code>${escapeHtml(displayPath(pending.jarPath || ""))}</code></span><button class="button primary apply-update-action" type="button"><i data-lucide="package-check"></i>停止服务并应用更新</button>`
-					: ""}
+			<span>${stateText}</span>
+			${pending && !staged ? `<span>安装包：<code>${escapeHtml(displayPath(pending.jarPath || ""))}</code></span>` : ""}
+			${updateAction}
 			${releaseUrl ? `<a href="${escapeHtml(releaseUrl)}" target="_blank" rel="noreferrer">打开 GitHub Release 发布页</a>` : ""}
 			${result.notes ? `<pre>${escapeHtml(result.notes)}</pre>` : ""}
 		`;
@@ -2943,20 +3029,20 @@ async function checkForUpdate() {
 	if (!button || button.disabled) return;
 	const original = button.innerHTML;
 	button.disabled = true;
-	button.innerHTML = '<i data-lucide="loader-circle"></i>正在检查并下载...';
+	button.innerHTML = '<i data-lucide="loader-circle"></i>正在检查更新...';
 	renderIcons();
 	const target = $("#update-result");
 	if (target) {
 		target.className = "update-result";
-		target.textContent = "正在检查 GitHub Release 并自动下载可用更新...";
+		target.textContent = "正在检查 GitHub Release 是否发布了新版本...";
 	}
 	try {
 		const result = await post("/api/v1/update/check");
 		renderUpdateStatus(result);
-		if (result.updateAvailable && result.download?.success) {
-			notify(`发现新版本 v${result.latestVersion}，更新包已自动下载`);
+		if (result.updateAvailable && result.pendingUpdate) {
+			notify(`发现新版本 v${result.latestVersion}，更新包已准备好`);
 		} else if (result.updateAvailable) {
-			notify(`发现新版本 v${result.latestVersion}，但下载失败`, true);
+			notify(`发现新版本 v${result.latestVersion}，请点击“下载更新”`);
 		} else if (result.error || /无法|私有|不存在|拒绝|令牌/.test(String(result.message || ""))) {
 			notify(result.message || "更新检查未完成", true);
 		} else {
@@ -2972,17 +3058,19 @@ async function checkForUpdate() {
 	}
 }
 
-async function retryDownloadUpdate() {
-	const buttons = $$(".retry-download-action");
+async function downloadPendingUpdate() {
+	const buttons = $$(".download-update-action, .retry-download-action");
+	if (buttons.some((button) => button.disabled)) return;
 	buttons.forEach((button) => {
 		button.disabled = true;
-		button.innerHTML = '<i data-lucide="loader-circle"></i>正在下载...';
+		button.innerHTML = '<i data-lucide="loader-circle"></i>正在下载并校验...';
 	});
 	renderIcons();
 	try {
 		const result = await post("/api/v1/update/download");
 		renderUpdateStatus(result);
-		notify(`更新包 v${result.latestVersion || ""} 已下载并校验`);
+		const version = result.latestVersion || result.pendingUpdate?.version || "";
+		notify(`更新包 v${version} 已下载并校验，请重启更新`);
 	} catch (error) {
 		notify(error.message, true);
 		await loadUpdateStatus();
@@ -2993,19 +3081,48 @@ async function applyPendingUpdate() {
 	const button = $("#apply-pending-update");
 	const actionButtons = $$("#apply-pending-update, .apply-update-action");
 	if (actionButtons.some((item) => item.disabled)) return;
-	if (!confirm("将停止 Minecraft 与 MCDR，并应用已下载的更新包。确认继续？")) return;
+	if (!confirm("将停止 Minecraft 与 MCDR，应用已下载的更新包并自动重启管理服务。确认继续？")) return;
+	updateRestartRequested = true;
+	showManagerShutdownOverlay(
+		"正在应用更新",
+		"正在安全停止 Minecraft 与 MCDR，随后重启管理服务并加载新版本...",
+	);
 	actionButtons.forEach((item) => {
 		item.disabled = true;
-		item.innerHTML = '<i data-lucide="loader-circle"></i>正在停止服务并应用...';
+		item.innerHTML = '<i data-lucide="loader-circle"></i>正在应用并重启...';
 	});
 	renderIcons();
 	try {
 		const result = await post("/api/v1/update/apply");
+		if (result.restarting) {
+			updateRestartRequested = true;
+			showManagerShutdownOverlay(
+				"正在重启管理服务",
+				"正在应用新版本并重新加载管理页面，请稍候...",
+			);
+			notify(result.message || "更新已应用，管理服务正在重启");
+			return;
+		}
+		updateRestartRequested = false;
+		hideManagerShutdownOverlay();
 		renderPendingUpdateBanner(result.pendingUpdate);
-		notify(result.message || "更新已暂存，请重新运行 PrimeBackup 启动脚本");
+		notify(result.message || "更新已暂存，请重启管理服务");
 		await loadUpdateStatus();
 		await loadStatus();
 	} catch (error) {
+		let managerReachable = false;
+		try {
+			await api("/api/v1/status");
+			managerReachable = true;
+		} catch {
+			// The Manager may already be restarting and temporarily unreachable.
+		}
+		if (!managerReachable) {
+			notify("管理服务正在重启，请等待页面自动恢复");
+			return;
+		}
+		updateRestartRequested = false;
+		hideManagerShutdownOverlay();
 		notify(error.message, true);
 		await loadUpdateStatus();
 		if (button) button.disabled = false;
@@ -3268,6 +3385,8 @@ function connectEvents() {
 						if (incoming && (incoming.severity === "warning" || incoming.severity === "error")) {
 							notify(incoming.title || "收到新的重要消息", incoming.severity === "error");
 						}
+					} else if (payload.type === "update-available") {
+						loadUpdateStatus();
 					} else if (payload.type === "connected") {
 						renderActivity("管理事件通道已连接");
 					}
@@ -3389,9 +3508,9 @@ document.addEventListener("click", async (event) => {
 		await applyPendingUpdate();
 		return;
 	}
-	const retryDownloadAction = event.target.closest(".retry-download-action");
-	if (retryDownloadAction) {
-		await retryDownloadUpdate();
+	const downloadUpdateAction = event.target.closest(".download-update-action, .retry-download-action");
+	if (downloadUpdateAction) {
+		await downloadPendingUpdate();
 		return;
 	}
 	const nav = event.target.closest(".nav-item");
@@ -4510,6 +4629,9 @@ $("#settings-form").addEventListener("submit", async (event) => {
 		notify("设置保存成功", false);
 		await loadStatus();
 		await loadPortStatus();
+		if ((validation.changes || []).some((change) => change.field === "memoryMb")) {
+			await loadMinecraftStartup();
+		}
 	} catch (error) {
 		showSettingsSaveStatus(`保存失败：${error.message}`, true);
 		notify(error.message, true);
@@ -4902,6 +5024,12 @@ $("#theme-toggle")?.addEventListener("click", () => {
 	setTheme(current === "dark" ? "light" : "dark");
 });
 
+$("#app-version-badge")?.addEventListener("click", () => {
+	setActiveView("settings");
+	setSettingsTab("updates");
+	setTimeout(() => $("#update-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
+});
+
 $$("[data-theme-choice]").forEach((button) => {
 	button.addEventListener("click", () => setTheme(button.dataset.themeChoice));
 });
@@ -4919,6 +5047,56 @@ $("#reduce-motion-setting")?.addEventListener("change", (event) => {
 		// Preference still applies for this session.
 	}
 	setReduceMotion(enabled);
+});
+
+$("#save-ui-locale")?.addEventListener("click", async () => {
+	const select = $("#ui-locale-select");
+	const locale = select?.value;
+	if (!locale) return;
+	try {
+		await post("/api/v1/localization", { locale });
+		notify(t("localization.saved", null, "界面语言已保存，正在刷新"));
+		setTimeout(() => location.reload(), 250);
+	} catch (error) {
+		notify(error.message, true);
+	}
+});
+
+$("#import-locale-pack")?.addEventListener("click", async () => {
+	const input = $("#locale-pack-file");
+	const file = input?.files?.[0];
+	if (!file) {
+		notify(t("localization.fileRequired", null, "请选择 .json 语言包"), true);
+		return;
+	}
+	if (file.size > 512 * 1024) {
+		notify("语言包不能超过 512 KiB", true);
+		return;
+	}
+	try {
+		const result = await post("/api/v1/localization/install", {
+			fileName: file.name,
+			content: await file.text(),
+		});
+		input.value = "";
+		await loadLocalizationSettings(true);
+		const select = $("#ui-locale-select");
+		if (select && result.locale) select.value = result.locale;
+		notify(`${t("localization.imported", null, "语言包已导入")}：${result.locale}`);
+	} catch (error) {
+		notify(error.message, true);
+	}
+});
+
+$("#reload-locale-packs")?.addEventListener("click", async () => {
+	try {
+		await post("/api/v1/localization/reload");
+		await window.PrimeBackupI18n?.reload?.();
+		await loadLocalizationSettings(true);
+		notify(t("localization.reloaded", null, "语言包已重新加载"));
+	} catch (error) {
+		notify(error.message, true);
+	}
 });
 
 $("#overview-open-console")?.addEventListener("click", () => setActiveView("console"));

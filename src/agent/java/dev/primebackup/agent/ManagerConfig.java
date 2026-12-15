@@ -43,6 +43,7 @@ final class ManagerConfig {
 	private String pythonCommand;
 	private int memoryMb;
 	private String minecraftVersion;
+	private String uiLocale;
 	private boolean eulaAccepted;
 	private boolean autoStartServer;
 	private boolean trustedNetworkAdmin;
@@ -85,6 +86,12 @@ final class ManagerConfig {
 		config.pythonCommand = properties.getProperty("pythonCommand", "");
 		config.memoryMb = integer(properties, "memoryMb", 2048, 512, 65536);
 		config.minecraftVersion = properties.getProperty("minecraftVersion", "26.3");
+		config.uiLocale = LocalizationManager.normalizeLocale(
+				properties.getProperty("uiLocale", LocalizationManager.DEFAULT_LOCALE)
+		);
+		if (config.uiLocale.isBlank()) {
+			config.uiLocale = LocalizationManager.DEFAULT_LOCALE;
+		}
 		config.eulaAccepted = bool(properties, "eulaAccepted", false);
 		config.autoStartServer = bool(properties, "autoStartServer", false);
 		config.trustedNetworkAdmin = bool(properties, "trustedNetworkAdmin", true);
@@ -181,6 +188,10 @@ final class ManagerConfig {
 
 	String minecraftVersion() {
 		return minecraftVersion;
+	}
+
+	String uiLocale() {
+		return uiLocale;
 	}
 
 	boolean eulaAccepted() {
@@ -414,6 +425,9 @@ final class ManagerConfig {
 			try {
 				proposedMemory = strictInteger(changes.get("memoryMb"), "Java 内存上限", 512, 65536);
 				recordChange(changed, "memoryMb", memoryMb, proposedMemory, true);
+				if (!proposedMemory.equals(memoryMb)) {
+					warnings.add("将同步更新 MCDR config.yml 中 Minecraft 的 -Xms/-Xmx 参数，并备份原文件；需重启 MCDR 与 Minecraft 后生效");
+				}
 			} catch (IllegalArgumentException e) {
 				errors.add(e.getMessage());
 			}
@@ -425,6 +439,14 @@ final class ManagerConfig {
 				errors.add("Minecraft 版本不能为空且不能包含空白字符");
 			} else {
 				recordChange(changed, "minecraftVersion", minecraftVersion, value, true);
+			}
+		}
+		if (changes.containsKey("uiLocale")) {
+			String normalized = LocalizationManager.normalizeLocale(changes.get("uiLocale"));
+			if (normalized.isBlank()) {
+				errors.add("界面语言代码格式无效，例如 zh_cn、en_us 或自定义 locale");
+			} else {
+				recordChange(changed, "uiLocale", uiLocale, normalized, true);
 			}
 		}
 		if (changes.containsKey("pythonCommand")) {
@@ -584,6 +606,12 @@ final class ManagerConfig {
 		if (changes.containsKey("minecraftVersion")) {
 			minecraftVersion = changes.get("minecraftVersion");
 		}
+		if (changes.containsKey("uiLocale")) {
+			String normalized = LocalizationManager.normalizeLocale(changes.get("uiLocale"));
+			if (!normalized.isBlank()) {
+				uiLocale = normalized;
+			}
+		}
 		if (changes.containsKey("eulaAccepted")) {
 			eulaAccepted = Boolean.parseBoolean(changes.get("eulaAccepted"));
 		}
@@ -667,6 +695,7 @@ final class ManagerConfig {
 		output.put("pythonCommand", pythonCommand);
 		output.put("memoryMb", memoryMb);
 		output.put("minecraftVersion", minecraftVersion);
+		output.put("uiLocale", uiLocale);
 		output.put("eulaAccepted", eulaAccepted);
 		output.put("autoStartServer", autoStartServer);
 		output.put("trustedNetworkAdmin", trustedNetworkAdmin);
@@ -695,6 +724,7 @@ final class ManagerConfig {
 		properties.setProperty("pythonCommand", pythonCommand);
 		properties.setProperty("memoryMb", Integer.toString(memoryMb));
 		properties.setProperty("minecraftVersion", minecraftVersion);
+		properties.setProperty("uiLocale", uiLocale);
 		properties.setProperty("eulaAccepted", Boolean.toString(eulaAccepted));
 		properties.setProperty("autoStartServer", Boolean.toString(autoStartServer));
 		properties.setProperty("trustedNetworkAdmin", Boolean.toString(trustedNetworkAdmin));
