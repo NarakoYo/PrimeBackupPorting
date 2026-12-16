@@ -7,6 +7,9 @@
 package dev.primebackup.porting;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -21,6 +24,7 @@ import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 import static com.mojang.brigadier.arguments.StringArgumentType.getString;
 import static com.mojang.brigadier.arguments.StringArgumentType.greedyString;
+import static com.mojang.brigadier.arguments.StringArgumentType.word;
 
 final class PrimeBackupHooks {
 	private PrimeBackupHooks() {
@@ -36,6 +40,32 @@ final class PrimeBackupHooks {
 	}
 
 	private static void registerCommands(CommandDispatcher<CommandSourceStack> dispatcher) {
+		dispatcher.register(literal("servers").executes(context -> {
+			requestServerList(context.getSource());
+			return 1;
+		}));
+		dispatcher.register(literal("server")
+				.executes(context -> {
+					requestServerList(context.getSource());
+					return 1;
+				})
+				.then(literal("list").executes(context -> {
+					requestServerList(context.getSource());
+					return 1;
+				}))
+				.then(argument("instance", word()).executes(context -> {
+					ServerPlayer player = context.getSource().getPlayer();
+					if (player == null) {
+						message(context.getSource(), "该命令只能由游戏内玩家执行");
+						return 0;
+					}
+					String targetId = getString(context, "instance");
+					message(context.getSource(), "正在请求切换到实例 " + targetId + "...");
+					AgentRuntime.switchServer(player.getGameProfile().name(), targetId)
+							.thenAccept(response -> context.getSource().getServer().execute(() ->
+									handleSwitchResponse(context.getSource(), player, response)));
+					return 1;
+				})));
 		dispatcher.register(literal("primebackup")
 				.executes(context -> {
 					if (!isGamemaster(context.getSource())) {
@@ -87,6 +117,77 @@ final class PrimeBackupHooks {
 									}));
 							return 1;
 						}))));
+	}
+
+	private static void requestServerList(CommandSourceStack source) {
+		AgentRuntime.listInstances().thenAccept(response ->
+				source.getServer().execute(() -> {
+					if (response == null) {
+						message(source, "控制中心不可用：" + AgentRuntime.lastError());
+						return;
+					}
+					if (response.statusCode() >= 400) {
+						message(source, "控制中心返回错误：HTTP " + response.statusCode());
+						return;
+					}
+					try {
+						JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
+						JsonArray instances = root.getAsJsonArray("instances");
+						StringBuilder text = new StringBuilder("服务器实例：");
+						for (int i = 0; i < instances.size(); i++) {
+							JsonObject item = instances.get(i).getAsJsonObject();
+							if (i > 0) text.append("；");
+							text.append(item.get("id").getAsString())
+									.append("=")
+									.append(item.get("name").getAsString())
+									.append("[")
+									.append(item.has("state") ? item.get("state").getAsString() : "unknown")
+									.append("]");
+						}
+						message(source, text.toString());
+						message(source, "输入 /server <实例ID> 切换服务器");
+					} catch (Exception e) {
+						message(source, "读取实例列表失败：" + e.getMessage());
+					}
+				}));
+	}
+
+	private static void handleSwitchResponse(
+			CommandSourceStack source,
+			ServerPlayer player,
+			java.net.http.HttpResponse<String> response
+	) {
+		if (response == null) {
+			message(source, "控制中心不可用：" + AgentRuntime.lastError());
+			return;
+		}
+		try {
+			JsonObject root = JsonParser.parseString(response.body()).getAsJsonObject();
+			if (response.statusCode() >= 400) {
+				String detail = root.has("message")
+						? root.get("message").getAsString()
+						: "HTTP " + response.statusCode();
+				message(source, "切换失败：" + detail);
+				return;
+			}
+			if (root.has("proxy") && root.get("proxy").isJsonPrimitive() && root.get("proxy").getAsBoolean()) {
+				message(source, "已通过 Velocity 请求切换到实例 " + root.get("name").getAsString() + "...");
+				return;
+			}
+			String host = root.get("host").getAsString();
+			int port = root.get("port").getAsInt();
+			if (!host.matches("[A-Za-z0-9._:\\-]+")) {
+				message(source, "切换失败：目标地址格式无效");
+				return;
+			}
+			AgentRuntime.runServerCommand(
+					source.getServer(),
+					"transfer " + host + " " + port + " " + player.getUUID()
+			);
+			message(source, "正在转移到实例 " + root.get("name").getAsString() + "...");
+		} catch (Exception e) {
+			message(source, "处理切服结果失败：" + e.getMessage());
+		}
 	}
 
 	private static boolean isGamemaster(CommandSourceStack source) {

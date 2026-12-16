@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
 
 final class ManagerRestart {
 	static final String HELPER_FLAG = "restart-helper";
+	private static final String SELF_RESTART_FLAG = "self-restart";
 	private static final Duration OLD_MANAGER_EXIT_TIMEOUT = Duration.ofSeconds(90);
 	private static final Duration AGENT_REPLACE_TIMEOUT = Duration.ofSeconds(30);
 	private static final long SHUTDOWN_DELAY_MILLIS = 1_200L;
@@ -69,6 +70,9 @@ final class ManagerRestart {
 	}
 
 	static int runHelper(Map<String, String> options) {
+		if ("true".equals(options.get(SELF_RESTART_FLAG))) {
+			return runSelfHelper(options);
+		}
 		try {
 			long waitPid = Long.parseLong(requiredOption(options, "wait-pid"));
 			Path configPath = Path.of(requiredOption(options, "config")).toAbsolutePath().normalize();
@@ -88,6 +92,86 @@ final class ManagerRestart {
 			return 0;
 		} catch (Exception e) {
 			System.out.println("[update-helper] Restart failed: " + e);
+			e.printStackTrace(System.out);
+			return 1;
+		}
+	}
+
+	static void scheduleSelfRestart(
+			Path configPath,
+			Path agentJar,
+			Path workingDirectory,
+			Path logDirectory,
+			Path pidFile,
+			boolean controlMode
+	) throws IOException {
+		Path normalizedConfig = configPath.toAbsolutePath().normalize();
+		Path normalizedAgent = agentJar.toAbsolutePath().normalize();
+		Path normalizedWorkingDirectory = workingDirectory.toAbsolutePath().normalize();
+		Path normalizedLogDirectory = logDirectory.toAbsolutePath().normalize();
+		if (!Files.isRegularFile(normalizedAgent)) {
+			throw new IOException("未找到当前 Manager Agent，无法重启控制中心");
+		}
+		Files.createDirectories(normalizedLogDirectory);
+		List<String> command = new ArrayList<>(helperCommand(
+				javaExecutable(),
+				normalizedAgent,
+				normalizedAgent,
+				normalizedConfig,
+				ProcessHandle.current().pid()
+		));
+		command.add("--" + SELF_RESTART_FLAG);
+		command.add("--working-dir");
+		command.add(normalizedWorkingDirectory.toString());
+		command.add("--log-dir");
+		command.add(normalizedLogDirectory.toString());
+		if (pidFile != null) {
+			command.add("--pid-file");
+			command.add(pidFile.toAbsolutePath().normalize().toString());
+		}
+		if (controlMode) {
+			command.add("--control");
+		}
+		ProcessBuilder helper = new ProcessBuilder(command);
+		helper.directory(normalizedWorkingDirectory.toFile());
+		helper.redirectErrorStream(true);
+		helper.redirectOutput(ProcessBuilder.Redirect.appendTo(
+				normalizedLogDirectory.resolve("control-restart.log").toFile()
+		));
+		helper.start();
+	}
+
+	private static int runSelfHelper(Map<String, String> options) {
+		try {
+			long waitPid = Long.parseLong(requiredOption(options, "wait-pid"));
+			Path configPath = Path.of(requiredOption(options, "config")).toAbsolutePath().normalize();
+			Path agentJar = Path.of(requiredOption(options, "agent")).toAbsolutePath().normalize();
+			Path workingDirectory = Path.of(requiredOption(options, "working-dir"))
+					.toAbsolutePath()
+					.normalize();
+			Path logDirectory = Path.of(requiredOption(options, "log-dir"))
+					.toAbsolutePath()
+					.normalize();
+			Path pidFile = options.get("pid-file") == null || options.get("pid-file").isBlank()
+					? null
+					: Path.of(options.get("pid-file")).toAbsolutePath().normalize();
+			boolean controlMode = "true".equals(options.get("control"));
+			System.out.println("[self-restart-helper] Waiting for Manager PID " + waitPid + " to exit");
+			if (!waitForExit(waitPid, OLD_MANAGER_EXIT_TIMEOUT)) {
+				throw new IOException("等待旧控制中心退出超时");
+			}
+			Process manager = launchManager(
+					workingDirectory,
+					logDirectory,
+					agentJar,
+					configPath,
+					controlMode,
+					pidFile
+			);
+			System.out.println("[self-restart-helper] Started Manager PID " + manager.pid());
+			return 0;
+		} catch (Exception e) {
+			System.out.println("[self-restart-helper] Restart failed: " + e);
 			e.printStackTrace(System.out);
 			return 1;
 		}
@@ -129,6 +213,19 @@ final class ManagerRestart {
 				"--config",
 				configPath.toString()
 		);
+	}
+
+	static List<String> managerCommand(
+			Path javaExecutable,
+			Path targetAgent,
+			Path configPath,
+			boolean controlMode
+	) {
+		List<String> command = new ArrayList<>(managerCommand(javaExecutable, targetAgent, configPath));
+		if (controlMode) {
+			command.add("--control");
+		}
+		return List.copyOf(command);
 	}
 
 	static boolean waitForExit(long pid, Duration timeout) throws InterruptedException {
@@ -193,20 +290,40 @@ final class ManagerRestart {
 
 	private static Process launchManager(Path managerHome, Path targetAgent, Path configPath)
 			throws IOException, InterruptedException {
-		Path logs = managerHome.resolve("logs");
+		return launchManager(
+				managerHome,
+				managerHome.resolve("logs"),
+				targetAgent,
+				configPath,
+				false,
+				managerHome.resolve("manager.pid")
+		);
+	}
+
+	private static Process launchManager(
+			Path workingDirectory,
+			Path logs,
+			Path targetAgent,
+			Path configPath,
+			boolean controlMode,
+			Path pidFile
+	) throws IOException, InterruptedException {
 		Files.createDirectories(logs);
 		ProcessBuilder builder = new ProcessBuilder(
-				managerCommand(javaExecutable(), targetAgent, configPath)
+				managerCommand(javaExecutable(), targetAgent, configPath, controlMode)
 		);
-		builder.directory(managerHome.toFile());
-		builder.redirectOutput(logs.resolve("manager.out.log").toFile());
-		builder.redirectError(logs.resolve("manager.err.log").toFile());
+		builder.directory(workingDirectory.toFile());
+		builder.redirectOutput(logs.resolve(controlMode ? "control.out.log" : "manager.out.log").toFile());
+		builder.redirectError(logs.resolve(controlMode ? "control.err.log" : "manager.err.log").toFile());
 		Process process = builder.start();
-		Files.writeString(
-				managerHome.resolve("manager.pid"),
-				Long.toString(process.pid()) + "\n",
-				StandardCharsets.US_ASCII
-		);
+		if (pidFile != null) {
+			Files.createDirectories(pidFile.getParent());
+			Files.writeString(
+					pidFile,
+					Long.toString(process.pid()) + "\n",
+					StandardCharsets.US_ASCII
+			);
+		}
 		if (process.waitFor(1_500, TimeUnit.MILLISECONDS)) {
 			throw new IOException(
 					"新 Manager 启动后立即退出，退出码 " + process.exitValue()

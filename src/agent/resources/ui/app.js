@@ -4,7 +4,14 @@
  * SPDX-License-Identifier: LGPL-3.0-only
  */
 
-import { api, post, appVersion, repositoryUrl } from "/api-client.js?v=__PRIME_BACKUP_VERSION__";
+import {
+	api,
+	post,
+	appVersion,
+	repositoryUrl,
+	getActiveInstanceId,
+	setActiveInstanceId,
+} from "/api-client.js?v=__PRIME_BACKUP_VERSION__";
 
 const i18n = window.PrimeBackupI18n;
 await i18n?.init?.();
@@ -22,8 +29,16 @@ const prompt = (message, defaultValue) => nativePrompt(translateText(message), d
 const guideStorageKey = "primebackup.guide.v1";
 const guideCookieKey = "primebackup_guide";
 const pageReloadStorageKey = "primebackup.page-reload-at";
-const themeStorageKey = "primebackup.theme";
+const appearanceCore = window.PrimeBackupTheme;
+const themeStorageKey = appearanceCore?.STORAGE_KEYS?.mode || "primebackup.theme";
+const holidaySchemeStorageKey = appearanceCore?.STORAGE_KEYS?.holidayScheme || "primebackup.holidayScheme";
 const motionStorageKey = "primebackup.reduceMotion";
+const animationStorageKey = "primebackup.animationLevel";
+const backgroundImageStorageKey = "primebackup.backgroundImage";
+const backgroundBlurStorageKey = "primebackup.backgroundBlur";
+const backgroundDimStorageKey = "primebackup.backgroundDim";
+const glassBlurStorageKey = "primebackup.glassBlur";
+const cardStyleStorageKey = "primebackup.cardStyle";
 const settingsTabStorageKey = "primebackup.settingsTab";
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
@@ -95,6 +110,7 @@ const configFieldLabels = {
 
 const viewTitles = {
 	overview: "运行概览",
+	instances: "实例管理",
 	messages: "消息中心",
 	backups: "备份快照",
 	players: "玩家与访问控制",
@@ -121,6 +137,7 @@ let statusLoading = false;
 let logsLoading = false;
 let lastStatusError = "";
 let lastProcessError = "";
+let lastStartupError = "";
 let lastPortStatus = null;
 let minecraftConfigSnapshot = null;
 let minecraftStartupSnapshot = null;
@@ -169,11 +186,48 @@ let messageState = {
 let managerConnectionLost = false;
 let pageReloading = false;
 let managerShutdownRequested = false;
+let managerRestartRequested = false;
+let managerRestartDisconnected = false;
+let managerRestartPreviousInstanceId = "";
+let managerRestartTimer = null;
 let updateRestartRequested = false;
 let identityState = null;
 let systemInfo = null;
-let activeSettingsTab = "general";
+let instanceState = {
+	supported: false,
+	items: [],
+	defaultId: "",
+	filter: "all",
+	loading: false,
+	loaded: false,
+};
+let velocityState = null;
+let velocityFormDirty = false;
+let migrationState = {
+	scan: null,
+	scanning: false,
+	importing: false,
+};
+let activeSettingsTab = "appearance";
+let activeInstanceDetailTab = "general";
 let settingsKeyPreviewTimer = null;
+let auditFilterTimer = null;
+const appearanceVisualState = {
+	backgroundImage: "",
+	backgroundBlur: 8,
+	backgroundDim: 35,
+	glassBlur: 18,
+	cardStyle: "liquid-glass",
+	animationLevel: "full",
+};
+const accessSyncState = {
+	sourceId: "",
+	sourceData: null,
+	players: [],
+	selected: new Set(),
+	targetIds: new Set(),
+	preview: null,
+};
 let commandCatalogState = {
 	items: [],
 	query: "",
@@ -225,6 +279,812 @@ function displayPath(value) {
 	return text || "当前实例目录";
 }
 
+const instanceRoleLabels = {
+	survival: "生存服",
+	creative: "创造服",
+	lobby: "大厅服",
+	mirror: "镜像服",
+	custom: "自定义",
+};
+
+const instanceStateLabels = {
+	running: "运行中",
+	starting: "启动中",
+	idle: "MCDR 在线",
+	stopped: "已停止",
+	"agent-offline": "代理未运行",
+};
+
+function instanceById(id) {
+	return instanceState.items.find((item) => item.id === id) || null;
+}
+
+function updateInstanceContextBar(item, statusData = null) {
+	const roleNode = $("#context-instance-role");
+	const stateNode = $("#context-instance-state");
+	const pathNode = $("#context-instance-path");
+	const stateDot = $("#sidebar-instance-dot");
+	const topbarInstance = $("#topbar-instance-name");
+	if (!roleNode || !stateNode || !pathNode) return;
+	const online = statusData
+		? Boolean(statusData.minecraftOnline || statusData.minecraftActive)
+		: Boolean(item?.minecraftOnline || item?.minecraftActive);
+	const starting = statusData
+		? Boolean(statusData.minecraftStarting)
+		: Boolean(item?.minecraftStarting);
+	const mcdrOnline = statusData ? Boolean(statusData.mcdrOnline) : Boolean(item?.mcdrOnline);
+	const role = item ? (instanceRoleLabels[item.role] || instanceRoleLabels.custom) : "单实例";
+	const stateLabel = online ? "运行中" : starting ? "启动中" : mcdrOnline ? "MCDR 在线" : item ? "已停止" : "已停止";
+	roleNode.textContent = item?.primary ? `主服 · ${role}` : item ? role : "单实例";
+	stateNode.textContent = (!item && !statusData) ? "正在读取" : stateLabel;
+	if (stateDot) {
+		stateDot.className = `status-dot ${
+			online ? "online" : starting ? "starting" : (mcdrOnline || item?.agentOnline) ? "starting" : "offline"
+		}`;
+	}
+	const serverDirectory = item?.serverDirectory || statusData?.config?.serverDirectory || ".";
+	const gamePort = item?.gamePort || statusData?.ports?.minecraftPort || lastPortStatus?.minecraftPort;
+	pathNode.textContent = gamePort ? `端口 ${gamePort}` : "端口 -";
+	pathNode.title = displayPath(serverDirectory);
+	if (topbarInstance) {
+		topbarInstance.textContent = item?.name || statusData?.config?.instanceName || "PrimeBackup";
+	}
+	const consoleName = $("#console-scope-name");
+	const consoleMeta = $("#console-scope-meta");
+	if (consoleName) {
+		consoleName.textContent = item
+			? `${item.name}（${item.id}）`
+			: statusData?.config?.instanceName || "单实例";
+	}
+	if (consoleMeta) {
+		consoleMeta.textContent = item?.gamePort
+			? `Minecraft 端口 ${item.gamePort}`
+			: statusData?.config?.serverDirectory
+				? `目录 ${displayPath(statusData.config.serverDirectory)}`
+				: "端口 -";
+	}
+	const scopeName = item
+		? `${item.name}（${item.id}）`
+		: statusData?.config?.instanceName || "单实例";
+	$$("[data-instance-scope-name]").forEach((node) => {
+		node.textContent = scopeName;
+	});
+}
+
+function instanceStateTone(item) {
+	if (item?.minecraftOnline || item?.minecraftActive) return "online";
+	if (item?.minecraftStarting || item?.agentOnline) return "starting";
+	return "offline";
+}
+
+function renderInstanceRow(item) {
+	const current = item.id === getActiveInstanceId();
+	const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
+	const state = item.state || "agent-offline";
+	const stateLabel = instanceStateLabels[state] || state;
+	const online = Boolean(item.minecraftOnline || item.minecraftActive);
+	const starting = Boolean(item.minecraftStarting);
+	const dot = online ? "online" : starting ? "starting" : item.agentOnline ? "starting" : "offline";
+	return `
+		<button class="instance-fleet-row ${current ? "current" : ""} ${item.primary ? "primary" : ""}" type="button"
+			role="option" aria-selected="${current ? "true" : "false"}"
+			data-instance-select="${escapeHtml(item.id)}">
+			<span class="status-dot ${dot}"></span>
+			<span class="instance-fleet-main">
+				<span class="instance-fleet-title">
+					<strong>${escapeHtml(item.name)}</strong>
+					${item.primary ? '<span class="tag success">主服</span>' : ""}
+					<span class="tag">${escapeHtml(role)}</span>
+					<span class="tag ${online ? "success" : state === "agent-offline" ? "warning" : ""}">${escapeHtml(stateLabel)}</span>
+					${item.hasFabricProxyMod ? '<span class="tag">Velocity 后端</span>' : ""}
+				</span>
+				<small>${escapeHtml(item.description || "暂无实例说明")}</small>
+			</span>
+			<span class="instance-fleet-stats">
+				<span><small>Minecraft</small><strong>${online ? "运行中" : starting ? "启动中" : "已停止"}</strong></span>
+				<span><small>MCDR</small><strong>${item.mcdrOnline ? "在线" : "已停止"}</strong></span>
+				<span><small>端口</small><strong>${escapeHtml(item.gamePort || "-")}</strong></span>
+				<span><small>控制代理</small><strong>${item.agentOnline ? "在线" : "离线"}</strong></span>
+			</span>
+			<span class="instance-fleet-tail">
+				<span class="tag ${current ? "success" : ""}">${current ? "当前管理" : "选择"}</span>
+				<i data-lucide="chevron-right"></i>
+			</span>
+		</button>
+	`;
+}
+
+function renderInstanceWorkbench(item) {
+	const dot = $("#instance-workbench-dot");
+	const name = $("#instance-workbench-name");
+	const description = $("#instance-workbench-description");
+	const tags = $("#instance-workbench-tags");
+	const facts = $("#instance-workbench-facts");
+	const alerts = $("#instance-workbench-alerts");
+	const consoleButton = $("#instance-workbench-console");
+	const toggleButton = $("#instance-workbench-toggle");
+	const restartButton = $("#instance-workbench-restart");
+	const selectedTag = $("#instance-fleet-selected-tag");
+	if (!dot || !name || !description || !tags || !facts || !alerts) return;
+	if (!item) {
+		dot.className = "status-dot offline";
+		name.textContent = "未选择实例";
+		description.textContent = "请从上方实例总览选择一个实例。";
+		tags.innerHTML = "";
+		facts.innerHTML = "";
+		alerts.innerHTML = "";
+		if (selectedTag) selectedTag.textContent = "当前：-";
+		if (consoleButton) {
+			consoleButton.disabled = true;
+			delete consoleButton.dataset.instanceEnter;
+		}
+		if (toggleButton) {
+			toggleButton.disabled = true;
+			toggleButton.className = "button secondary";
+			toggleButton.innerHTML = '<i data-lucide="play"></i><span>启动实例</span>';
+			delete toggleButton.dataset.instanceAction;
+			delete toggleButton.dataset.instanceId;
+		}
+		if (restartButton) {
+			restartButton.disabled = true;
+			delete restartButton.dataset.instanceAction;
+			delete restartButton.dataset.instanceId;
+		}
+		return;
+	}
+	const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
+	const state = item.state || "agent-offline";
+	const stateLabel = instanceStateLabels[state] || state;
+	const online = Boolean(item.minecraftOnline || item.minecraftActive);
+	const starting = Boolean(item.minecraftStarting);
+	const stopping = online || starting;
+	dot.className = `status-dot ${instanceStateTone(item)}`;
+	name.textContent = item.name;
+	description.textContent = item.description || "暂无实例说明";
+	tags.innerHTML = [
+		item.primary ? '<span class="tag success">主服核心</span>' : "",
+		`<span class="tag">${escapeHtml(role)}</span>`,
+		`<span class="tag ${online ? "success" : state === "agent-offline" ? "warning" : ""}">${escapeHtml(stateLabel)}</span>`,
+		item.hasFabricProxyMod ? '<span class="tag">Velocity 后端</span>' : "",
+	].filter(Boolean).join("");
+	if (selectedTag) selectedTag.textContent = `当前：${item.name}`;
+	facts.innerHTML = `
+		<div><small>实例 ID</small><code>${escapeHtml(item.id)}</code></div>
+		<div><small>Minecraft</small><strong>${online ? "运行中" : starting ? "启动中" : "已停止"}</strong></div>
+		<div><small>MCDR</small><strong>${item.mcdrOnline ? "在线" : "已停止"}</strong></div>
+		<div><small>端口 / 自动启动</small><strong>${escapeHtml(item.gamePort || "-")} · ${item.autoStart ? "自动" : "手动"}</strong></div>
+		<div><small>运行环境</small><strong>${item.primary ? "主服核心环境" : item.sharedRuntime ? "复用主服运行时" : "独立运行时"}</strong></div>
+		<div class="wide"><small>服务端目录</small><code>${escapeHtml(displayPath(item.serverDirectory || "."))}</code></div>
+	`;
+	const missingComponents = [];
+	if (!item.hasServerJar) missingComponents.push("服务端启动 JAR");
+	if (!item.hasFabricMod) missingComponents.push("PrimeBackup Fabric 模组");
+	const errorNotice = item.lastStartupError
+		? `<div class="field-note warning"><strong>最近错误：</strong>${escapeHtml(item.lastStartupError)}</div>`
+		: "";
+	const componentNotice = missingComponents.length
+		? `<div class="field-note warning component-notice">
+				<span><strong>待补齐：</strong>${escapeHtml(missingComponents.join("、"))}。补齐时只复制主服缺失的组件，不覆盖已有文件。</span>
+				${item.primary ? "" : `<button class="button secondary" type="button" data-instance-action="prepare_components" data-instance-id="${escapeHtml(item.id)}"><i data-lucide="copy-plus"></i>从主服补齐</button>`}
+			</div>`
+		: `<div class="component-ready-note"><i data-lucide="circle-check"></i><span>运行组件完整 · MCDR/PB 插件自动准备${item.hasFabricProxyMod ? " · Velocity 后端已就绪" : ""}</span></div>`;
+	alerts.innerHTML = `${errorNotice}${componentNotice}`;
+	if (consoleButton) {
+		consoleButton.disabled = item.enabled === false;
+		consoleButton.dataset.instanceEnter = item.id;
+	}
+	if (toggleButton) {
+		toggleButton.disabled = item.enabled === false;
+		toggleButton.dataset.instanceAction = stopping ? "stop" : "start";
+		toggleButton.dataset.instanceId = item.id;
+		toggleButton.className = stopping ? "button secondary danger-quiet" : "button secondary";
+		toggleButton.innerHTML = stopping
+			? '<i data-lucide="square"></i><span>停止实例</span>'
+			: '<i data-lucide="play"></i><span>启动实例</span>';
+	}
+	if (restartButton) {
+		restartButton.disabled = item.enabled === false;
+		restartButton.dataset.instanceAction = "restart";
+		restartButton.dataset.instanceId = item.id;
+	}
+}
+
+function renderInstanceSelector() {
+	const card = $("#sidebar-instance-switcher");
+	const tabs = $("#instance-tabs");
+	const select = $("#instance-switcher");
+	const groupButton = $("#context-open-instances");
+	if (card) card.classList.toggle("single", !instanceState.supported || !instanceState.items.length);
+	if (!instanceState.supported || !instanceState.items.length) {
+		tabs?.classList.add("hidden");
+		groupButton?.classList.add("hidden");
+		setActiveInstanceId("");
+		updateInstanceContextBar(null, status);
+		renderInstanceDetailTabs();
+		return;
+	}
+	tabs?.classList.remove("hidden");
+	groupButton?.classList.remove("hidden");
+	const active = getActiveInstanceId();
+	if (!instanceById(active)) {
+		setActiveInstanceId(instanceState.defaultId || instanceState.items[0].id);
+	}
+	const activeId = getActiveInstanceId();
+	if (tabs) {
+		tabs.innerHTML = instanceState.items.map((item) => {
+			const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
+			const online = Boolean(item.minecraftOnline || item.minecraftActive);
+			const starting = Boolean(item.minecraftStarting);
+			const dot = online ? "online" : starting ? "starting" : item.agentOnline ? "starting" : "offline";
+			return `
+				<button class="instance-tab ${item.id === activeId ? "active" : ""}" type="button"
+					role="tab" aria-selected="${item.id === activeId ? "true" : "false"}"
+					data-instance-switch="${escapeHtml(item.id)}"
+					title="${escapeHtml(item.primary ? "主服 · " : "")}${escapeHtml(item.name)} · 端口 ${escapeHtml(item.gamePort || "-")}">
+					<span class="status-dot ${dot}"></span>
+					<span class="instance-tab-copy">
+						<strong>${escapeHtml(item.primary ? `主服 · ${item.name}` : item.name)}</strong>
+						<small>${escapeHtml(role)} · ${escapeHtml(item.gamePort || "-")}</small>
+					</span>
+				</button>
+			`;
+		}).join("");
+	}
+	if (select) {
+		select.innerHTML = instanceState.items.map((item) => {
+			const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
+			const primary = item.primary ? "主服 · " : "";
+			return `<option value="${escapeHtml(item.id)}">${escapeHtml(primary + item.name)} (${escapeHtml(role)})</option>`;
+		}).join("");
+		select.value = activeId;
+	}
+	updateInstanceContextBar(instanceById(activeId));
+	renderInstanceDetailTabs();
+}
+
+function renderInstanceDetailTabs() {
+	const target = $("#instance-detail-tabs");
+	if (!target) return;
+	if (!instanceState.supported || !instanceState.items.length) {
+		target.innerHTML = '<span class="empty">单实例模式</span>';
+		return;
+	}
+	const activeId = getActiveInstanceId();
+	target.innerHTML = instanceState.items.map((item) => {
+		const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
+		const online = Boolean(item.minecraftOnline || item.minecraftActive);
+		return `
+			<button class="instance-detail-instance-tab ${item.id === activeId ? "active" : ""}" type="button"
+				data-instance-switch="${escapeHtml(item.id)}">
+				<span class="status-dot ${online ? "online" : item.agentOnline ? "starting" : "offline"}"></span>
+				<span><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.primary ? "主服" : role)} · ${escapeHtml(item.id)}</small></span>
+			</button>
+		`;
+	}).join("");
+}
+
+function renderInstances() {
+	const list = $("#instance-list");
+	const fleetCount = $("#instance-fleet-count");
+	if (!list) return;
+	$$("[data-instance-filter]").forEach((button) => {
+		button.classList.toggle("active", button.dataset.instanceFilter === instanceState.filter);
+	});
+	const total = instanceState.items.length;
+	const agents = instanceState.items.filter((item) => item.agentOnline).length;
+	const online = instanceState.items.filter((item) => item.minecraftOnline || item.minecraftActive).length;
+	const totalNode = $("#instance-total-count");
+	const agentNode = $("#instance-agent-count");
+	const onlineNode = $("#instance-online-count");
+	if (totalNode) totalNode.textContent = String(total);
+	if (agentNode) agentNode.textContent = String(agents);
+	if (onlineNode) onlineNode.textContent = String(online);
+	if (!instanceState.supported) {
+		list.innerHTML = '<div class="empty">当前运行的是单实例 Manager，未启用多服控制中心。</div>';
+		if (fleetCount) fleetCount.textContent = "单实例模式";
+		renderInstanceWorkbench(null);
+		renderIcons();
+		return;
+	}
+	if (!instanceState.items.length) {
+		list.innerHTML = '<div class="empty">尚未创建实例</div>';
+		if (fleetCount) fleetCount.textContent = "0 个实例";
+		renderInstanceWorkbench(null);
+		renderIcons();
+		return;
+	}
+	const active = instanceById(getActiveInstanceId())
+		|| instanceState.items.find((item) => item.primary)
+		|| instanceState.items[0];
+	renderInstanceWorkbench(active);
+	const ordered = [...instanceState.items].sort((left, right) => (
+		Number(Boolean(right.primary)) - Number(Boolean(left.primary))
+	));
+	const filter = instanceState.filter || "all";
+	const visible = ordered.filter((item) => (
+		filter === "all"
+		|| (filter === "primary" ? item.primary : item.role === filter)
+	));
+	list.innerHTML = visible.length
+		? visible.map((item) => renderInstanceRow(item)).join("")
+		: '<div class="empty">当前筛选条件下没有实例</div>';
+	if (fleetCount) fleetCount.textContent = `显示 ${visible.length} / ${total} 个实例`;
+	updateInstanceContextBar(active);
+	renderIcons();
+	renderOverviewOrchestrator();
+	renderVelocityWidgets();
+}
+
+function renderOverviewOrchestrator() {
+	const root = $("#overview-orchestrator");
+	if (!root) return;
+	if (!instanceState.supported || !instanceState.items.length) {
+		root.classList.add("hidden");
+		return;
+	}
+	root.classList.remove("hidden");
+	const items = instanceState.items;
+	const primary = items.find((item) => item.primary) || items[0];
+	const online = items.filter((item) => item.minecraftOnline || item.minecraftActive).length;
+	const agents = items.filter((item) => item.agentOnline).length;
+	const summary = $("#orchestrator-summary");
+	const proxyPill = $("#orchestrator-proxy-pill");
+	const proxy = velocityState;
+	if (proxyPill && proxy) {
+		if (!proxy.enabled) {
+			proxyPill.textContent = "Velocity 未启用";
+			proxyPill.className = "tag";
+		} else if (proxy.running) {
+			proxyPill.textContent = `Velocity 在线 · ${proxy.port}`;
+			proxyPill.className = "tag success";
+		} else {
+			proxyPill.textContent = "Velocity 已配置 · 未运行";
+			proxyPill.className = "tag warning";
+		}
+	}
+	if (summary) {
+		const proxySummary = proxy?.enabled
+			? (proxy.running ? `Velocity 入口 ${proxy.port}` : "Velocity 未运行")
+			: "原版 Transfer 切服";
+		summary.textContent =
+			`主服 ${primary.name} · ${items.length} 个实例 · ${online} 个 Minecraft 在线 · ${agents} 个控制代理在线 · ${proxySummary}`;
+	}
+	const activeId = getActiveInstanceId();
+	const list = $("#orchestrator-instance-list");
+	if (list) {
+		list.innerHTML = items.map((item) => {
+			const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
+			const stateLabel = instanceStateLabels[item.state] || item.state || "未知";
+			const onlineItem = item.minecraftOnline || item.minecraftActive;
+			return `
+				<article class="orchestrator-instance ${item.id === activeId ? "current" : ""} ${item.primary ? "primary" : ""}">
+					<div class="orchestrator-instance-main">
+						<span class="status-dot ${onlineItem ? "online" : item.agentOnline ? "starting" : "offline"}"></span>
+						<div>
+							<strong>${escapeHtml(item.name)} ${item.primary ? '<span class="tag success">主服</span>' : ""}</strong>
+							<small>${escapeHtml(role)} · ${escapeHtml(stateLabel)} · 端口 ${escapeHtml(item.gamePort || "-")}${item.sharedRuntime ? " · 复用主服运行时" : ""}</small>
+						</div>
+					</div>
+					<button class="button secondary" type="button" data-instance-switch="${escapeHtml(item.id)}">
+						${item.id === activeId ? "当前" : "切换"}
+					</button>
+				</article>
+			`;
+		}).join("");
+	}
+	renderIcons();
+}
+
+async function loadInstances(force = false) {
+	if (!instanceState.supported || instanceState.loading) return;
+	if (!force && instanceState.loaded && activeView !== "instances") return;
+	instanceState.loading = true;
+	try {
+		const payload = await api("/api/v1/instances");
+		instanceState.items = Array.isArray(payload.instances) ? payload.instances : [];
+		instanceState.defaultId = payload.defaultInstanceId || "";
+		if (payload.velocity) velocityState = payload.velocity;
+		instanceState.loaded = true;
+		renderInstanceSelector();
+		renderInstances();
+		populateAuditInstanceFilter();
+	} catch (error) {
+		if (activeView === "instances") {
+			const list = $("#instance-list");
+			if (list) list.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+		}
+	} finally {
+		instanceState.loading = false;
+	}
+}
+
+async function initInstances() {
+	try {
+		const payload = await api("/api/v1/instances");
+		if (!payload?.controlMode) {
+			renderInstanceSelector();
+			return false;
+		}
+		instanceState.supported = true;
+		instanceState.items = Array.isArray(payload.instances) ? payload.instances : [];
+		instanceState.defaultId = payload.defaultInstanceId || "";
+		if (payload.velocity) velocityState = payload.velocity;
+		instanceState.loaded = true;
+		const activeId = getActiveInstanceId();
+		if (activeId && instanceById(activeId)) {
+			setActiveInstanceId(activeId);
+		} else {
+			setActiveInstanceId(instanceState.defaultId || instanceState.items[0]?.id || "");
+		}
+		renderInstanceSelector();
+		renderInstances();
+		populateAuditInstanceFilter();
+		$("#control-center-restart-card")?.classList.remove("hidden");
+		const shutdown = $("#shutdown-manager");
+		if (shutdown) {
+			shutdown.title = "安全停止全部实例后关闭控制中心";
+			const label = shutdown.querySelector("span");
+			if (label) label.textContent = "关闭控制中心";
+		}
+		renderVelocityWidgets();
+		return true;
+	} catch {
+		instanceState.supported = false;
+		$("#nav-instances")?.classList.add("hidden");
+		renderInstanceSelector();
+		return false;
+	}
+}
+
+async function switchToInstance(id, targetView = "") {
+	if (!id) return;
+	const previous = getActiveInstanceId();
+	const changed = previous !== id;
+	if (changed) {
+		setActiveInstanceId(id);
+		backupCache = [];
+		temporaryBackupCache = [];
+		settingsDirty = false;
+		$("#settings-save-status")?.classList.add("hidden");
+		consoleLinesBySource = { mcdr: [], minecraft: [] };
+		commandCatalogState.loaded = false;
+		commandCatalogState.items = [];
+		const url = new URL(location.href);
+		url.searchParams.set("instance", id);
+		history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+	}
+	closeServiceMenu();
+	renderInstanceSelector();
+	renderInstances();
+	if (targetView && targetView !== activeView) {
+		setActiveView(targetView);
+	} else if (changed) {
+		reloadInstanceScopedView();
+	}
+	if (changed) {
+		const active = instanceById(id);
+		notify(`已切换到 ${active?.name || id}`);
+		await loadStatus();
+		await loadVelocityStatus();
+	}
+}
+
+async function runInstanceAction(id, action) {
+	try {
+		const result = await post("/api/v1/instances/action", { id, action });
+		const combined = result?.results
+			? result.results.map((item) => `${item.id}: ${item.ok ? "成功" : item.error || "失败"}`).join("；")
+			: result?.message || "实例操作已提交";
+		notify(combined || "实例操作已提交");
+		await loadInstances(true);
+		if (!id) await loadVelocityStatus();
+		if (id && id === getActiveInstanceId()) {
+			setTimeout(() => loadStatus(), 600);
+		}
+	} catch (error) {
+		notify(error.message || "实例操作失败", true);
+	}
+}
+
+function velocityStatusLabel(v) {
+	if (!v) return "正在读取";
+	if (v.running) return "运行中";
+	if (!v.enabled) return "未启用";
+	if (!v.jarPresent) return "已启用 · 缺少 JAR";
+	return "已启用 · 未运行";
+}
+
+function fillVelocityForm(v) {
+	const form = $("#velocity-config-form");
+	if (!form || !v || velocityFormDirty) return;
+	form.elements.enabled.checked = Boolean(v.enabled);
+	form.elements.autoStart.checked = Boolean(v.autoStart);
+	form.elements.onlineMode.checked = v.onlineMode !== false;
+	form.elements.bindHost.value = v.bindHost || "0.0.0.0";
+	form.elements.port.value = v.port || 25565;
+	form.elements.memoryMb.value = v.memoryMb || 512;
+	form.elements.motd.value = v.motd || "PrimeBackup Multi-Server";
+}
+
+function renderVelocityWidgets() {
+	const v = velocityState;
+	const supported = instanceState.supported;
+	$("#instances-velocity-panel")?.classList.toggle("hidden", !supported);
+	const velocityNav = $('[data-settings-tab="velocity"]');
+	const velocitySection = $('[data-settings-section="velocity"]');
+	velocityNav?.classList.toggle("hidden", !supported);
+	velocitySection?.classList.toggle("hidden", !supported);
+	const proxyPort = $("#instance-proxy-port");
+	const proxyMode = $("#instance-proxy-mode");
+	if (proxyPort && proxyMode) {
+		if (!supported) {
+			proxyPort.textContent = "直连";
+			proxyMode.textContent = "单实例模式";
+		} else if (v?.enabled) {
+			proxyPort.textContent = String(v.port);
+			proxyMode.textContent = v.running ? "Velocity 在线" : "Velocity 未运行";
+		} else {
+			proxyPort.textContent = "直连";
+			proxyMode.textContent = "原版 Transfer";
+		}
+	}
+	if (!v) return;
+
+	const label = velocityStatusLabel(v);
+	const stateClass = v.running ? "tag success" : v.enabled ? "tag warning" : "tag";
+	for (const selector of ["#instances-velocity-state", "#velocity-settings-state"]) {
+		const node = $(selector);
+		if (!node) continue;
+		node.textContent = label;
+		node.className = stateClass;
+	}
+	const summary = $("#instances-velocity-summary");
+	if (summary) {
+		summary.textContent = v.enabled
+			? `入口 ${v.bindHost}:${v.port} · ${v.backendCount} 个后端实例 · ${
+				v.missingBackendMods?.length ? `${v.missingBackendMods.length} 个缺少 FabricProxy-Lite` : "后端转发模组齐全"
+			} · 在线切服由代理控制台执行`
+			: "可选启用统一入口、跨服切换和后端转发；关闭时保留原版 Transfer 切服。";
+	}
+	const state = $("#velocity-metric-state");
+	if (state) {
+		state.textContent = label;
+		state.classList.toggle("warning-text", Boolean(v.enabled && (!v.running || v.portConflict)));
+	}
+	if ($("#velocity-metric-pid")) {
+		$("#velocity-metric-pid").textContent = v.running && v.pid ? `PID ${v.pid}` : "独立 Java 进程";
+	}
+	if ($("#velocity-metric-address")) {
+		$("#velocity-metric-address").textContent = `${v.bindHost}:${v.port}`;
+	}
+	if ($("#velocity-metric-jar")) {
+		$("#velocity-metric-jar").textContent = v.jarPresent ? "已安装" : "未安装";
+		$("#velocity-metric-jar").classList.toggle("warning-text", !v.jarPresent);
+	}
+	if ($("#velocity-metric-version")) {
+		$("#velocity-metric-version").textContent = v.jarVersion || (v.jarPresent ? "本地 JAR" : "请先下载或手动放入");
+	}
+	if ($("#velocity-metric-secret")) {
+		$("#velocity-metric-secret").textContent = v.secretConfigured ? "已生成" : "保存后生成";
+	}
+	for (const [selector, value] of [
+		["#velocity-config-path", v.configFile],
+		["#velocity-secret-path", v.secretFile],
+		["#velocity-log-path", v.logFile],
+	]) {
+		const node = $(selector);
+		if (node) {
+			node.textContent = displayPath(value);
+			node.title = displayPath(value);
+		}
+	}
+	const warningList = $("#velocity-warning-list");
+	if (warningList) {
+		const warnings = Array.isArray(v.warnings) ? v.warnings : [];
+		warningList.classList.toggle("hidden", warnings.length === 0);
+		warningList.innerHTML = warnings.map((item) => (
+			`<div><i data-lucide="triangle-alert"></i><span>${escapeHtml(item)}</span></div>`
+		)).join("");
+	}
+	const bodies = $("#instances-velocity-body");
+	if (bodies) {
+		const backends = Array.isArray(v.backends) ? v.backends : [];
+		const rows = backends.map((backend) => `
+			<div class="velocity-summary-backend">
+				<span class="status-dot ${backend.hasFabricProxyMod ? "online" : "starting"}"></span>
+				<div>
+					<strong>${escapeHtml(backend.name)} <span class="tag">${escapeHtml(backend.id)}</span>${backend.primary ? ' <span class="tag success">主服</span>' : ""}</strong>
+					<small>${escapeHtml(backend.contactHost)}:${escapeHtml(backend.port)} · ${
+						backend.hasFabricProxyMod ? "FabricProxy-Lite 已就绪" : "缺少 FabricProxy-Lite"
+					}${backend.backendExposed ? " · 后端可被直连" : " · 后端仅本机监听"}</small>
+				</div>
+			</div>
+		`).join("");
+		bodies.innerHTML = rows || '<div class="empty">暂无可代理的启用实例</div>';
+	}
+	const backendList = $("#velocity-backend-list");
+	if (backendList) {
+		const backends = Array.isArray(v.backends) ? v.backends : [];
+		backendList.innerHTML = backends.length ? backends.map((backend) => `
+			<div class="velocity-backend-row ${backend.hasFabricProxyMod ? "ready" : "pending"}">
+				<div class="velocity-backend-main">
+					<span class="status-dot ${backend.hasFabricProxyMod ? "online" : "starting"}"></span>
+					<div>
+						<strong>${escapeHtml(backend.name)} <code>${escapeHtml(backend.id)}</code></strong>
+						<small>连接地址 <code>${escapeHtml(backend.contactHost)}:${escapeHtml(backend.port)}</code> · Minecraft 正版验证 ${backend.onlineMode ? "开启" : "关闭"}</small>
+					</div>
+				</div>
+				<div class="velocity-backend-tags">
+					${backend.primary ? '<span class="tag success">主服</span>' : ""}
+					<span class="tag ${backend.hasFabricProxyMod ? "success" : "warning"}">${
+						backend.hasFabricProxyMod ? "FabricProxy-Lite 已安装" : "缺少 FabricProxy-Lite"
+					}</span>
+					<span class="tag ${backend.backendExposed ? "warning" : "success"}">${
+						backend.backendExposed ? "后端可直连" : "仅本机监听"
+					}</span>
+				</div>
+			</div>
+		`).join("") : '<div class="empty">暂无启用实例</div>';
+	}
+	fillVelocityForm(v);
+
+	const canStart = Boolean(v.enabled && v.jarPresent && !v.running && !v.portConflict);
+	const setDisabled = (selector, disabled) => {
+		const button = $(selector);
+		if (button) button.disabled = Boolean(disabled);
+	};
+	setDisabled("#velocity-start", !canStart);
+	setDisabled("#instances-velocity-start", !canStart);
+	setDisabled("#velocity-restart", !(v.enabled && v.jarPresent && v.running));
+	setDisabled("#velocity-stop", !v.running);
+	setDisabled("#instances-velocity-stop", !v.running);
+	setDisabled("#velocity-download", v.running);
+	setDisabled("#instances-velocity-download", v.running);
+	setDisabled("#velocity-install-mods", !v.backendCount);
+	setDisabled("#velocity-prepare-backends", !v.backendCount);
+	renderIcons();
+}
+
+async function loadVelocityStatus() {
+	if (!instanceState.supported) {
+		renderVelocityWidgets();
+		return;
+	}
+	try {
+		velocityState = await api("/api/v1/control/velocity");
+		renderVelocityWidgets();
+		renderOverviewOrchestrator();
+	} catch (error) {
+		if (activeView === "instances" || (activeView === "settings" && activeSettingsTab === "velocity")) {
+			showPanelSaveStatus("#velocity-save-status", `读取 Velocity 状态失败：${error.message}`, true);
+		}
+	}
+}
+
+async function runVelocityAction(action, payload = {}) {
+	try {
+		const result = await post("/api/v1/control/velocity/action", { action, ...payload });
+		if (result?.ok === false) {
+			notify(result.message || "Velocity 操作部分失败", true);
+		} else {
+			notify(result?.message || "Velocity 操作已提交");
+		}
+		await loadVelocityStatus();
+		await loadInstances(true);
+		if (action === "install_backend_mods" || action === "prepare_backends") {
+			setTimeout(loadStatus, 500);
+		}
+		return result;
+	} catch (error) {
+		notify(error.message || "Velocity 操作失败", true);
+		return null;
+	}
+}
+
+function openInstanceCreateDialog() {
+	const dialog = $("#instance-create-dialog");
+	if (!dialog) return;
+	$("#instance-create-form")?.reset();
+	dialog.showModal();
+	renderIcons();
+	setTimeout(() => $("#instance-id")?.focus(), 40);
+}
+
+function openInstanceMigrateDialog() {
+	const dialog = $("#instance-migrate-dialog");
+	if (!dialog) return;
+	$("#instance-migrate-form")?.reset();
+	migrationState = { scan: null, scanning: false, importing: false };
+	$("#migration-scan-result")?.classList.add("hidden");
+	const importButton = $("#migration-import");
+	if (importButton) importButton.disabled = true;
+	dialog.showModal();
+	renderIcons();
+	setTimeout(() => $("#migration-instance-id")?.focus(), 40);
+}
+
+function renderMigrationScan(scan) {
+	const target = $("#migration-scan-result");
+	const importButton = $("#migration-import");
+	if (!target || !importButton) return;
+	target.classList.remove("hidden", "warning", "error");
+	target.classList.toggle("warning", Boolean(scan.running || scan.portConflict));
+	const mode = scan.running
+		? "检测到源服务器仍在运行"
+		: scan.portConflict
+			? "预检通过，但目标端口与现有实例冲突"
+			: "预检通过，可以导入";
+	const details = [
+		`来源：${scan.sourceLabel || "-"}`,
+		`Minecraft 端口：${scan.gamePort || "-"}`,
+		`服务端 JAR：${scan.hasServerJar ? scan.serverJarName : "未检测到"}`,
+		`PrimeBackup 模组：${scan.hasFabricMod ? scan.fabricModName : "未检测到，可在导入后从主服补齐"}`,
+		scan.mcdrRootDetected ? "检测到 MCDR 根目录：仅复制 server/，原 MCDR 配置和第三方插件保留在原目录" : "",
+		scan.message || "",
+	].filter(Boolean);
+	target.innerHTML = `<strong>${escapeHtml(mode)}</strong><span>${details.map((line) => escapeHtml(line)).join("<br>")}</span>`;
+	importButton.disabled = !scan.canImport;
+}
+
+async function scanMigrationSource() {
+	if (migrationState.scanning || migrationState.importing) return;
+	const id = $("#migration-instance-id")?.value.trim() || "";
+	const sourceDirectory = $("#migration-source-directory")?.value.trim() || "";
+	if (!id || !sourceDirectory) {
+		notify("请填写实例 ID 和原服务器目录", true);
+		return;
+	}
+	const button = $("#migration-scan");
+	migrationState.scanning = true;
+	migrationState.scan = null;
+	if (button) button.disabled = true;
+	$("#migration-import") && ($("#migration-import").disabled = true);
+	try {
+		const scan = await post("/api/v1/instances/migrate/scan", {
+			id,
+			name: $("#migration-instance-name")?.value.trim() || "",
+			role: $("#migration-instance-role")?.value || "custom",
+			description: $("#migration-instance-description")?.value.trim() || "",
+			sourceDirectory,
+		});
+		migrationState.scan = scan;
+		renderMigrationScan(scan);
+		notify(scan.running ? "检测到源服务器仍在运行，请先停止后再预检" : "只读预检完成");
+	} catch (error) {
+		const target = $("#migration-scan-result");
+		if (target) {
+			target.className = "field-note error";
+			target.textContent = error.message || "预检失败";
+		}
+		notify(error.message || "预检失败", true);
+	} finally {
+		migrationState.scanning = false;
+		if (button) button.disabled = false;
+	}
+}
+
+async function importMigrationSource() {
+	const scan = migrationState.scan;
+	if (!scan || !scan.canImport || migrationState.importing) return;
+	const button = $("#migration-import");
+	migrationState.importing = true;
+	if (button) button.disabled = true;
+	try {
+		const result = await post("/api/v1/instances/migrate/import", {
+			migrationId: scan.migrationId,
+		});
+		closeDialog($("#instance-migrate-dialog"));
+		migrationState = { scan: null, scanning: false, importing: false };
+		notify(result.message || "平行服务器已导入");
+		await loadInstances(true);
+	} catch (error) {
+		notify(error.message || "导入失败", true);
+		if (button) button.disabled = false;
+	} finally {
+		migrationState.importing = false;
+	}
+}
+
 function releaseChannel(version = appVersion) {
 	const value = String(version || "").toLowerCase();
 	if (value.includes("alpha")) return "alpha";
@@ -268,16 +1128,18 @@ function applyVersionPresentation() {
 	}
 }
 
-function reloadPageForFreshContent(reason) {
+function reloadPageForFreshContent(reason, force = false) {
 	if (pageReloading) return true;
 	let lastReload = 0;
-	try {
-		lastReload = Number(sessionStorage.getItem(pageReloadStorageKey) || 0);
-	} catch {
-		// Storage may be unavailable in hardened browsers.
-	}
-	if (Date.now() - lastReload < 10000) {
-		return false;
+	if (!force) {
+		try {
+			lastReload = Number(sessionStorage.getItem(pageReloadStorageKey) || 0);
+		} catch {
+			// Storage may be unavailable in hardened browsers.
+		}
+		if (Date.now() - lastReload < 10000) {
+			return false;
+		}
 	}
 	try {
 		sessionStorage.setItem(pageReloadStorageKey, String(Date.now()));
@@ -290,68 +1152,332 @@ function reloadPageForFreshContent(reason) {
 	return true;
 }
 
-function savedThemeMode() {
+function appearancePreferences() {
+	if (appearanceCore) return appearanceCore.readPreferences(window);
+	let mode = "system";
+	let reduceMotion = false;
 	try {
 		const value = localStorage.getItem(themeStorageKey);
-		return ["system", "light", "dark"].includes(value) ? value : "system";
+		if (["system", "light", "dark", "holiday"].includes(value)) mode = value;
+		reduceMotion = localStorage.getItem(motionStorageKey) === "true";
 	} catch {
-		return "system";
+		// Storage can be unavailable in hardened browsers.
 	}
+	return {
+		mode,
+		holidayScheme: null,
+		reduceMotion,
+		prefersDark: window.matchMedia?.("(prefers-color-scheme: dark)")?.matches || false,
+	};
 }
 
-function resolveTheme(mode) {
-	if (mode === "dark" || mode === "light") return mode;
-	return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+function savedThemeMode() {
+	return appearancePreferences().mode;
+}
+
+function resolveThemeAppearance(mode) {
+	const preferences = appearancePreferences();
+	const normalized = appearanceCore?.normalizeMode(mode) || (
+		["system", "light", "dark", "holiday"].includes(mode) ? mode : "system"
+	);
+	if (appearanceCore) {
+		return appearanceCore.resolveAppearance({
+			mode: normalized,
+			holidayScheme: preferences.holidayScheme,
+			prefersDark: preferences.prefersDark,
+		});
+	}
+	const resolved = normalized === "dark"
+		|| (normalized !== "light" && preferences.prefersDark)
+		? "dark"
+		: "light";
+	const holiday = normalized === "holiday";
+	return {
+		mode: normalized,
+		theme: resolved,
+		holiday,
+		holidaySource: holiday ? "manual" : "off",
+		seasonal: holiday,
+		date: new Date(),
+	};
+}
+
+function updateHolidayThemeStatus(appearance) {
+	const card = $("#holiday-theme-status");
+	const statusText = $("#holiday-theme-status-text");
+	if (!card || !statusText) return;
+	card.dataset.active = appearance.holiday ? "true" : "false";
+	card.dataset.source = appearance.holidaySource;
+	let message;
+	if (appearance.holidaySource === "manual") {
+		message = appearance.theme === "dark"
+			? t("theme.status.manualDark", null, "已手动开启；当前使用深色节日外观。")
+			: t("theme.status.manualLight", null, "已手动开启；当前使用浅色节日外观。");
+	} else if (appearance.seasonal) {
+		const lastDay = appearance.date?.getMonth?.() === 0 && appearance.date?.getDate?.() === 1;
+		message = lastDay
+			? t("theme.status.seasonalLastDay", null, "圣诞季自动开启中；将在明日自动关闭。")
+			: t("theme.status.seasonal", null, "圣诞季自动开启中；将在 1 月 2 日自动关闭。");
+	} else {
+		message = t("theme.status.scheduled", null, "将在每年 12 月 18 日自动开启，持续 15 天。");
+	}
+	statusText.textContent = message;
 }
 
 function applyTheme(mode) {
-	const normalized = ["system", "light", "dark"].includes(mode) ? mode : "system";
-	const resolved = resolveTheme(normalized);
-	document.documentElement.dataset.theme = resolved;
-	$$("[data-theme-choice]").forEach((button) => {
-		button.classList.toggle("active", button.dataset.themeChoice === normalized);
-	});
+	const appearance = resolveThemeAppearance(mode);
+	if (appearanceCore) {
+		appearanceCore.applyDocument(document.documentElement, appearance);
+	} else {
+		document.documentElement.dataset.theme = appearance.theme;
+		document.documentElement.dataset.holiday = appearance.holiday ? "true" : "false";
+		document.documentElement.dataset.holidaySource = appearance.holidaySource;
+	}
+	const select = $("#theme-mode-select");
+	if (select) select.value = appearance.mode;
+	updateHolidayThemeStatus(appearance);
 	const toggle = $("#theme-toggle");
 	if (toggle) {
-		toggle.innerHTML = `<i data-lucide="${resolved === "dark" ? "sun" : "moon"}"></i>`;
-		toggle.title = resolved === "dark" ? "切换到白色主题" : "切换到黑色主题";
+		toggle.innerHTML = `<i data-lucide="${appearance.theme === "dark" ? "sun" : "moon"}"></i>`;
+		toggle.title = appearance.theme === "dark" ? "切换到浅色外观" : "切换到深色外观";
+		toggle.setAttribute("aria-label", toggle.title);
 	}
 	renderIcons();
 }
 
 function setTheme(mode) {
-	const normalized = ["system", "light", "dark"].includes(mode) ? mode : "system";
-	try {
-		if (normalized === "system") {
-			localStorage.removeItem(themeStorageKey);
-		} else {
-			localStorage.setItem(themeStorageKey, normalized);
+	const normalized = appearanceCore?.normalizeMode(mode) || (
+		["system", "light", "dark", "holiday"].includes(mode) ? mode : "system"
+	);
+	if (appearanceCore) {
+		appearanceCore.writeMode(window, normalized);
+		appearanceCore.writeHolidayScheme(window, null);
+	} else {
+		try {
+			if (normalized === "system") {
+				localStorage.removeItem(themeStorageKey);
+			} else {
+				localStorage.setItem(themeStorageKey, normalized);
+			}
+		} catch {
+			// Theme still applies for this page session.
 		}
-	} catch {
-		// Theme still applies for this page session.
 	}
 	applyTheme(normalized);
 }
 
-function setReduceMotion(enabled) {
-	document.documentElement.classList.toggle("reduce-motion", Boolean(enabled));
-	const checkbox = $("#reduce-motion-setting");
-	if (checkbox) checkbox.checked = Boolean(enabled);
+function toggleLightDarkTheme() {
+	const resolved = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+	if (savedThemeMode() === "holiday" && appearanceCore) {
+		appearanceCore.writeHolidayScheme(window, resolved === "dark" ? "light" : "dark");
+		applyTheme("holiday");
+		return;
+	}
+	setTheme(resolved === "dark" ? "light" : "dark");
+}
+
+function clampNumber(value, fallback, min, max) {
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed)) return fallback;
+	return Math.max(min, Math.min(max, parsed));
+}
+
+function storedNumber(key, fallback, min, max) {
+	try {
+		const raw = localStorage.getItem(key);
+		if (raw === null || raw === "") return fallback;
+		return clampNumber(raw, fallback, min, max);
+	} catch {
+		return fallback;
+	}
+}
+
+function loadAppearanceVisualState() {
+	let animationLevel = "full";
+	let backgroundImage = "";
+	let cardStyle = "liquid-glass";
+	try {
+		const storedLevel = localStorage.getItem(animationStorageKey);
+		animationLevel = ["full", "subtle", "off"].includes(storedLevel)
+			? storedLevel
+			: (localStorage.getItem(motionStorageKey) === "true" ? "off" : "full");
+		backgroundImage = localStorage.getItem(backgroundImageStorageKey) || "";
+		const storedCardStyle = localStorage.getItem(cardStyleStorageKey);
+		if (["liquid-glass", "soft-glass", "classic"].includes(storedCardStyle)) {
+			cardStyle = storedCardStyle;
+		}
+	} catch {
+		animationLevel = appearancePreferences().reduceMotion ? "off" : "full";
+	}
+	appearanceVisualState.cardStyle = cardStyle;
+	appearanceVisualState.animationLevel = animationLevel;
+	appearanceVisualState.backgroundImage = backgroundImage;
+	appearanceVisualState.backgroundBlur = storedNumber(backgroundBlurStorageKey, 8, 0, 40);
+	appearanceVisualState.backgroundDim = storedNumber(backgroundDimStorageKey, 35, 0, 80);
+	appearanceVisualState.glassBlur = storedNumber(glassBlurStorageKey, 18, 0, 40);
+}
+
+function applyAppearanceVisuals() {
+	const root = document.documentElement;
+	const visual = appearanceVisualState;
+	if (visual.backgroundImage) {
+		root.classList.add("has-app-background");
+		root.style.setProperty("--app-background-image", `url("${visual.backgroundImage}")`);
+	} else {
+		root.classList.remove("has-app-background");
+		root.style.removeProperty("--app-background-image");
+	}
+	root.style.setProperty("--app-background-blur", `${visual.backgroundBlur}px`);
+	root.style.setProperty("--app-background-dim", String(visual.backgroundDim / 100));
+	root.style.setProperty("--glass-blur", `${visual.glassBlur}px`);
+	root.dataset.cardStyle = visual.cardStyle;
+	root.classList.toggle("reduce-motion", visual.animationLevel === "off");
+	root.classList.toggle("subtle-motion", visual.animationLevel === "subtle");
+	root.dataset.motion = visual.animationLevel;
+
+	const animationSelect = $("#appearance-animation-level");
+	if (animationSelect) animationSelect.value = visual.animationLevel;
+	const cardStyleSelect = $("#appearance-card-style");
+	if (cardStyleSelect) cardStyleSelect.value = visual.cardStyle;
+	for (const [selector, value] of [
+		["#appearance-bg-blur", visual.backgroundBlur],
+		["#appearance-bg-dim", visual.backgroundDim],
+		["#appearance-glass-blur", visual.glassBlur],
+	]) {
+		const input = $(selector);
+		if (input && document.activeElement !== input) input.value = String(value);
+	}
+	const blurOutput = $("#appearance-bg-blur-value");
+	if (blurOutput) blurOutput.textContent = `${visual.backgroundBlur}px`;
+	const dimOutput = $("#appearance-bg-dim-value");
+	if (dimOutput) dimOutput.textContent = `${visual.backgroundDim}%`;
+	const glassOutput = $("#appearance-glass-blur-value");
+	if (glassOutput) glassOutput.textContent = `${visual.glassBlur}px`;
+	const preview = $("#appearance-bg-preview");
+	if (preview) {
+		preview.classList.toggle("has-image", Boolean(visual.backgroundImage));
+		preview.style.backgroundImage = visual.backgroundImage
+			? `url("${visual.backgroundImage}")`
+			: "";
+		preview.textContent = visual.backgroundImage ? "" : "未设置背景图";
+	}
+	const clearButton = $("#appearance-bg-clear");
+	if (clearButton) clearButton.disabled = !visual.backgroundImage;
+}
+
+function persistAppearanceVisuals() {
+	try {
+		localStorage.setItem(animationStorageKey, appearanceVisualState.animationLevel);
+		localStorage.setItem(motionStorageKey, String(appearanceVisualState.animationLevel === "off"));
+		localStorage.setItem(backgroundImageStorageKey, appearanceVisualState.backgroundImage);
+		localStorage.setItem(backgroundBlurStorageKey, String(appearanceVisualState.backgroundBlur));
+		localStorage.setItem(backgroundDimStorageKey, String(appearanceVisualState.backgroundDim));
+		localStorage.setItem(glassBlurStorageKey, String(appearanceVisualState.glassBlur));
+		localStorage.setItem(cardStyleStorageKey, appearanceVisualState.cardStyle);
+		return true;
+	} catch (error) {
+		notify("浏览器本地存储空间不足，背景图或外观设置未能保存", true);
+		return false;
+	}
+}
+
+function setAnimationLevel(level) {
+	if (!["full", "subtle", "off"].includes(level)) return;
+	appearanceVisualState.animationLevel = level;
+	persistAppearanceVisuals();
+	applyAppearanceVisuals();
+}
+
+function readImageAsDataUrl(file) {
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result || ""));
+		reader.onerror = () => reject(new Error("读取背景图片失败"));
+		reader.readAsDataURL(file);
+	});
+}
+
+function loadImageElement(source) {
+	return new Promise((resolve, reject) => {
+		const image = new Image();
+		image.onload = () => resolve(image);
+		image.onerror = () => reject(new Error("无法解析背景图片"));
+		image.src = source;
+	});
+}
+
+async function compressBackgroundImage(file) {
+	if (!file.type.startsWith("image/")) throw new Error("请选择图片文件");
+	if (file.size > 12 * 1024 * 1024) throw new Error("背景图片不能超过 12 MiB");
+	const original = await readImageAsDataUrl(file);
+	const image = await loadImageElement(original);
+	for (const [maxWidth, maxHeight, quality] of [
+		[1920, 1200, 0.84],
+		[1600, 1000, 0.78],
+		[1280, 800, 0.72],
+	]) {
+		const scale = Math.min(1, maxWidth / image.naturalWidth, maxHeight / image.naturalHeight);
+		const width = Math.max(1, Math.round(image.naturalWidth * scale));
+		const height = Math.max(1, Math.round(image.naturalHeight * scale));
+		const canvas = document.createElement("canvas");
+		canvas.width = width;
+		canvas.height = height;
+		const context = canvas.getContext("2d");
+		if (!context) throw new Error("浏览器不支持处理背景图片");
+		context.drawImage(image, 0, 0, width, height);
+		const dataUrl = canvas.toDataURL("image/jpeg", quality);
+		if (dataUrl.length < 3_600_000) return dataUrl;
+	}
+	throw new Error("背景图片压缩后仍然过大，请选择更小的图片");
 }
 
 function initAppearancePreferences() {
+	const preferences = appearancePreferences();
+	loadAppearanceVisualState();
+	applyAppearanceVisuals();
 	applyTheme(savedThemeMode());
-	let reduce = false;
-	try {
-		reduce = localStorage.getItem(motionStorageKey) === "true";
-	} catch {
-		// Ignore unavailable storage.
-	}
-	setReduceMotion(reduce);
 	const media = window.matchMedia("(prefers-color-scheme: dark)");
 	media.addEventListener?.("change", () => {
-		if (savedThemeMode() === "system") applyTheme("system");
+		const current = appearancePreferences();
+		if (current.mode === "system" || (current.mode === "holiday" && !current.holidayScheme)) {
+			applyTheme(current.mode);
+		}
 	});
+	window.addEventListener("storage", (event) => {
+		if ([
+			motionStorageKey,
+			animationStorageKey,
+			backgroundImageStorageKey,
+			backgroundBlurStorageKey,
+			backgroundDimStorageKey,
+			glassBlurStorageKey,
+			cardStyleStorageKey,
+		].includes(event.key)) {
+			loadAppearanceVisualState();
+			applyAppearanceVisuals();
+		}
+		if (event.key === themeStorageKey || event.key === holidaySchemeStorageKey) {
+			applyTheme(savedThemeMode());
+		}
+	});
+	scheduleThemeCalendarRefresh();
+}
+
+let themeCalendarTimer = 0;
+
+function scheduleThemeCalendarRefresh() {
+	window.clearTimeout(themeCalendarTimer);
+	if (!appearanceCore) return;
+	const now = new Date();
+	const next = appearanceCore.nextHolidayTransition(now);
+	const delay = Math.min(
+		Math.max(next.getTime() - now.getTime() + 500, 1000),
+		2147483647,
+	);
+	themeCalendarTimer = window.setTimeout(() => {
+		applyTheme(savedThemeMode());
+		scheduleThemeCalendarRefresh();
+	}, delay);
 }
 
 async function loadLocalizationSettings(force = false) {
@@ -394,9 +1520,17 @@ async function loadLocalizationSettings(force = false) {
 	}
 }
 
+function friendlyErrorText(message) {
+	const text = String(message ?? "");
+	if (/connection refused|getsockopt|econnrefused/i.test(text)) {
+		return "实例管理代理暂时未响应，正在自动重试";
+	}
+	return translateText(text);
+}
+
 function notify(message, error = false) {
 	const notice = $("#notice");
-	notice.textContent = translateText(message);
+	notice.textContent = error ? friendlyErrorText(message) : translateText(message);
 	notice.classList.toggle("error", error);
 	notice.classList.remove("hidden");
 	clearTimeout(notify.timer);
@@ -438,6 +1572,11 @@ function setActiveView(view) {
 	$$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
 	$$(".view").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === view));
 	$("#view-title").textContent = viewTitles[view] || view;
+	if (view === "instances") {
+		loadInstances(true);
+		if (!settingsDirty) loadStatus();
+		setInstanceDetailTab(activeInstanceDetailTab);
+	}
 	if (view === "messages") loadMessages();
 	if (view === "backups") loadBackups();
 	if (view === "players") loadPlayers();
@@ -457,23 +1596,110 @@ function setActiveView(view) {
 	if (view === "settings") {
 		if (status && !settingsDirty) fillSettings(status.config);
 		setSettingsTab(activeSettingsTab);
-		loadPortStatus();
-		loadMcdrConfig();
-		loadMcdrStatus();
-		loadPreferences();
 		loadAuthUsers();
 		loadUpdateStatus();
 		loadLocalizationSettings();
 		loadSystemInfo();
 		loadIdentityStatus();
-		loadMinecraftConfig();
-		loadMinecraftStartup();
+		loadVelocityStatus();
 	}
 }
 
+function reloadInstanceScopedView() {
+	switch (activeView) {
+		case "overview":
+			loadStatus();
+			loadBackups();
+			loadMessages();
+			break;
+		case "instances":
+			loadInstances(true);
+			if (!settingsDirty) loadStatus();
+			setInstanceDetailTab(activeInstanceDetailTab);
+			break;
+		case "messages":
+			loadMessages();
+			break;
+		case "backups":
+			loadBackups();
+			break;
+		case "players":
+			loadPlayers();
+			break;
+		case "permissions":
+			loadPermissions();
+			break;
+		case "console":
+			loadLogs();
+			loadCommandCatalog();
+			loadRconStatus();
+			break;
+		case "audit":
+			loadAudit();
+			break;
+		case "plugins":
+			loadPlugins();
+			break;
+		case "mods":
+			loadMods();
+			break;
+		case "database":
+			loadDatabase();
+			break;
+		case "settings":
+			if (!settingsDirty) loadStatus();
+			loadVelocityStatus();
+			break;
+		default:
+			break;
+	}
+}
+
+const settingsTabScopes = {
+	appearance: {
+		badge: "浏览器本地",
+		description: "主题、背景图、玻璃模糊、节日装饰和动画偏好只保存在当前浏览器，不写入任何服务器实例。",
+	},
+	accounts: {
+		badge: "控制中心全局",
+		description: "用户、会话与 SSH 公钥由控制中心统一管理，对所有实例生效。",
+	},
+	velocity: {
+		badge: "控制中心全局",
+		description: "Velocity 代理由控制中心独立管理，统一作为所有启用实例的入口；关闭控制中心时也会安全停止代理。",
+	},
+	updates: {
+		badge: "控制中心全局",
+		description: "更新检查由控制中心统一执行；不会用主服版本自动覆盖其他实例的模组或世界配置。",
+	},
+	service: {
+		badge: "控制中心全局",
+		description: "重启控制中心会重载管理后台并保留运行中的 Minecraft 与 MCDR；关闭控制中心会先安全停止全部实例、Velocity 和网页服务。",
+	},
+};
+
+function updateSettingsScope() {
+	const scope = settingsTabScopes[activeSettingsTab] || settingsTabScopes.appearance;
+	const nameNode = $("#settings-instance-name");
+	const badgeNode = $("#settings-scope-badge");
+	const descriptionNode = $("#settings-scope-description");
+	if (nameNode) {
+		nameNode.textContent = activeSettingsTab === "appearance"
+			? "当前浏览器（仅本机显示偏好）"
+			: "控制中心全局（所有实例）";
+	}
+	if (badgeNode) badgeNode.textContent = scope.badge;
+	if (descriptionNode) descriptionNode.textContent = scope.description;
+	$$(".manager-listener-setting").forEach((field) => {
+		field.classList.toggle("hidden", instanceState.supported);
+	});
+	$("#multi-instance-network-note")?.classList.toggle("hidden", !instanceState.supported);
+}
+
 function setSettingsTab(tab) {
-	const allowed = ["general", "minecraft", "network", "appearance", "accounts", "mcdr", "updates", "service"];
-	const selected = allowed.includes(tab) ? tab : "general";
+	const allowed = ["appearance", "accounts", "velocity", "updates", "service"];
+	let selected = allowed.includes(tab) ? tab : "appearance";
+	if (selected === "velocity" && !instanceState.supported) selected = "appearance";
 	activeSettingsTab = selected;
 	try {
 		localStorage.setItem(settingsTabStorageKey, selected);
@@ -486,6 +1712,30 @@ function setSettingsTab(tab) {
 	$$(".settings-section").forEach((section) => {
 		section.classList.toggle("active", section.dataset.settingsSection === selected);
 	});
+	updateSettingsScope();
+	if (selected === "velocity") loadVelocityStatus();
+}
+
+function setInstanceDetailTab(tab) {
+	const allowed = ["general", "minecraft", "network", "mcdr"];
+	let selected = allowed.includes(tab) ? tab : "general";
+	activeInstanceDetailTab = selected;
+	$$(".instance-detail-tab").forEach((button) => {
+		button.classList.toggle("active", button.dataset.instanceDetailTab === selected);
+	});
+	$$(".instance-detail-section").forEach((section) => {
+		section.classList.toggle("active", section.dataset.instanceDetailSection === selected);
+	});
+	if (selected === "network") loadPortStatus();
+	if (selected === "minecraft") {
+		loadMinecraftConfig();
+		loadMinecraftStartup();
+	}
+	if (selected === "mcdr") {
+		loadMcdrConfig();
+		loadMcdrStatus();
+		loadPreferences();
+	}
 }
 
 async function loadPortStatus() {
@@ -494,6 +1744,10 @@ async function loadPortStatus() {
 	try {
 		const ports = await api("/api/v1/ports");
 		lastPortStatus = ports;
+		updateInstanceContextBar(
+			instanceState.supported ? instanceById(getActiveInstanceId()) : null,
+			status,
+		);
 		const minecraftInput = $("#minecraft-server-port");
 		const minecraftButton = $("#save-minecraft-port");
 		if (minecraftInput && document.activeElement !== minecraftInput) {
@@ -600,6 +1854,7 @@ async function loadMinecraftStartup() {
 
 const activeViewRefreshIntervals = {
 	overview: 5000,
+	instances: 2500,
 	messages: 4000,
 	backups: 2500,
 	players: 5000,
@@ -621,7 +1876,11 @@ async function refreshActiveView(force = false) {
 	try {
 		switch (activeView) {
 			case "overview":
-				await Promise.all([loadBackups(), loadMessages()]);
+				await Promise.all([loadInstances(true), loadBackups(), loadMessages()]);
+				break;
+			case "instances":
+				await loadInstances(true);
+				if (activeInstanceDetailTab === "mcdr") await loadMcdrStatus();
 				break;
 			case "messages": await loadMessages(); break;
 			case "backups": await loadBackups(); break;
@@ -633,7 +1892,7 @@ async function refreshActiveView(force = false) {
 			case "mods": await loadMods(); break;
 			case "database": await loadDatabase(); break;
 			case "settings":
-				if (activeSettingsTab === "mcdr") await loadMcdrStatus();
+				if (activeSettingsTab === "velocity") await loadVelocityStatus();
 				break;
 			default: break;
 		}
@@ -723,9 +1982,44 @@ async function loadStatus() {
 		if (serverVersion && appVersion && serverVersion !== appVersion) {
 			if (reloadPageForFreshContent(`version:${appVersion}->${serverVersion}`)) return;
 		}
-		const reconnected = managerConnectionLost;
+		if (managerRestartRequested) {
+			let nextManagerId = "";
+			try {
+				const managerInfo = await api("/api/v1/manager/info");
+				nextManagerId = String(managerInfo?.managerInstanceId || "");
+			} catch {
+				managerRestartDisconnected = true;
+			}
+			const changed = Boolean(
+				managerRestartPreviousInstanceId
+				&& nextManagerId
+				&& nextManagerId !== managerRestartPreviousInstanceId
+			);
+			if (managerRestartDisconnected || changed) {
+				managerRestartRequested = false;
+				managerRestartDisconnected = false;
+				managerRestartPreviousInstanceId = "";
+				if (managerRestartTimer) {
+					clearTimeout(managerRestartTimer);
+					managerRestartTimer = null;
+				}
+				hideManagerShutdownOverlay();
+				if (reloadPageForFreshContent("control-center-restarted", true)) return;
+				notify("控制中心已重启，管理页面已重新连接");
+			} else {
+				showManagerShutdownOverlay(
+					"正在重启控制中心",
+					"正在等待旧管理服务退出并完成重新加载...",
+				);
+			}
+		}
+		const reconnected = managerConnectionLost && !instanceState.supported;
 		managerConnectionLost = false;
 		status = nextStatus;
+		updateInstanceContextBar(
+			instanceState.supported ? instanceById(getActiveInstanceId()) : null,
+			nextStatus
+		);
 		if (reconnected && reloadPageForFreshContent("manager-reconnected")) return;
 		if (managerShutdownRequested && status.shutdownError) {
 			managerShutdownRequested = false;
@@ -772,24 +2066,40 @@ async function loadStatus() {
 		renderRuntimePlatformNote(status.runtime);
 		renderConsoleStatus();
 		renderOverviewStatus(status);
-		if (activeView === "settings" && !settingsDirty) {
+		if ((activeView === "settings" || activeView === "instances") && !settingsDirty) {
 			fillSettings(status.config);
 		}
 		lastStatusError = "";
 		const processError = status.process?.lastError || "";
-		if (processError && processError !== lastProcessError) {
+		if (processError && processError !== lastProcessError
+				&& !/connection refused|getsockopt|econnrefused/i.test(processError)) {
 			notify(processError, true);
 		}
 		lastProcessError = processError;
-		if (status.lastStartupError) notify(status.lastStartupError, true);
+		const startupError = String(status.lastStartupError || "").trim();
+		if (startupError && startupError !== lastStartupError
+				&& !/connection refused|getsockopt|econnrefused/i.test(startupError)) {
+			notify(startupError, true);
+		}
+		lastStartupError = startupError;
 	} catch (error) {
-		managerConnectionLost = true;
+		if (!instanceState.supported) managerConnectionLost = true;
 		$("#bridge-dot").className = "status-dot offline";
+		const expectedTransition = updateRestartRequested
+			|| managerRestartRequested
+			|| managerShutdownRequested;
 		if (updateRestartRequested) {
 			$("#bridge-label").textContent = "管理服务正在重启";
 			showManagerShutdownOverlay(
 				"正在重启管理服务",
 				"正在切换到新版本并等待管理后台恢复连接，请稍候...",
+			);
+		} else if (managerRestartRequested) {
+			managerRestartDisconnected = true;
+			$("#bridge-label").textContent = "控制中心正在重启";
+			showManagerShutdownOverlay(
+				"正在重启控制中心",
+				"管理后台正在重新加载，Minecraft 与 MCDR 保持运行；页面恢复连接后会自动刷新...",
 			);
 		} else if (managerShutdownRequested) {
 			$("#bridge-label").textContent = "管理服务已关闭";
@@ -799,10 +2109,13 @@ async function loadStatus() {
 			);
 		} else {
 			$("#bridge-label").textContent = "管理服务连接失败";
-			if (error.message !== lastStatusError) {
+			if (error.message !== lastStatusError && !instanceState.supported) {
 				notify(error.message, true);
 				lastStatusError = error.message;
 			}
+		}
+		if (!expectedTransition) {
+			notify(error.message, true);
 		}
 	} finally {
 		statusLoading = false;
@@ -855,26 +2168,26 @@ function updateServiceControls(currentStatus = status) {
 		title = "首次接入保护模式：请先停止当前 Minecraft，关闭管理服务后运行 PrimeBackup 启动脚本切换为 MCDR 托管";
 	} else if (lifecyclePending) {
 		const pendingLabels = {
-			start: "正在启动",
-			stop: "正在停止 Minecraft",
-			restart: "正在重启 Minecraft",
-			stop_all: "正在停止全部",
-			restart_all: "正在重启全部",
+			start: "正在启动当前实例",
+			stop: "正在停止当前实例 Minecraft",
+			restart: "正在重启当前实例 Minecraft",
+			stop_all: "正在停止当前实例",
+			restart_all: "正在重启当前实例",
 		};
 		label = pendingLabels[pendingOperation] || "处理中";
 		icon = "loader-circle";
 		buttonClass = "button secondary";
 		title = label;
 	} else if (mcdrOnline && minecraftActive) {
-		label = "停止全部";
+		label = "停止当前实例";
 		icon = "square";
 		buttonClass = "button danger";
-		title = "一键停止 Minecraft 与 MCDR";
+		title = "停止当前实例的 MCDR 与 Minecraft";
 	} else {
-		label = "启动全部";
+		label = "启动当前实例";
 		icon = "play";
 		buttonClass = "button primary";
-		title = "一键启动 MCDR 与 Minecraft";
+		title = "启动当前实例的 MCDR 与 Minecraft";
 	}
 	const renderKey = `${attachedBootstrap}:${lifecyclePending}:${pendingOperation}:${mcdrOnline}:${minecraftActive}:${minecraftStarting}`;
 	const stateChanged = toggle.dataset.renderKey !== renderKey;
@@ -888,7 +2201,7 @@ function updateServiceControls(currentStatus = status) {
 	}
 
 	restart.disabled = lifecyclePending || attachedBootstrap || (!mcdrOnline && !minecraftActive);
-	restart.title = "一键重启 MCDR 与 Minecraft";
+	restart.title = "重启当前实例的 MCDR 与 Minecraft";
 
 	const toggleMinecraft = $("#service-toggle-minecraft");
 	const restartMinecraft = $("#service-restart-minecraft");
@@ -897,8 +2210,8 @@ function updateServiceControls(currentStatus = status) {
 		toggleMinecraft.disabled = lifecyclePending || attachedBootstrap || !mcdrOnline;
 		toggleMinecraft.dataset.action = "toggle_minecraft";
 		$("#service-toggle-minecraft-label").textContent = !mcdrOnline
-			? "先启动 MCDR"
-			: minecraftActive ? "仅停止 Minecraft" : "仅启动 Minecraft";
+			? "先启动当前实例 MCDR"
+			: minecraftActive ? "仅停止当前实例 Minecraft" : "仅启动当前实例 Minecraft";
 	}
 	if (restartMinecraft) {
 		restartMinecraft.disabled = lifecyclePending || attachedBootstrap || !mcdrOnline;
@@ -907,8 +2220,8 @@ function updateServiceControls(currentStatus = status) {
 		toggleMcdr.disabled = lifecyclePending || attachedBootstrap;
 		toggleMcdr.dataset.action = mcdrOnline ? "stop_mcdr" : "start_mcdr";
 		$("#service-toggle-mcdr-label").textContent = mcdrOnline
-			? "关闭 MCDR 与 Minecraft"
-			: "启动 MCDR 与 Minecraft";
+			? "关闭当前实例 MCDR 与 Minecraft"
+			: "启动当前实例 MCDR 与 Minecraft";
 	}
 	if (stateChanged) renderIcons();
 }
@@ -1546,21 +2859,82 @@ function setConsoleSource(source) {
 	loadLogs();
 }
 
+function populateAuditInstanceFilter() {
+	const select = $("#audit-instance-filter");
+	if (!select) return;
+	if (!instanceState.supported) {
+		select.innerHTML = '<option value="all">当前实例</option>';
+		select.disabled = true;
+		return;
+	}
+	select.disabled = false;
+	const current = select.value || "all";
+	const options = [["all", "全部实例"], ...instanceState.items.map((item) => [
+		item.id,
+		`${item.primary ? "主服 · " : ""}${item.name} (${item.id})`,
+	])];
+	select.innerHTML = options.map(([value, label]) => (
+		`<option value="${escapeHtml(value)}">${escapeHtml(label)}</option>`
+	)).join("");
+	select.value = options.some(([value]) => value === current) ? current : "all";
+}
+
+function renderAuditInstanceStats(instances) {
+	const target = $("#audit-instance-stats");
+	if (!target) return;
+	if (!Array.isArray(instances) || !instances.length) {
+		target.innerHTML = "";
+		return;
+	}
+	target.innerHTML = instances.map((item) => `
+		<button class="audit-instance-stat ${item.available ? "" : "unavailable"}" type="button" data-audit-instance="${escapeHtml(item.id)}">
+			<span class="status-dot ${item.available ? "online" : "offline"}"></span>
+			<span>
+				<strong>${escapeHtml(item.name)} ${item.primary ? '<span class="tag success">主服</span>' : ""}</strong>
+				<small>${item.available
+					? `总数 ${item.total} · 当前显示 ${item.shown}`
+					: `不可用：${escapeHtml(item.error || "MCDR 审计服务未就绪")}`
+				}</small>
+			</span>
+		</button>
+	`).join("");
+}
+
+function filterSingleInstanceAuditEvents(events, filters) {
+	const query = String(filters.q || "").trim().toLowerCase();
+	const actor = String(filters.actor || "").trim().toLowerCase();
+	return events.filter((event) => {
+		if (filters.category && String(event.category || "").toLowerCase() !== filters.category.toLowerCase()) return false;
+		if (actor && !String(event.actor || "").toLowerCase().includes(actor)) return false;
+		if (query) {
+			const haystack = `${event.command || ""} ${event.actor || ""} ${event.source || ""}`.toLowerCase();
+			if (!haystack.includes(query)) return false;
+		}
+		return true;
+	});
+}
+
 async function loadAudit() {
 	const tbody = $("#audit-rows");
+	populateAuditInstanceFilter();
+	const filters = {
+		instance: $("#audit-instance-filter")?.value || "all",
+		category: $("#audit-category-filter")?.value || "",
+		q: $("#audit-search")?.value.trim() || "",
+	};
 	try {
-		const payload = await api("/api/v1/audit/events");
-		const events = payload.events || [];
-		$("#audit-metrics").innerHTML = [
-			["当前记录", events.length],
-			["数据库总数", payload.total ?? events.length],
-			["保留上限", payload.retention ?? 5000],
-		].map(([label, value]) => `
-			<div class="metric"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>command-audit.sqlite3</small></div>
-		`).join("");
-		if (!events.length) {
-			tbody.innerHTML = '<tr><td colspan="7" class="empty">还没有重要命令记录</td></tr>';
-			return;
+		let payload;
+		let events;
+		if (instanceState.supported) {
+			const params = new URLSearchParams({ limit: "500" });
+			if (filters.instance !== "all") params.set("instance", filters.instance);
+			if (filters.category) params.set("category", filters.category);
+			if (filters.q) params.set("q", filters.q);
+			payload = await api(`/api/v1/control/audit/events?${params.toString()}`);
+			events = Array.isArray(payload.events) ? payload.events : [];
+		} else {
+			payload = await api("/api/v1/audit/events");
+			events = filterSingleInstanceAuditEvents(payload.events || [], filters);
 		}
 		const categoryLabels = {
 			prime_backup: "PB 备份",
@@ -1568,6 +2942,27 @@ async function loadAudit() {
 			player_control: "玩家控制",
 			server: "服务器",
 		};
+		const instances = Array.isArray(payload.instances) ? payload.instances : [];
+		const metricRows = instanceState.supported
+			? [
+				["当前显示", events.length, "筛选后记录"],
+				["多服总记录", payload.total ?? events.length, "command-audit.sqlite3"],
+				["可用实例", `${payload.availableInstances ?? 0} / ${instances.length || instanceState.items.length}`, "MCDR 审计在线"],
+				["保留上限", 5000, "每实例独立保留"],
+			]
+			: [
+				["当前记录", events.length, "command-audit.sqlite3"],
+				["数据库总数", payload.total ?? events.length, "command-audit.sqlite3"],
+				["保留上限", payload.retention ?? 5000, "自动覆盖旧记录"],
+			];
+		$("#audit-metrics").innerHTML = metricRows.map(([label, value, note]) => `
+			<div class="metric"><span>${escapeHtml(label)}</span><strong>${escapeHtml(value)}</strong><small>${escapeHtml(note)}</small></div>
+		`).join("");
+		renderAuditInstanceStats(instances);
+		if (!events.length) {
+			tbody.innerHTML = '<tr><td colspan="8" class="empty">当前筛选条件下还没有重要命令记录</td></tr>';
+			return;
+		}
 		tbody.innerHTML = events.map((event) => {
 			const time = event.timestampUtc ? new Date(event.timestampUtc).toLocaleString() : "-";
 			const dimension = event.dimension ? String(event.dimension).replace("minecraft:", "") : "";
@@ -1579,6 +2974,7 @@ async function loadAudit() {
 				: "-";
 			return `
 				<tr>
+					<td><strong>${escapeHtml(event.instanceName || "当前实例")}</strong>${event.primary ? ' <span class="tag success">主服</span>' : ""}<small>${escapeHtml(event.instanceId || "")}</small></td>
 					<td>${escapeHtml(time)}</td>
 					<td>${escapeHtml(event.actor || "-")}</td>
 					<td>${escapeHtml(event.source || "-")}</td>
@@ -1590,7 +2986,8 @@ async function loadAudit() {
 			`;
 		}).join("");
 	} catch (error) {
-		tbody.innerHTML = `<tr><td colspan="7" class="empty">${escapeHtml(error.message)}</td></tr>`;
+		renderAuditInstanceStats([]);
+		tbody.innerHTML = `<tr><td colspan="8" class="empty">${escapeHtml(error.message)}</td></tr>`;
 	}
 }
 
@@ -1710,6 +3107,325 @@ async function performPlayerAction(action, player, extra = {}) {
 		setTimeout(loadPlayers, 700);
 	} catch (error) {
 		notify(error.message, true);
+	}
+}
+
+function invalidateAccessSyncPreview() {
+	accessSyncState.preview = null;
+	$("#access-sync-preview")?.classList.add("hidden");
+	$("#access-sync-confirm-row")?.classList.add("hidden");
+	const confirm = $("#access-sync-confirm");
+	if (confirm) confirm.checked = false;
+	const apply = $("#access-sync-apply");
+	if (apply) apply.disabled = true;
+}
+
+function accessSyncSourceItems() {
+	return instanceState.items.filter((item) => item.enabled !== false);
+}
+
+function renderAccessSyncTargets() {
+	const target = $("#access-sync-targets");
+	if (!target) return;
+	const targets = accessSyncSourceItems().filter((item) => item.id !== accessSyncState.sourceId);
+	accessSyncState.targetIds = new Set(
+		[...accessSyncState.targetIds].filter((id) => targets.some((item) => item.id === id)),
+	);
+	target.innerHTML = targets.length ? targets.map((item) => {
+		const online = Boolean(item.minecraftOnline || item.minecraftActive || item.mcdrOnline);
+		return `
+			<label class="access-sync-target ${accessSyncState.targetIds.has(item.id) ? "selected" : ""}">
+				<input type="checkbox" data-access-sync-target="${escapeHtml(item.id)}" ${accessSyncState.targetIds.has(item.id) ? "checked" : ""}>
+				<span class="status-dot ${online ? "online" : item.agentOnline ? "starting" : "offline"}"></span>
+				<span>
+					<strong>${escapeHtml(item.name)} ${item.primary ? '<span class="tag success">主服</span>' : ""}</strong>
+					<small>${escapeHtml(item.id)} · ${online ? "运行中，应用前需停服" : "当前离线"}</small>
+				</span>
+			</label>
+		`;
+	}).join("") : '<div class="empty">没有其他可同步实例</div>';
+	$("#access-sync-target-count").textContent = accessSyncState.targetIds.size
+		? `已选 ${accessSyncState.targetIds.size} 个目标`
+		: "未选择";
+}
+
+function filteredAccessSyncPlayers() {
+	const query = ($("#access-sync-player-search")?.value || "").trim().toLowerCase();
+	const level = $("#access-sync-level-filter")?.value || "";
+	return accessSyncState.players.filter((player) => {
+		if (query && !String(player.name || "").toLowerCase().includes(query)
+				&& !String(player.uuid || "").toLowerCase().includes(query)) {
+			return false;
+		}
+		if (level && String(player.mcdrPermission || "").toLowerCase() !== level) return false;
+		return true;
+	});
+}
+
+function renderAccessSyncPlayers() {
+	const target = $("#access-sync-player-list");
+	if (!target) return;
+	const players = filteredAccessSyncPlayers();
+	if (!accessSyncState.sourceId) {
+		target.innerHTML = '<div class="empty">选择来源实例后读取玩家</div>';
+	} else if (!accessSyncState.sourceData) {
+		target.innerHTML = '<div class="empty">正在读取来源实例玩家...</div>';
+	} else if (!players.length) {
+		target.innerHTML = '<div class="empty">没有符合筛选条件的玩家</div>';
+	} else {
+		target.innerHTML = players.map((player) => {
+			const key = String(player.name).toLowerCase();
+			const tags = [
+				player.mcdrPermission ? `<span class="tag">MCDR ${escapeHtml(player.mcdrPermission)}</span>` : "",
+				player.operator ? '<span class="tag success">OP</span>' : "",
+				player.whitelist ? '<span class="tag">白名单</span>' : "",
+				player.banned ? '<span class="tag warning">封禁</span>' : "",
+			].filter(Boolean).join("");
+			return `
+				<label class="access-sync-player ${accessSyncState.selected.has(key) ? "selected" : ""}">
+					<input type="checkbox" data-access-sync-player="${escapeHtml(player.name)}" ${accessSyncState.selected.has(key) ? "checked" : ""}>
+					<span class="access-sync-player-copy">
+						<strong>${escapeHtml(player.name)}</strong>
+						<small>${player.uuid ? escapeHtml(player.uuid) : "无已保存 UUID"}</small>
+					</span>
+					<span class="access-sync-player-tags">${tags || '<span class="tag">无额外权限</span>'}</span>
+				</label>
+			`;
+		}).join("");
+	}
+	const summary = $("#access-sync-selected-summary");
+	if (summary) summary.textContent = `已选 ${accessSyncState.selected.size} 名玩家`;
+}
+
+async function loadAccessSyncSource() {
+	const id = accessSyncState.sourceId;
+	if (!id) return;
+	accessSyncState.sourceData = null;
+	accessSyncState.players = [];
+	accessSyncState.selected.clear();
+	invalidateAccessSyncPreview();
+	renderAccessSyncPlayers();
+	try {
+		const data = await api(`/api/v1/control/access/sync/source?instance=${encodeURIComponent(id)}`);
+		if (accessSyncState.sourceId !== id) return;
+		accessSyncState.sourceData = data;
+		accessSyncState.players = Array.isArray(data.players) ? data.players : [];
+		renderAccessSyncPlayers();
+	} catch (error) {
+		const target = $("#access-sync-player-list");
+		if (target) target.innerHTML = `<div class="empty">${escapeHtml(error.message || "读取来源玩家失败")}</div>`;
+	}
+}
+
+function resetAccessSyncDialog() {
+	const items = accessSyncSourceItems();
+	const preferred = getActiveInstanceId();
+	accessSyncState.sourceId = items.some((item) => item.id === preferred)
+		? preferred
+		: (items[0]?.id || "");
+	accessSyncState.sourceData = null;
+	accessSyncState.players = [];
+	accessSyncState.selected = new Set();
+	accessSyncState.targetIds = new Set();
+	accessSyncState.preview = null;
+	const sourceSelect = $("#access-sync-source");
+	if (sourceSelect) {
+		sourceSelect.innerHTML = items.map((item) => `
+			<option value="${escapeHtml(item.id)}">${escapeHtml(item.primary ? "主服 · " : "")}${escapeHtml(item.name)} (${escapeHtml(item.id)})</option>
+		`).join("");
+		sourceSelect.value = accessSyncState.sourceId;
+	}
+	$$('input[name="access-sync-section"]').forEach((input) => { input.checked = false; });
+	const addMode = document.querySelector('input[name="access-sync-mode"][value="add_missing"]');
+	if (addMode) addMode.checked = true;
+	const selectedScope = document.querySelector('input[name="access-sync-scope"][value="selected"]');
+	if (selectedScope) selectedScope.checked = true;
+	for (const selector of ["#access-sync-player-search", "#access-sync-level-filter"]) {
+		const input = $(selector);
+		if (input) input.value = "";
+	}
+	invalidateAccessSyncPreview();
+	renderAccessSyncTargets();
+	renderAccessSyncPlayers();
+}
+
+function openAccessSyncDialog() {
+	if (!instanceState.supported) {
+		notify("跨实例同步仅在多实例控制中心模式下可用", true);
+		return;
+	}
+	const dialog = $("#access-sync-dialog");
+	if (!dialog) return;
+	resetAccessSyncDialog();
+	dialog.showModal();
+	renderIcons();
+	loadAccessSyncSource();
+}
+
+function accessSyncRequestPayload() {
+	const targets = [...accessSyncState.targetIds];
+	if (!targets.length) {
+		notify("请至少选择一个目标实例", true);
+		return null;
+	}
+	const sections = $$('input[name="access-sync-section"]:checked').map((input) => input.value);
+	if (!sections.length) {
+		notify("请至少选择一个同步项目", true);
+		return null;
+	}
+	const scope = document.querySelector('input[name="access-sync-scope"]:checked')?.value || "selected";
+	const payload = {
+		sourceInstanceId: accessSyncState.sourceId,
+		targetInstanceIds: targets,
+		sections,
+		mode: document.querySelector('input[name="access-sync-mode"]:checked')?.value || "add_missing",
+	};
+	if (scope === "selected") {
+		const selected = accessSyncState.players
+			.filter((player) => accessSyncState.selected.has(String(player.name).toLowerCase()))
+			.map((player) => player.name);
+		if (!selected.length) {
+			notify("请先勾选要同步的玩家，或切换到“来源实例全部玩家”", true);
+			return null;
+		}
+		if (sections.some((section) => ["serverSwitches", "fabricMods", "mcdrPlugins"].includes(section))) {
+			notify("按玩家选择性同步时不能同时同步服务器开关、Fabric Mod 或 MCDR 插件", true);
+			return null;
+		}
+		payload.selectedPlayers = selected;
+	}
+	return payload;
+}
+
+function accessSyncSectionLabel(section) {
+	return {
+		whitelist: "白名单列表",
+		operators: "OP 列表",
+		bannedPlayers: "封禁列表",
+		mcdrPermissions: "MCDR 权限",
+		serverSwitches: "服务器访问开关",
+		fabricMods: "Fabric Mod",
+		mcdrPlugins: "MCDR 插件",
+	}[section] || section;
+}
+
+function renderAccessSyncPreview(preview) {
+	const target = $("#access-sync-preview");
+	const confirmRow = $("#access-sync-confirm-row");
+	const confirm = $("#access-sync-confirm");
+	const apply = $("#access-sync-apply");
+	if (!target) return;
+	target.classList.remove("hidden");
+	target.innerHTML = "";
+	const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+	const header = document.createElement("div");
+	header.className = "access-sync-preview-head";
+	header.innerHTML = `
+		<strong>预览结果：${escapeHtml(preview.source?.name || preview.sourceInstanceId || "来源")} → ${preview.targets?.length || 0} 个目标</strong>
+		<span>${preview.selective ? `选择性同步 ${escapeHtml((preview.selectedPlayers || []).join("、"))}` : "全部来源玩家"}</span>
+	`;
+	target.appendChild(header);
+	if (warnings.length) {
+		const warning = document.createElement("div");
+		warning.className = "field-note warning";
+		warning.innerHTML = warnings.map((item) => `<div>${escapeHtml(item)}</div>`).join("");
+		target.appendChild(warning);
+	}
+	let anyChanges = false;
+	for (const item of preview.targets || []) {
+		if (item.hasChanges) anyChanges = true;
+		const card = document.createElement("article");
+		card.className = `access-sync-preview-target ${item.blocked ? "blocked" : ""}`;
+		const changeRows = [];
+		for (const [section, change] of Object.entries(item.changes || {})) {
+			if (section === "serverSwitches") {
+				for (const [field, detail] of Object.entries(change || {})) {
+					if (detail?.changed) {
+						changeRows.push(`${field}：${detail.before ? "开启" : "关闭"} → ${detail.after ? "开启" : "关闭"}`);
+					}
+				}
+				continue;
+			}
+			const parts = [];
+			if (section === "mcdrPermissions" && change.defaultChanged) {
+				parts.push(`默认等级 ${change.defaultPermissionBefore} → ${change.defaultPermissionAfter}`);
+			}
+			for (const [field, label] of [
+				["added", "新增"], ["updated", "更新"], ["removed", "移除"],
+				["conflicts", "保留冲突"], ["existing", "已存在"],
+			]) {
+				const value = Number(change?.[field] || 0);
+				if (value > 0) parts.push(`${label} ${value}`);
+			}
+			if (parts.length) changeRows.push(`${accessSyncSectionLabel(section)}：${parts.join(" · ")}`);
+		}
+		card.innerHTML = `
+			<div class="access-sync-preview-target-head">
+				<strong>${escapeHtml(item.name)} <code>${escapeHtml(item.id)}</code></strong>
+				<span class="tag ${item.blocked ? "danger" : item.hasChanges ? "warning" : "success"}">${
+					item.blocked ? "阻止执行" : item.hasChanges ? "有变更" : "无变更"
+				}</span>
+			</div>
+			${item.blockedReason ? `<div class="field-note error">${escapeHtml(item.blockedReason)}</div>` : ""}
+			${changeRows.length ? `<ul>${changeRows.map((row) => `<li>${escapeHtml(row)}</li>`).join("")}</ul>` : '<div class="field-note">没有需要写入的变更</div>'}
+		`;
+		target.appendChild(card);
+	}
+	const canApply = Boolean(preview.canApply && anyChanges && preview.previewId);
+	if (confirmRow) confirmRow.classList.toggle("hidden", !preview.previewId);
+	if (confirm) {
+		confirm.checked = false;
+		confirm.disabled = !canApply;
+	}
+	if (apply) apply.disabled = true;
+}
+
+async function previewAccessSync() {
+	const payload = accessSyncRequestPayload();
+	if (!payload) return;
+	const button = $("#access-sync-preview-button");
+	if (button) button.disabled = true;
+	try {
+		const preview = await post("/api/v1/control/access/sync/preview", payload);
+		accessSyncState.preview = preview;
+		renderAccessSyncPreview(preview);
+		const anyChanges = (preview.targets || []).some((item) => item.hasChanges);
+		if (!preview.canApply) notify("预览发现目标实例正在运行或不满足停服要求，请先处理", true);
+		else if (!anyChanges) notify("预览完成：没有需要写入的变更");
+		else notify("跨实例同步预览已生成，请核对后勾选确认");
+	} catch (error) {
+		invalidateAccessSyncPreview();
+		notify(error.message || "生成同步预览失败", true);
+	} finally {
+		if (button) button.disabled = false;
+	}
+}
+
+async function applyAccessSync() {
+	const preview = accessSyncState.preview;
+	const confirm = $("#access-sync-confirm");
+	const apply = $("#access-sync-apply");
+	if (!preview?.previewId || !confirm?.checked) {
+		notify("请先完成预览并勾选确认", true);
+		return;
+	}
+	if (!window.confirm("即将修改目标实例的玩家或权限文件。执行前会备份，但配置变更会影响玩家准入和权限。确认执行？")) {
+		return;
+	}
+	if (apply) apply.disabled = true;
+	try {
+		const result = await post("/api/v1/control/access/sync/apply", {
+			previewId: preview.previewId,
+			confirm: true,
+		});
+		notify(result.message || "跨实例同步完成");
+		closeDialog($("#access-sync-dialog"));
+		await loadInstances(true);
+		if (activeView === "players") await loadPlayers();
+		if (activeView === "permissions") await loadPermissions();
+	} catch (error) {
+		notify(error.message || "跨实例同步失败", true);
+		if (apply) apply.disabled = false;
 	}
 }
 
@@ -3344,8 +5060,12 @@ function connectEvents() {
 		.then((ticketPayload) => {
 			if (!ticketPayload.ticket) throw new Error("无法获取事件连接票据");
 			const protocol = location.protocol === "https:" ? "wss:" : "ws:";
+			const activeInstance = getActiveInstanceId();
+			const instanceQuery = activeInstance
+				? `&instance=${encodeURIComponent(activeInstance)}`
+				: "";
 			const socket = new WebSocket(
-				`${protocol}//${location.host}/api/v1/events?ticket=${encodeURIComponent(ticketPayload.ticket)}`,
+				`${protocol}//${location.host}/api/v1/events?ticket=${encodeURIComponent(ticketPayload.ticket)}${instanceQuery}`,
 			);
 			eventSocket = socket;
 			socket.addEventListener("open", () => {
@@ -3432,6 +5152,7 @@ function markGuideSeen() {
 const guidePages = [
 	{ id: "catalog", label: "文档目录" },
 	{ id: "quickstart", label: "快速上手" },
+	{ id: "multi-server", label: "多服控制中心" },
 	{ id: "prime-backup", label: "Prime Backup 插件" },
 	{ id: "permissions", label: "MCDR 权限" },
 	{ id: "notes", label: "安全与兼容" },
@@ -3496,6 +5217,140 @@ document.addEventListener("click", async (event) => {
 		} catch (error) {
 			notify(error.message, true);
 		}
+		return;
+	}
+	const instanceActionButton = event.target.closest("[data-instance-action]");
+	if (instanceActionButton) {
+		const id = instanceActionButton.dataset.instanceId || "";
+		const action = instanceActionButton.dataset.instanceAction || "";
+		if (action === "stop" && !confirm("停止该实例的 Minecraft 与 MCDR？控制中心和其他实例不会停止。")) return;
+		if (action === "restart" && !confirm("重启该实例的 Minecraft 与 MCDR？")) return;
+		await runInstanceAction(id, action);
+		return;
+	}
+	const instanceFilter = event.target.closest("[data-instance-filter]");
+	if (instanceFilter) {
+		instanceState.filter = instanceFilter.dataset.instanceFilter || "all";
+		renderInstances();
+		return;
+	}
+	if (event.target.closest("#context-open-instances")) {
+		setActiveView("instances");
+		return;
+	}
+	if (event.target.closest("#overview-open-instances")) {
+		setActiveView("instances");
+		return;
+	}
+	if (event.target.closest("#overview-start-group")) {
+		await runInstanceAction("", "start_all");
+		return;
+	}
+	if (event.target.closest("#overview-stop-group")) {
+		if (!confirm("停止群组内全部实例的 Minecraft 与 MCDR，并停止运行中的 Velocity 代理？控制中心会继续运行。")) return;
+		await runInstanceAction("", "stop_all");
+		return;
+	}
+	if (event.target.closest("#instance-migrate-open")) {
+		openInstanceMigrateDialog();
+		return;
+	}
+	if (event.target.closest("#instance-migrate-close, #instance-migrate-cancel")) {
+		closeDialog($("#instance-migrate-dialog"));
+		return;
+	}
+	if (event.target.closest("#migration-scan")) {
+		await scanMigrationSource();
+		return;
+	}
+	if (event.target.closest("#migration-import")) {
+		await importMigrationSource();
+		return;
+	}
+	const instanceSelect = event.target.closest("[data-instance-select]");
+	if (instanceSelect) {
+		await switchToInstance(instanceSelect.dataset.instanceSelect || "");
+		return;
+	}
+	const instanceEnter = event.target.closest("[data-instance-enter]");
+	if (instanceEnter) {
+		switchToInstance(instanceEnter.dataset.instanceEnter || "", "console");
+		return;
+	}
+	const instanceSwitch = event.target.closest("[data-instance-switch]");
+	if (instanceSwitch) {
+		switchToInstance(instanceSwitch.dataset.instanceSwitch || "");
+		return;
+	}
+	if (event.target.closest("#instance-create-open")) {
+		openInstanceCreateDialog();
+		return;
+	}
+	if (event.target.closest("#instance-create-close, #instance-create-cancel")) {
+		closeDialog($("#instance-create-dialog"));
+		return;
+	}
+	if (event.target.closest("#instances-refresh")) {
+		await loadInstances(true);
+		return;
+	}
+	if (event.target.closest("#instances-start-all")) {
+		await runInstanceAction("", "start_all");
+		return;
+	}
+	if (event.target.closest("#instances-stop-all")) {
+		if (!confirm("停止全部实例的 Minecraft 与 MCDR，并停止运行中的 Velocity 代理？控制中心会继续运行。")) return;
+		await runInstanceAction("", "stop_all");
+		return;
+	}
+	if (event.target.closest("#instances-velocity-start, #velocity-start")) {
+		await runVelocityAction("start");
+		return;
+	}
+	if (event.target.closest("#instances-velocity-stop, #velocity-stop")) {
+		if (!confirm("停止 Velocity 代理并断开代理入口上的玩家？各 Minecraft 实例不会停止。")) return;
+		await runVelocityAction("stop");
+		return;
+	}
+	if (event.target.closest("#velocity-restart")) {
+		if (!confirm("重启 Velocity 代理？代理入口上的玩家会短暂断线，后端 Minecraft 不受影响。")) return;
+		await runVelocityAction("restart");
+		return;
+	}
+	if (event.target.closest("#instances-velocity-download, #velocity-download")) {
+		if (!confirm("从 PaperMC 官方下载最新的稳定 Velocity，校验 SHA-256 后保存到控制中心代理目录？")) return;
+		await runVelocityAction("download");
+		return;
+	}
+	if (event.target.closest("#instances-velocity-settings")) {
+		activeSettingsTab = "velocity";
+		setActiveView("settings");
+		return;
+	}
+	if (event.target.closest("#velocity-install-mods")) {
+		await runVelocityAction("install_backend_mods");
+		return;
+	}
+	if (event.target.closest("#velocity-prepare-backends")) {
+		if (!confirm("为所有启用实例配置 FabricProxy-Lite 转发，并把 server-ip 设为 127.0.0.1（仅允许本机连接后端）？修改前会备份，完成后需要重启 Minecraft 实例。")) return;
+		await runVelocityAction("prepare_backends", { restrictLoopback: true });
+		return;
+	}
+	if (event.target.closest("#velocity-use-free-port")) {
+		const suggested = Number(velocityState?.suggestedPort || 0);
+		const input = $("#velocity-config-form")?.elements?.port;
+		if (suggested > 0 && input) {
+			input.value = suggested;
+			velocityFormDirty = true;
+			notify(`已填入当前空闲端口 ${suggested}，请保存设置`);
+		} else {
+			notify("暂未找到可用端口，请手动填写其他端口", true);
+		}
+		return;
+	}
+	const restartManagerAction = event.target.closest("#restart-manager-settings");
+	if (restartManagerAction) {
+		await restartManagerService();
 		return;
 	}
 	const shutdownAction = event.target.closest("#shutdown-manager, #shutdown-manager-settings");
@@ -3704,6 +5559,10 @@ $("#confirm-restore").addEventListener("click", async (event) => {
 function showManagerShutdownOverlay(title, text) {
 	const overlay = $("#manager-shutdown-overlay");
 	if (!overlay) return;
+	const restarting = /重启/.test(String(title || ""));
+	overlay.classList.toggle("restarting", restarting);
+	const icon = $("#manager-shutdown-icon");
+	if (icon) icon.setAttribute("data-lucide", restarting ? "rotate-cw" : "power-off");
 	$("#manager-shutdown-title").textContent = title;
 	$("#manager-shutdown-text").textContent = text;
 	overlay.classList.remove("hidden");
@@ -3712,6 +5571,59 @@ function showManagerShutdownOverlay(title, text) {
 
 function hideManagerShutdownOverlay() {
 	$("#manager-shutdown-overlay")?.classList.add("hidden");
+}
+
+async function restartManagerService() {
+	if (!confirm(
+		"重启控制中心会重新加载管理后台、页面资源和配置，网页会短暂断开并自动恢复；运行中的 Minecraft 与 MCDR 不会被停止。确认继续？",
+	)) {
+		return;
+	}
+	closeServiceMenu();
+	let previousInstanceId = "";
+	try {
+		const info = await api("/api/v1/manager/info");
+		previousInstanceId = String(info.managerInstanceId || "");
+	} catch {
+		previousInstanceId = "";
+	}
+	managerRestartPreviousInstanceId = previousInstanceId;
+	managerRestartRequested = true;
+	managerRestartDisconnected = false;
+	if (managerRestartTimer) {
+		clearTimeout(managerRestartTimer);
+		managerRestartTimer = null;
+	}
+	showManagerShutdownOverlay(
+		"正在重启控制中心",
+		"正在重载管理后台并等待重新连接；Minecraft 与 MCDR 将保持运行...",
+	);
+	try {
+		const result = await post("/api/v1/manager/restart", { confirm: "restart" });
+		showManagerShutdownOverlay(
+			"控制中心正在重启",
+			result.message || "正在重载管理后台，页面恢复连接后会自动刷新。",
+		);
+		managerRestartTimer = setTimeout(() => {
+			if (!managerRestartRequested) return;
+			managerRestartRequested = false;
+			managerRestartDisconnected = false;
+			managerRestartPreviousInstanceId = "";
+			managerRestartTimer = null;
+			hideManagerShutdownOverlay();
+			notify("等待控制中心重启超时，请检查控制中心日志或重新运行启动脚本", true);
+		}, 90000);
+	} catch (error) {
+		managerRestartRequested = false;
+		managerRestartDisconnected = false;
+		managerRestartPreviousInstanceId = "";
+		if (managerRestartTimer) {
+			clearTimeout(managerRestartTimer);
+			managerRestartTimer = null;
+		}
+		hideManagerShutdownOverlay();
+		notify(error.message || "重启控制中心失败", true);
+	}
 }
 
 async function shutdownManagerService() {
@@ -3761,7 +5673,7 @@ async function submitServiceAction(action, message) {
 
 $("#service-toggle").addEventListener("click", async () => {
 	const action = $("#service-toggle").dataset.action || "toggle_all";
-	const stopping = Boolean(status?.mcdrOnline && status?.minecraftOnline);
+	const stopping = Boolean(status?.mcdrOnline || status?.minecraftOnline || status?.minecraftActive);
 	await submitServiceAction(
 		action,
 		stopping ? "已请求停止 Minecraft 与 MCDR" : "已请求启动 MCDR 与 Minecraft",
@@ -4095,6 +6007,19 @@ $("#copy-plugin-freeze").addEventListener("click", async () => {
 	}
 });
 $("#refresh-audit").addEventListener("click", loadAudit);
+$("#audit-instance-filter")?.addEventListener("change", loadAudit);
+$("#audit-category-filter")?.addEventListener("change", loadAudit);
+$("#audit-search")?.addEventListener("input", () => {
+	clearTimeout(auditFilterTimer);
+	auditFilterTimer = setTimeout(loadAudit, 260);
+});
+document.addEventListener("click", (event) => {
+	const stat = event.target.closest("[data-audit-instance]");
+	if (!stat) return;
+	const select = $("#audit-instance-filter");
+	if (select) select.value = stat.dataset.auditInstance || "all";
+	loadAudit();
+});
 $("#refresh-players").addEventListener("click", loadPlayers);
 $("#whitelist-add-form").addEventListener("submit", async (event) => {
 	event.preventDefault();
@@ -5015,13 +6940,159 @@ $("#install-runtime").addEventListener("click", async () => {
 	}
 });
 
+$("#instance-switcher")?.addEventListener("change", (event) => {
+	switchToInstance(event.target.value);
+});
+
+$("#velocity-config-form")?.addEventListener("input", () => {
+	velocityFormDirty = true;
+});
+
+$("#velocity-config-form")?.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const form = event.currentTarget;
+	const payload = {
+		enabled: Boolean(form.elements.enabled?.checked),
+		autoStart: Boolean(form.elements.autoStart?.checked),
+		onlineMode: Boolean(form.elements.onlineMode?.checked),
+		bindHost: form.elements.bindHost?.value.trim() || "0.0.0.0",
+		port: Number(form.elements.port?.value || 0),
+		memoryMb: Number(form.elements.memoryMb?.value || 0),
+		motd: form.elements.motd?.value.trim() || "",
+	};
+	if (payload.enabled && !velocityState?.enabled) {
+		if (!confirm("启用 Velocity 后，玩家应连接代理入口，后端需要安装 FabricProxy-Lite。现有端口和 server.properties 不会被自动修改。确认保存并启用？")) {
+			return;
+		}
+	}
+	if (!payload.enabled && velocityState?.running) {
+		if (!confirm("关闭代理模式不会自动停止正在运行的 Velocity。保存后请在代理控制区手动停止代理。确认继续？")) {
+			return;
+		}
+	}
+	const button = $("#velocity-save");
+	if (button) button.disabled = true;
+	try {
+		const result = await post("/api/v1/control/velocity", payload);
+		velocityFormDirty = false;
+		velocityState = result;
+		renderVelocityWidgets();
+		showPanelSaveStatus("#velocity-save-status", result.message || "Velocity 设置已保存", false);
+		notify(result.message || "Velocity 设置已保存");
+		await loadInstances(true);
+	} catch (error) {
+		showPanelSaveStatus("#velocity-save-status", error.message || "保存 Velocity 设置失败", true);
+		notify(error.message || "保存 Velocity 设置失败", true);
+	} finally {
+		if (button) button.disabled = false;
+	}
+});
+
+$("#instance-create-form")?.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const button = $("#instance-create-submit");
+	const payload = {
+		id: $("#instance-id")?.value.trim() || "",
+		name: $("#instance-name")?.value.trim() || "",
+		role: $("#instance-role")?.value || "custom",
+		description: $("#instance-description")?.value.trim() || "",
+		autoStart: Boolean($("#instance-auto-start")?.checked),
+	};
+	if (!payload.id || !payload.name) {
+		notify("请填写实例 ID 和显示名称", true);
+		return;
+	}
+	if (button) button.disabled = true;
+	try {
+		const created = await post("/api/v1/instances", payload);
+		notify(`实例 ${created.name || payload.name} 已创建`);
+		closeDialog($("#instance-create-dialog"));
+		await loadInstances(true);
+	} catch (error) {
+		notify(error.message || "创建实例失败", true);
+	} finally {
+		if (button) button.disabled = false;
+	}
+});
+
 $$("[data-settings-tab]").forEach((button) => {
 	button.addEventListener("click", () => setSettingsTab(button.dataset.settingsTab));
 });
 
+$$("[data-instance-detail-tab]").forEach((button) => {
+	button.addEventListener("click", () => setInstanceDetailTab(button.dataset.instanceDetailTab));
+});
+
+$("#open-access-sync-from-players")?.addEventListener("click", openAccessSyncDialog);
+$("#open-access-sync-from-permissions")?.addEventListener("click", openAccessSyncDialog);
+$("#access-sync-close")?.addEventListener("click", () => closeDialog($("#access-sync-dialog")));
+$("#access-sync-cancel")?.addEventListener("click", () => closeDialog($("#access-sync-dialog")));
+$("#access-sync-source")?.addEventListener("change", (event) => {
+	accessSyncState.sourceId = event.target.value;
+	accessSyncState.targetIds = new Set();
+	renderAccessSyncTargets();
+	loadAccessSyncSource();
+});
+$("#access-sync-targets")?.addEventListener("change", (event) => {
+	const checkbox = event.target.closest("[data-access-sync-target]");
+	if (!checkbox) return;
+	if (checkbox.checked) accessSyncState.targetIds.add(checkbox.dataset.accessSyncTarget);
+	else accessSyncState.targetIds.delete(checkbox.dataset.accessSyncTarget);
+	checkbox.closest(".access-sync-target")?.classList.toggle("selected", checkbox.checked);
+	$("#access-sync-target-count").textContent = accessSyncState.targetIds.size
+		? `已选 ${accessSyncState.targetIds.size} 个目标`
+		: "未选择";
+	invalidateAccessSyncPreview();
+});
+$("#access-sync-player-list")?.addEventListener("change", (event) => {
+	const checkbox = event.target.closest("[data-access-sync-player]");
+	if (!checkbox) return;
+	const key = String(checkbox.dataset.accessSyncPlayer || "").toLowerCase();
+	if (checkbox.checked) accessSyncState.selected.add(key);
+	else accessSyncState.selected.delete(key);
+	checkbox.closest(".access-sync-player")?.classList.toggle("selected", checkbox.checked);
+	$("#access-sync-selected-summary").textContent = `已选 ${accessSyncState.selected.size} 名玩家`;
+	invalidateAccessSyncPreview();
+});
+for (const selector of ["#access-sync-player-search", "#access-sync-level-filter"]) {
+	$(selector)?.addEventListener("input", () => {
+		renderAccessSyncPlayers();
+		invalidateAccessSyncPreview();
+	});
+}
+$("#access-sync-select-visible")?.addEventListener("click", () => {
+	for (const player of filteredAccessSyncPlayers()) {
+		accessSyncState.selected.add(String(player.name).toLowerCase());
+	}
+	renderAccessSyncPlayers();
+	invalidateAccessSyncPreview();
+});
+$("#access-sync-clear-players")?.addEventListener("click", () => {
+	accessSyncState.selected.clear();
+	renderAccessSyncPlayers();
+	invalidateAccessSyncPreview();
+});
+$$('input[name="access-sync-scope"]').forEach((input) => {
+	input.addEventListener("change", () => {
+		const selected = document.querySelector('input[name="access-sync-scope"]:checked')?.value === "selected";
+		$("#access-sync-player-panel")?.classList.toggle("disabled", !selected);
+		invalidateAccessSyncPreview();
+	});
+});
+$$('input[name="access-sync-section"], input[name="access-sync-mode"]').forEach((input) => {
+	input.addEventListener("change", invalidateAccessSyncPreview);
+});
+$("#access-sync-preview-button")?.addEventListener("click", previewAccessSync);
+$("#access-sync-apply")?.addEventListener("click", applyAccessSync);
+$("#access-sync-confirm")?.addEventListener("change", (event) => {
+	const preview = accessSyncState.preview;
+	const anyChanges = (preview?.targets || []).some((item) => item.hasChanges);
+	const apply = $("#access-sync-apply");
+	if (apply) apply.disabled = !(preview?.canApply && preview?.previewId && anyChanges && event.target.checked);
+});
+
 $("#theme-toggle")?.addEventListener("click", () => {
-	const current = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-	setTheme(current === "dark" ? "light" : "dark");
+	toggleLightDarkTheme();
 });
 
 $("#app-version-badge")?.addEventListener("click", () => {
@@ -5030,23 +7101,66 @@ $("#app-version-badge")?.addEventListener("click", () => {
 	setTimeout(() => $("#update-panel")?.scrollIntoView({ behavior: "smooth", block: "start" }), 0);
 });
 
-$$("[data-theme-choice]").forEach((button) => {
-	button.addEventListener("click", () => setTheme(button.dataset.themeChoice));
+$("#theme-mode-select")?.addEventListener("change", (event) => {
+	setTheme(event.target.value);
 });
 
 $("#reset-theme-system")?.addEventListener("click", () => {
 	setTheme("system");
-	notify("主题已恢复为跟随系统");
+	notify(t("theme.reset", null, "主题已恢复为跟随系统"));
 });
 
-$("#reduce-motion-setting")?.addEventListener("change", (event) => {
-	const enabled = Boolean(event.target.checked);
+$("#appearance-animation-level")?.addEventListener("change", (event) => {
+	setAnimationLevel(event.target.value);
+});
+
+$("#appearance-card-style")?.addEventListener("change", (event) => {
+	if (!["liquid-glass", "soft-glass", "classic"].includes(event.target.value)) return;
+	appearanceVisualState.cardStyle = event.target.value;
+	persistAppearanceVisuals();
+	applyAppearanceVisuals();
+});
+
+for (const [selector, key, min, max, outputSelector, format] of [
+	["#appearance-bg-blur", "backgroundBlur", 0, 40, "#appearance-bg-blur-value", (value) => `${value}px`],
+	["#appearance-bg-dim", "backgroundDim", 0, 80, "#appearance-bg-dim-value", (value) => `${value}%`],
+	["#appearance-glass-blur", "glassBlur", 0, 40, "#appearance-glass-blur-value", (value) => `${value}px`],
+]) {
+	$(selector)?.addEventListener("input", (event) => {
+		const value = clampNumber(event.target.value, appearanceVisualState[key], min, max);
+		appearanceVisualState[key] = value;
+		const output = $(outputSelector);
+		if (output) output.textContent = format(value);
+		applyAppearanceVisuals();
+		persistAppearanceVisuals();
+	});
+}
+
+$("#appearance-bg-file")?.addEventListener("change", async (event) => {
+	const input = event.target;
+	const file = input.files?.[0];
+	if (!file) return;
 	try {
-		localStorage.setItem(motionStorageKey, String(enabled));
-	} catch {
-		// Preference still applies for this session.
+		notify("正在压缩并保存背景图片...");
+		const dataUrl = await compressBackgroundImage(file);
+		appearanceVisualState.backgroundImage = dataUrl;
+		if (!persistAppearanceVisuals()) {
+			appearanceVisualState.backgroundImage = "";
+		}
+		applyAppearanceVisuals();
+		notify("背景图片已应用并保存在当前浏览器");
+	} catch (error) {
+		notify(error.message || "设置背景图片失败", true);
+	} finally {
+		input.value = "";
 	}
-	setReduceMotion(enabled);
+});
+
+$("#appearance-bg-clear")?.addEventListener("click", () => {
+	appearanceVisualState.backgroundImage = "";
+	persistAppearanceVisuals();
+	applyAppearanceVisuals();
+	notify("已清除网页背景图");
 });
 
 $("#save-ui-locale")?.addEventListener("click", async () => {
@@ -5133,24 +7247,30 @@ $("#copy-ssh-command")?.addEventListener("click", () => {
 });
 
 try {
-	activeSettingsTab = localStorage.getItem(settingsTabStorageKey) || "general";
+	activeSettingsTab = localStorage.getItem(settingsTabStorageKey) || "appearance";
 } catch {
-	activeSettingsTab = "general";
+	activeSettingsTab = "appearance";
 }
 initAppearancePreferences();
+const controlCenterAvailable = await initInstances();
 
 const requestedView = location.hash.replace(/^#/, "");
-if (requestedView && viewTitles[requestedView]) {
+if (requestedView && viewTitles[requestedView]
+		&& (controlCenterAvailable || requestedView !== "instances")) {
 	setActiveView(requestedView);
+} else if (controlCenterAvailable && !requestedView) {
+	loadInstances();
 }
 
 applyVersionPresentation();
 renderIcons();
 updateConsoleRouteHint();
-connectEvents();
+if (!controlCenterAvailable) connectEvents();
 loadStatus();
+if (!controlCenterAvailable) loadPortStatus();
 loadBackups();
 loadMessages();
+if (controlCenterAvailable) loadVelocityStatus();
 loadUpdateStatus();
 loadSystemInfo();
 loadIdentityStatus();

@@ -22,10 +22,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.security.SecureRandom;
 import java.time.Duration;
-import java.util.HexFormat;
 import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
@@ -63,7 +60,8 @@ final class AgentRuntime {
 				.resolve("manager.properties")
 				.toAbsolutePath()
 				.normalize();
-		ensureAgent();
+		prepareControlBootstrapIfOwner();
+		refreshManagerConnection();
 		heartbeat(server);
 	}
 
@@ -95,7 +93,7 @@ final class AgentRuntime {
 		if (server.getTickCount() % 20 != 0) {
 			return;
 		}
-		ensureAgent();
+		refreshManagerConnection();
 		heartbeat(server);
 		if (agentReady && System.currentTimeMillis() - lastControlRequest > 900) {
 			lastControlRequest = System.currentTimeMillis();
@@ -123,6 +121,18 @@ final class AgentRuntime {
 
 	static CompletableFuture<HttpResponse<String>> status() {
 		return get("/api/v1/status");
+	}
+
+	static CompletableFuture<HttpResponse<String>> listInstances() {
+		return get("/api/v1/instances");
+	}
+
+	static CompletableFuture<HttpResponse<String>> switchServer(String player, String targetId) {
+		return post(
+				"/api/v1/instances/switch",
+				"{\"id\":" + quote(targetId) + ",\"player\":" + quote(player) + "}",
+				Duration.ofSeconds(130)
+		);
 	}
 
 	static boolean isReady() {
@@ -173,124 +183,46 @@ final class AgentRuntime {
 				: game.resolve(levelName).toAbsolutePath().normalize();
 	}
 
-	private static synchronized void ensureAgent() {
+	private static synchronized void refreshManagerConnection() {
 		if (agentReady || agentStarting) {
 			return;
 		}
 		agentStarting = true;
-		Thread.ofPlatform().name("primebackup-agent-bootstrap").daemon(true).start(() -> {
-			try {
-				Path config = managerProperties();
-				Properties properties = new Properties();
-				try (InputStream input = Files.newInputStream(config)) {
-					properties.load(input);
-				}
-				int port = Integer.parseInt(properties.getProperty("port", "25580"));
-				if (healthy(port)) {
-					agentReady = true;
-					return;
-				}
-				markFabricBootstrap(config);
-				Path jar = extractAgentJar();
-				Path logs = config.getParent().resolve("logs");
-				Files.createDirectories(logs);
-				String javaExecutable = Path.of(System.getProperty("java.home"), "bin",
-						System.getProperty("os.name").toLowerCase().contains("win") ? "javaw.exe" : "java").toString();
-				ProcessBuilder builder = new ProcessBuilder(
-						javaExecutable,
-						"-Xms64M",
-						"-Xmx384M",
-						"-jar",
-						jar.toString(),
-						"--config",
-						config.toString()
-				);
-				builder.directory(gameDirectory.toFile());
-				builder.redirectOutput(ProcessBuilder.Redirect.appendTo(logs.resolve("manager.out.log").toFile()));
-				builder.redirectError(ProcessBuilder.Redirect.appendTo(logs.resolve("manager.err.log").toFile()));
-				builder.start();
-				for (int i = 0; i < 60; i++) {
-					if (healthy(port)) {
-						agentReady = true;
-						lastError = null;
-						return;
-					}
-					Thread.sleep(500);
-				}
-				lastError = "PrimeBackup manager did not become ready";
-			} catch (Exception e) {
-				lastError = e.getMessage();
-				PrimeBackupPorting.LOGGER.error("Failed to start PrimeBackup manager", e);
-			} finally {
-				agentStarting = false;
+		try {
+			Properties properties = readConfig();
+			int port = parseInt(properties.getProperty("port", "25580"), 25580);
+			if (healthy(port)) {
+				agentReady = true;
+				lastError = null;
 			}
-		});
+		} finally {
+			agentStarting = false;
+		}
 	}
 
-	private static Path managerProperties() throws IOException {
-		Path config = managerConfigPath;
-		Files.createDirectories(config.getParent());
-		Properties properties = new Properties();
-		if (Files.isRegularFile(config)) {
-			try (InputStream input = Files.newInputStream(config)) {
-				properties.load(input);
-			}
-		}
-		properties.setProperty("host", properties.getProperty("host", "127.0.0.1"));
-		properties.setProperty("port", properties.getProperty("port", "25580"));
-		properties.setProperty("token", properties.getProperty("token", randomToken()));
-		properties.setProperty("bridgePort", properties.getProperty("bridgePort", "25581"));
-		properties.setProperty("bridgeToken", properties.getProperty("bridgeToken", randomToken()));
-		properties.setProperty("mode", properties.getProperty("mode", "MANAGED"));
-		properties.setProperty(
-				"runtimeBackend",
-				properties.getProperty("runtimeBackend", "BUNDLED_CPYTHON")
-		);
-		properties.setProperty("pythonCommand",
-				properties.getProperty("pythonCommand", System.getProperty("os.name").toLowerCase().contains("win") ? "py" : "python3"));
-		properties.setProperty("workspaceDirectory",
-				properties.getProperty("workspaceDirectory", config.getParent().resolve("workspace").toString()));
-		properties.setProperty("serverDirectory",
-				properties.getProperty("serverDirectory", gameDirectory.toString()));
-		properties.setProperty("minecraftVersion", properties.getProperty("minecraftVersion", "26.3"));
-		properties.setProperty("memoryMb", properties.getProperty("memoryMb", "2048"));
-		properties.setProperty("eulaAccepted", properties.getProperty("eulaAccepted", "false"));
-		properties.setProperty("autoStartServer", properties.getProperty("autoStartServer", "false"));
-		properties.setProperty("trustedNetworkAdmin", properties.getProperty("trustedNetworkAdmin", "true"));
-		Path temp = config.resolveSibling(config.getFileName() + ".tmp");
-		try (var output = Files.newOutputStream(temp)) {
-			properties.store(output, "PrimeBackup Porting manager");
-		}
-		Files.move(temp, config, StandardCopyOption.REPLACE_EXISTING);
-		return config;
-	}
-
-	private static Path extractAgentJar() throws IOException {
-		Path destination = managerConfigPath.getParent().resolve("primebackup-agent.jar");
-		try (InputStream input = AgentRuntime.class.getResourceAsStream("/primebackup/primebackup-agent.jar")) {
-			if (input == null) {
-				throw new IOException("Embedded PrimeBackup manager JAR is missing");
-			}
-			Files.createDirectories(destination.getParent());
-			Files.copy(input, destination, StandardCopyOption.REPLACE_EXISTING);
-		}
-		return destination;
-	}
-
-	private static void markFabricBootstrap(Path config) throws IOException {
-		Properties properties = new Properties();
-		try (InputStream input = Files.newInputStream(config)) {
-			properties.load(input);
-		}
-		if ("ATTACHED".equalsIgnoreCase(properties.getProperty("mode", "MANAGED"))) {
+	private static void prepareControlBootstrapIfOwner() {
+		if (gameDirectory == null) {
 			return;
 		}
-		properties.setProperty("bootstrapMode", "ATTACHED_FROM_FABRIC");
-		Path temp = config.resolveSibling(config.getFileName() + ".tmp");
-		try (var output = Files.newOutputStream(temp)) {
-			properties.store(output, "PrimeBackup Porting manager");
+		Path childMarker = gameDirectory.resolve("config")
+				.resolve(PrimeBackupPorting.MOD_ID)
+				.resolve("control-child.properties");
+		if (Files.isRegularFile(childMarker)) {
+			return;
 		}
-		Files.move(temp, config, StandardCopyOption.REPLACE_EXISTING);
+		try {
+			Path controlRoot = gameDirectory.resolve("PrimeBackupControl");
+			Path destination = controlRoot.resolve("primebackup-agent.jar");
+			ControlBootstrap.stage(gameDirectory, controlRoot);
+			Path pending = controlRoot.resolve(ControlBootstrap.PENDING_FILE);
+			if (!Files.isRegularFile(destination) && Files.isRegularFile(pending)) {
+				ControlBootstrap.apply(gameDirectory, controlRoot);
+			}
+			ControlScriptGenerator.write(gameDirectory, controlRoot);
+		} catch (Exception e) {
+			lastError = rootMessage(e);
+			PrimeBackupPorting.LOGGER.warn("Failed to materialize the independent PrimeBackup control launcher", e);
+		}
 	}
 
 	private static void heartbeat(MinecraftServer server) {
@@ -362,7 +294,7 @@ final class AgentRuntime {
 		), 2, TimeUnit.SECONDS);
 	}
 
-	private static void runServerCommand(MinecraftServer server, String command) {
+	static void runServerCommand(MinecraftServer server, String command) {
 		server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), command);
 	}
 
@@ -381,12 +313,13 @@ final class AgentRuntime {
 		Properties properties = readConfig();
 		String port = properties.getProperty("port", "25580");
 		String token = properties.getProperty("token", "");
-		HttpRequest request = HttpRequest.newBuilder()
+		HttpRequest.Builder builder = HttpRequest.newBuilder()
 				.uri(URI.create("http://127.0.0.1:" + port + path))
 				.timeout(Duration.ofSeconds(10))
 				.header("X-PrimeBackup-Token", token)
-				.GET()
-				.build();
+				.GET();
+		addInstanceHeader(builder, properties);
+		HttpRequest request = builder.build();
 		return HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
 				.exceptionally(error -> {
 					lastError = rootMessage(error);
@@ -395,16 +328,21 @@ final class AgentRuntime {
 	}
 
 	private static CompletableFuture<HttpResponse<String>> post(String path, String body) {
+		return post(path, body, Duration.ofSeconds(30));
+	}
+
+	private static CompletableFuture<HttpResponse<String>> post(String path, String body, Duration timeout) {
 		Properties properties = readConfig();
 		String port = properties.getProperty("port", "25580");
 		String token = properties.getProperty("token", "");
-		HttpRequest request = HttpRequest.newBuilder()
+		HttpRequest.Builder builder = HttpRequest.newBuilder()
 				.uri(URI.create("http://127.0.0.1:" + port + path))
-				.timeout(Duration.ofSeconds(30))
+				.timeout(timeout)
 				.header("X-PrimeBackup-Token", token)
 				.header("Content-Type", "application/json")
-				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8))
-				.build();
+				.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8));
+		addInstanceHeader(builder, properties);
+		HttpRequest request = builder.build();
 		return HTTP.sendAsync(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8))
 				.exceptionally(error -> {
 					lastError = rootMessage(error);
@@ -459,10 +397,19 @@ final class AgentRuntime {
 		return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
 	}
 
-	private static String randomToken() {
-		byte[] bytes = new byte[24];
-		new SecureRandom().nextBytes(bytes);
-		return HexFormat.of().formatHex(bytes);
+	private static void addInstanceHeader(HttpRequest.Builder builder, Properties properties) {
+		String instanceId = properties.getProperty("instanceId", "").trim();
+		if (!instanceId.isEmpty()) {
+			builder.header("X-PrimeBackup-Instance", instanceId);
+		}
+	}
+
+	private static int parseInt(String value, int fallback) {
+		try {
+			return Integer.parseInt(value);
+		} catch (NumberFormatException ignored) {
+			return fallback;
+		}
 	}
 
 	private static String rootMessage(Throwable error) {

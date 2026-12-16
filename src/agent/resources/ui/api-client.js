@@ -9,6 +9,33 @@
 export const token = document.querySelector('meta[name="primebackup-token"]')?.content || "";
 export const appVersion = document.querySelector('meta[name="primebackup-version"]')?.content || "";
 export const repositoryUrl = document.querySelector('meta[name="primebackup-repository"]')?.content || "";
+const instanceStorageKey = "primebackup.instance";
+let activeInstanceId = (() => {
+	const requested = new URLSearchParams(location.search).get("instance");
+	if (requested) return requested;
+	try {
+		return localStorage.getItem(instanceStorageKey) || "";
+	} catch {
+		return "";
+	}
+})();
+
+export function getActiveInstanceId() {
+	return activeInstanceId;
+}
+
+export function setActiveInstanceId(value, options = {}) {
+	activeInstanceId = String(value || "").trim();
+	if (options.persist !== false) {
+		try {
+			if (activeInstanceId) localStorage.setItem(instanceStorageKey, activeInstanceId);
+			else localStorage.removeItem(instanceStorageKey);
+		} catch {
+			// Storage can be unavailable in hardened browsers.
+		}
+	}
+	return activeInstanceId;
+}
 
 export async function api(path, options = {}) {
 	const response = await fetch(path, {
@@ -17,6 +44,7 @@ export async function api(path, options = {}) {
 		headers: {
 			"Content-Type": "application/json",
 			"X-PrimeBackup-Token": token,
+			...(activeInstanceId ? { "X-PrimeBackup-Instance": activeInstanceId } : {}),
 			...(options.headers || {}),
 		},
 	});

@@ -11,21 +11,42 @@ const passwordInput = document.getElementById("login-password");
 const submitButton = document.getElementById("login-submit");
 const versionMeta = document.querySelector('meta[name="primebackup-version"]')?.content || "";
 const versionChannel = document.getElementById("login-version-channel");
+const appearanceCore = window.PrimeBackupTheme;
 window.PrimeBackupI18n?.init?.();
 
 function applySavedTheme() {
-	let mode = "system";
-	try {
-		mode = localStorage.getItem("primebackup.theme") || "system";
-	} catch {
-		// Storage can be unavailable in hardened browsers.
-	}
-	const resolved = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches)
-		? "dark"
-		: "light";
-	document.documentElement.dataset.theme = resolved;
+	if (!appearanceCore) return;
+	const preferences = appearanceCore.readPreferences(window);
+	const appearance = appearanceCore.resolveAppearance(preferences);
+	appearanceCore.applyDocument(document.documentElement, appearance, preferences.reduceMotion);
 }
 applySavedTheme();
+
+if (appearanceCore) {
+	window.matchMedia?.("(prefers-color-scheme: dark)")?.addEventListener?.("change", () => {
+		const current = appearanceCore.readPreferences(window);
+		if (current.mode === "system" || (current.mode === "holiday" && !current.holidayScheme)) {
+			applySavedTheme();
+		}
+	});
+	window.addEventListener("storage", (event) => {
+		if (event.key === appearanceCore.STORAGE_KEYS.mode
+				|| event.key === appearanceCore.STORAGE_KEYS.holidayScheme
+				|| event.key === appearanceCore.STORAGE_KEYS.reduceMotion) {
+			applySavedTheme();
+		}
+	});
+	const scheduleRefresh = () => {
+		const now = new Date();
+		const next = appearanceCore.nextHolidayTransition(now);
+		const delay = Math.min(Math.max(next.getTime() - now.getTime() + 500, 1000), 2147483647);
+		window.setTimeout(() => {
+			applySavedTheme();
+			scheduleRefresh();
+		}, delay);
+	};
+	scheduleRefresh();
+}
 
 if (versionChannel && versionMeta) {
 	const lower = versionMeta.toLowerCase();

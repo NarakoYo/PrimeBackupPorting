@@ -4,7 +4,7 @@
 
 <a id="zh-cn"></a>
 
-> **当前版本：`0.8.9-alpha`（早期测试版）**
+> **当前版本：`0.9.0-alpha`（早期测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
 
@@ -36,7 +36,15 @@
 - PB 快照创建、恢复、删除、差异、标签、数据库维护、可追踪结果的完整性验证和定时任务接口。
 - 多用户远程管理、外部登录总开关、PBKDF2 密码、会话撤销与 OpenSSH 公钥管理。
 - 登录页支持账号密码登录与 SSH 私钥隧道说明；私钥始终留在客户端，由 OpenSSH 本地验证，网页不上传私钥。
-- 设置页按基础运行、Minecraft 服务器、网络与端口、外观动画、用户与公钥、MCDR、更新维护、管理服务分类；主题默认跟随系统，支持明暗双主题、恢复跟随系统和动画偏好。
+- 系统设置统一管理控制中心全局与浏览器偏好，实例的 Minecraft、MCDR、端口和运行参数集中在“实例管理”；主题默认跟随系统，支持明暗双主题、恢复跟随系统和动画偏好。
+- 多服控制中心实验版：控制中心独立启动，初始服务端固定为主服核心并提供共享 Python/vendor 运行环境；各子实例保持独立 MCDR/PB 数据、世界和端口。左侧“当前服务器”卡片集中处理实例切换与启停，切换时保留当前页面；支持新建实例、缺失运行组件与依赖模组从主服补齐、平行服务器迁移、分组启停及 Fabric `/servers`、`/server <实例ID>` 切服。
+- 可选 Velocity 代理模式：控制中心可从 PaperMC 官方下载并校验 SHA-256，独立安装、启停 Velocity；自动生成 Modern Forwarding 配置和随机转发密钥，按 Minecraft 版本从 Modrinth 下载校验 FabricProxy-Lite，并可备份后写入后端转发配置与 `server-ip=127.0.0.1` 安全加固。关闭代理时继续使用原版 Transfer。
+- 启动脚本自动升级：启动前从 `mods/` 中最新的本模组 JAR 读取内嵌 Agent，比较版本文件与运行中控制中心 `/health`；发现新版本会先安全停服、等待旧控制中心退出，再替换 Agent 并启动新版本，支持 Windows、Linux 和 macOS。
+- 实例管理页面重构：顶部“实例总览”以统一列表展示全部实例状态并负责选择当前实例，生命周期操作集中到“当前实例”操作台，提供打开控制台、启动/停止和重启，移除底部重复的主服与子实例卡片，降低误触；Minecraft、MCDR、端口和运行参数仍在选中实例的详情分类中维护。
+- 控制中心独立重启：在“系统设置 → 控制中心服务”可单独重启控制中心，重载管理后台与配置并自动刷新页面，不停止运行中的 Minecraft、MCDR 和各实例控制代理；关闭控制中心仍会先安全停止全部实例与 Velocity。
+- 跨实例玩家与权限同步：支持从来源实例勾选指定玩家或按 MCDR 权限等级批量筛选，再选择白名单、OP、封禁、MCDR 权限、服务器访问开关、Fabric Mod 和 MCDR 插件；默认不选任何项目，先预览后确认，写前备份，并按 UUID/昵称保持未选玩家不变。
+- 离线数据与多服命令审计：实例关闭后，玩家、白名单、OP、封禁、权限与本地命令审计仍可从实例文件读取；审计页聚合各实例 SQLite 审计库，可按实例、类别和关键词筛选。
+- 卡片外观独立设置：液态玻璃、柔光玻璃与经典面板作为独立卡片风格设置，不影响浅色/深色/节日主题；支持背景图上传（浏览器内压缩）、背景模糊/压暗、玻璃模糊和动画强度。
 - Minecraft 服务器设置优先读取现有 `server.properties`，缺失或无法识别的值回退默认；可编辑附加 JVM/服务端参数并管理 MOTD、难度、游戏模式、人数、视距、白名单与正版验证等常用项；已有世界的目录名与世界种子为只读，修改前自动备份。
 - 概览页显示实例状态、运行时长、当前身份、本机环境、最近消息、路径与快捷操作。
 - 用户与公钥页支持指定用户、备注、公钥文件识别、OpenSSH 指纹预览、重复/归属检测和合并 `authorized_keys` 使用说明。
@@ -69,7 +77,7 @@ tests                       Python Bridge 测试
 产物：
 
 ```text
-build/libs/primebackup-server-porting-0.8.9-alpha.jar
+build/libs/primebackup-server-porting-0.9.0-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -123,6 +131,8 @@ bash runtime/build-cpython-runtime.sh
 
 Windows 快速启动文件位于服务器根目录的 `启动PrimeBackup.bat` 或 `Start-PrimeBackup.bat`；Linux/macOS 使用 `Start-PrimeBackup.sh`。这些文件由管理器在运行期动态生成，不包含源码仓库中的固定绝对路径。
 
+多服实验模式会把 `PrimeBackupControl/`、实例配置、运行时、日志、端口锁和新实例目录全部限制在初始 Minecraft 服务端根目录内部；控制中心通过 `PrimeBackupControl/Start-PrimeBackup.bat` 或 `.sh` 启动，不再由第一个服务端模组拉起，也不会在实例根目录之外创建运行文件。
+
 Linux/macOS 说明：
 
 - Manager、MCDR、Prime Backup 和 Fabric 模组均使用跨平台 Java/Python 进程接口，支持 Linux x64/arm64 与 macOS x64/arm64 主机上的服务器部署。
@@ -136,7 +146,7 @@ Linux/macOS 说明：
 - 本次 Manager 只运行旁挂 Bridge 并管理后台，不会启动 MCDR 或第二个 Minecraft；页面会显示“首次接入保护模式”并禁用重复启动按钮。Manager 读取该标记后会自动从配置文件清除，不会永久改变用户设置。
 - 要切换到 MCDR 托管：先停止原 Minecraft，在网页点击“关闭管理服务”，然后运行 `启动PrimeBackup.bat` 或 `Start-PrimeBackup.ps1`。启动脚本会启动 Manager，Manager 再启动 MCDR，由 MCDR 启动唯一一个 Minecraft。
 - 多次快速运行启动脚本时，Windows 使用命名 Mutex、Linux/macOS 使用锁目录和 PID 检测；如果 Manager 已启动或正在启动，只会打开管理页面，不会创建多个 Manager 或 Java 服务进程。
-- 网页顶栏服务菜单和设置页都提供“关闭管理服务”，会先安全停止 Minecraft 与 MCDR，再退出独立管理服务并提示网页可关闭。
+- 网页顶栏服务菜单和设置页都提供“关闭控制中心”，会先安全停止 Minecraft 与 MCDR，再退出独立管理服务；控制中心模式下“系统设置 → 控制中心服务”还提供“重启控制中心”，只重载管理后台而不停止运行中的 Minecraft 与 MCDR。
 
 ## 公开开源仓库与更新检查
 
@@ -187,7 +197,7 @@ PrimeBackupPorting 采用与上游一致的 `LGPL-3.0-only`。上游 MCDReforged
 
 [简体中文](#zh-cn)
 
-> **Current version: `0.8.9-alpha` (Early Access)**
+> **Current version: `0.9.0-alpha` (Early Access)**
 >
 > This is an early test release. Interfaces, pages, and data organization may still change. Back up your worlds and configuration before upgrading or testing.
 
@@ -219,7 +229,15 @@ This project and its combined distributions use `LGPL-3.0-only`, matching upstre
 - Prime Backup snapshot creation, restore, deletion, diff, tags, database maintenance, trackable integrity validation, and scheduled task APIs.
 - Multi-user remote management, external-login master switch, PBKDF2 passwords, session revocation, and OpenSSH public-key management.
 - Login page offers password login and SSH private-key tunnel guidance; private keys stay on the client and are verified by OpenSSH, never uploaded to the web UI.
-- Settings are grouped into General, Minecraft Server, Network, Appearance, Accounts and Keys, MCDR, Updates, and Manager Service; the theme follows the system by default and can be restored to system mode alongside light/dark and motion preferences.
+- System settings handle control-center-wide options and browser preferences, while per-instance Minecraft, MCDR, port, and runtime settings live in Instance Management; the theme follows the system by default and can be restored to system mode alongside light/dark and motion preferences.
+- Experimental multi-server control center: the controller starts independently, fixes the initial server as the primary core and shared Python/vendor runtime host, and gives each child instance isolated MCDR/PB data, worlds, and ports. A compact sidebar server card switches and controls the active instance without forcing a page jump; new instances can copy missing runtime components and dependency mods from the primary server, import stopped parallel servers, and use group controls or Fabric `/servers` and `/server <instance-id>` switching.
+- Optional Velocity proxy mode: the controller can download and SHA-256 verify the official Velocity build from PaperMC, manage its process independently, generate Modern Forwarding secrets, install version-matched FabricProxy-Lite from Modrinth, and back up before writing backend forwarding settings or `server-ip=127.0.0.1` hardening. Native Transfer remains the fallback when Velocity is disabled.
+- Self-updating launchers: before startup, the script reads the embedded agent from the newest PrimeBackup Porting JAR in `mods/`, compares its version with the running control center `/health`, safely stops services and waits for the old process to exit when an update is detected, then swaps the agent and starts the new version on Windows, Linux, and macOS.
+- Instance Management redesign: a unified Fleet Overview list selects the active instance and shows status, while lifecycle actions are centralized in the Current Instance workbench (open console, start/stop, restart), removing duplicate primary/child cards and reducing misclicks; Minecraft, MCDR, port, and runtime settings remain in per-instance detail tabs.
+- Standalone control-center restart: under Settings → Control Center Service, Restart Control Center reloads the management backend and configuration and refreshes the page without stopping running Minecraft, MCDR, or instance control agents; Shutdown Control Center still stops all instances and Velocity safely first.
+- Selective cross-instance access sync: choose specific players or filter by MCDR permission level, then select whitelist, OP, ban, MCDR permission, server-switch, Fabric mod, or MCDR plugin sections. Nothing is selected by default; preview, explicit confirmation, and backups are required, and unselected players remain untouched.
+- Offline data and multi-server command audit: players, whitelist, OP, bans, permissions, and local command audit history remain readable while an instance is stopped; the audit page aggregates each instance's SQLite audit log with instance, category, and keyword filters.
+- Independent card appearance: liquid glass, soft glass, and classic panel styles are independent from the light/dark theme; background image upload (compressed in-browser), background blur/dim, glass blur, and animation-level settings are supported.
 - Minecraft Server settings show the current MCDR launch command, allow custom JVM/server arguments, and edit common `server.properties` values such as MOTD, difficulty, game mode, player limit, view distance, whitelist, and online mode with automatic backups.
 - Overview shows instance state, uptime, current identity, host environment, recent messages, paths, and quick actions.
 - Accounts and Keys provides per-user notes, public-key file recognition, OpenSSH fingerprint preview, duplicate/owner detection, and merged `authorized_keys` guidance.
@@ -252,7 +270,7 @@ Requirements: Java 25+, Gradle Wrapper, and network access on the first build to
 Outputs:
 
 ```text
-build/libs/primebackup-server-porting-0.8.9-alpha.jar
+build/libs/primebackup-server-porting-0.9.0-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -319,7 +337,7 @@ Linux/macOS notes:
 - For that first Manager session, only the attached Bridge and web console run. MCDR and a second Minecraft instance are not started, and the web UI shows the first-run protection banner with duplicate-start controls disabled. The Manager consumes and removes the marker on load, so the persistent mode setting remains unchanged.
 - To switch to MCDR-managed mode, stop the original Minecraft server, click "Shutdown Manager Service" in the web UI, then run `启动PrimeBackup.bat` or `Start-PrimeBackup.ps1`. The launcher starts the Manager first; the Manager starts MCDR, and MCDR starts the single Minecraft server.
 - Repeated quick-launch invocations are serialized with an OS-level lock (a named Mutex on Windows, a lock directory and PID check on Linux/macOS) plus health checks. If the Manager is already running or starting, the launcher only opens the web console and never creates duplicate Manager or Java processes.
-- Both the top-bar service menu and Settings provide "Shutdown Manager Service", which safely stops Minecraft and MCDR before exiting the independent Manager and telling the browser it can be closed.
+- Both the top-bar service menu and Settings provide "Shutdown Control Center", which safely stops Minecraft and MCDR before exiting the independent Manager. In control-center mode, Settings → Control Center Service also provides "Restart Control Center" to reload the management backend without stopping running Minecraft and MCDR.
 
 ## Public Repository and Updates
 

@@ -7,14 +7,18 @@
 package dev.primebackup.agent;
 
 import java.nio.file.Path;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 
 public final class ManagerMain {
-	public static final String VERSION = "0.8.9-alpha";
+	public static final String VERSION = "0.9.0-alpha";
 	public static final String GITHUB_REPOSITORY = "NarakoYo/PrimeBackupPorting";
 	public static final String GITHUB_URL = "https://github.com/NarakoYo/PrimeBackupPorting";
+	static final String PROCESS_INSTANCE_ID = UUID.randomUUID().toString();
 	private static final CountDownLatch SHUTDOWN_LATCH = new CountDownLatch(1);
 
 	private ManagerMain() {
@@ -29,11 +33,27 @@ public final class ManagerMain {
 			}
 			return;
 		}
-		Path configPath = Path.of(options.getOrDefault("config", "primebackup-manager.properties"))
+		Path configPath = Path.of(options.getOrDefault(
+						"config",
+						options.getOrDefault("control", "primebackup-manager.properties")
+				))
 				.toAbsolutePath()
 				.normalize();
+		if (options.containsKey("control") && Files.isRegularFile(configPath)) {
+			Path backup = configPath.resolveSibling(configPath.getFileName() + ".pre-control.bak");
+			if (!Files.exists(backup)) {
+				Files.copy(configPath, backup, StandardCopyOption.COPY_ATTRIBUTES);
+			}
+		}
 		ManagerConfig config = ManagerConfig.load(configPath);
-		PortRegistry ports = new PortRegistry();
+		if (options.containsKey("control")) {
+			config.markControlMode();
+		}
+		if (options.containsKey("control") || config.controlMode()) {
+			runControlCenter(config);
+			return;
+		}
+		PortRegistry ports = new PortRegistry(configPath.getParent().resolve(".primebackup-locks"));
 		if (!ports.reserveInstance(configPath)) {
 			System.out.println("PrimeBackup manager is already running for " + configPath);
 			return;
@@ -92,6 +112,44 @@ public final class ManagerMain {
 
 	public static void requestShutdown() {
 		SHUTDOWN_LATCH.countDown();
+	}
+
+	private static void runControlCenter(ManagerConfig config) throws Exception {
+		Path lockDirectory = config.path().getParent().resolve(".primebackup-locks");
+		PortRegistry ports = new PortRegistry(lockDirectory);
+		if (!ports.reserveInstance(config.path())) {
+			System.out.println("PrimeBackup control center is already running for " + config.path());
+			ports.close();
+			return;
+		}
+		try {
+			ports.reserveConfigured(config.port(), config.host());
+		} catch (Exception e) {
+			ports.close();
+			throw new IllegalStateException(
+					"Control center port " + config.port() + " is unavailable: " + e.getMessage()
+							+ ". Edit " + config.path() + " property 'port' or stop the conflicting process.",
+					e
+			);
+		}
+		EventHub events = new EventHub(config);
+		ControlCenter control = new ControlCenter(config);
+		ManagerService service = new ManagerService(config, events);
+		ManagerHttpApi api = new ManagerHttpApi(service, events, config.host(), config.port(), control);
+		Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+			api.close();
+			control.close();
+			service.close();
+			ports.close();
+		}, "primebackup-control-shutdown"));
+		api.start();
+		control.start();
+		System.out.printf("PrimeBackup Porting control center %s listening on %s (%s:%d)%n",
+				VERSION, config.publicUrl(), config.host(), api.port());
+		System.out.println("Mode: CONTROL");
+		System.out.println("Control root: " + config.serverDirectory().resolve("PrimeBackupControl"));
+		SHUTDOWN_LATCH.await();
+		System.exit(0);
 	}
 
 	private static Map<String, String> parseArguments(String[] args) {

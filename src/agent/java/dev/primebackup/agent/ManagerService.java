@@ -100,6 +100,9 @@ final class ManagerService implements AutoCloseable {
 			try {
 				lastStartupError = null;
 				updateInstaller.markAppliedIfCurrent();
+				if (config.controlChild() && !config.autoStartServer()) {
+					return;
+				}
 				runtime.prepare();
 				publishStartupDiscoveryMessage();
 				if (!config.usesManagedRuntime() || config.autoStartServer()) {
@@ -389,6 +392,7 @@ final class ManagerService implements AutoCloseable {
 		}
 		Map<String, Object> output = new LinkedHashMap<>();
 		output.put("version", ManagerMain.VERSION);
+		output.put("managerInstanceId", ManagerMain.PROCESS_INSTANCE_ID);
 		output.put("repositoryUrl", ManagerMain.GITHUB_URL);
 		output.put("effectiveMode",
 				config.attachedBootstrap()

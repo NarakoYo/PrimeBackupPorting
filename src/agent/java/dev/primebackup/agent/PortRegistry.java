@@ -24,11 +24,14 @@ import java.util.HexFormat;
 import java.util.List;
 
 final class PortRegistry implements AutoCloseable {
-	private final Path lockDirectory = Path.of(
-			System.getProperty("user.home"), ".primebackup-porting", "ports");
+	private final Path lockDirectory;
 	private final List<HeldLock> heldLocks = new ArrayList<>();
 	private FileChannel instanceChannel;
 	private FileLock instanceLock;
+
+	PortRegistry(Path lockDirectory) {
+		this.lockDirectory = lockDirectory.toAbsolutePath().normalize();
+	}
 
 	boolean reserveInstance(Path configPath) throws IOException {
 		Files.createDirectories(lockDirectory);

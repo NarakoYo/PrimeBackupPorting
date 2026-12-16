@@ -23,13 +23,14 @@ class PortRegistryTest {
 	@Test
 	void allowsOnlyOneManagerPerConfigPath() throws Exception {
 		Path config = tempDirectory.resolve("manager.properties");
-		try (PortRegistry first = new PortRegistry()) {
+		Path locks = tempDirectory.resolve("locks");
+		try (PortRegistry first = new PortRegistry(locks)) {
 			assertTrue(first.reserveInstance(config));
-			try (PortRegistry second = new PortRegistry()) {
+			try (PortRegistry second = new PortRegistry(locks)) {
 				assertFalse(second.reserveInstance(config));
 			}
 		}
-		try (PortRegistry afterClose = new PortRegistry()) {
+		try (PortRegistry afterClose = new PortRegistry(locks)) {
 			assertTrue(afterClose.reserveInstance(config));
 		}
 	}
@@ -42,7 +43,8 @@ class PortRegistryTest {
 		try (ServerSocket probe = new ServerSocket(0)) {
 			port = probe.getLocalPort();
 		}
-		try (PortRegistry first = new PortRegistry(); PortRegistry second = new PortRegistry()) {
+		Path locks = tempDirectory.resolve("locks");
+		try (PortRegistry first = new PortRegistry(locks); PortRegistry second = new PortRegistry(locks)) {
 			assertTrue(first.reserveInstance(firstConfig));
 			assertTrue(second.reserveInstance(secondConfig));
 			first.reserveConfigured(port, "127.0.0.1");

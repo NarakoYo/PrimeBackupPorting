@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 56 80">
+  <defs>
+    <linearGradient id="bauble" x1="12" y1="20" x2="44" y2="68" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e25a51"/>
+      <stop offset=".55" stop-color="#ba342f"/>
+      <stop offset="1" stop-color="#7d2028"/>
+    </linearGradient>
+  </defs>
+  <path d="M28 5v12" fill="none" stroke="#d8a84e" stroke-width="2.4" stroke-linecap="round"/>
+  <rect x="20" y="13" width="16" height="9" rx="3" fill="#d8a84e"/>
+  <rect x="22" y="14.5" width="12" height="2.2" rx="1.1" fill="#ffe4a2" opacity=".8"/>
+  <circle cx="28" cy="47" r="24" fill="url(#bauble)"/>
+  <path d="M11 46c8-6 25-6 34 0" fill="none" stroke="#f2c968" stroke-width="3"/>
+  <path d="M15 58c8 4 18 4 26 0" fill="none" stroke="#f2c968" stroke-width="2.4" opacity=".78"/>
+  <ellipse cx="19" cy="35" rx="5" ry="8" fill="#fff" opacity=".2" transform="rotate(25 19 35)"/>
+</svg>

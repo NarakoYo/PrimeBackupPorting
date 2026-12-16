@@ -8,10 +8,15 @@ package dev.primebackup.agent;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ManagerHttpApiTest {
 	@Test
@@ -30,5 +35,22 @@ class ManagerHttpApiTest {
 		assertEquals("1.5", normalized.get("ratio"));
 		assertEquals("true", normalized.get("enabled"));
 		assertEquals("", normalized.get("empty"));
+	}
+
+	@Test
+	void bundlesHolidayThemeAssets() throws IOException {
+		List<String> resources = List.of(
+				"/ui/theme-core.js",
+				"/ui/holiday/santa-hat.svg",
+				"/ui/holiday/snowflake.svg",
+				"/ui/holiday/holly.svg",
+				"/ui/holiday/ornament.svg"
+		);
+		for (String resource : resources) {
+			try (InputStream input = ManagerHttpApi.class.getResourceAsStream(resource)) {
+				assertNotNull(input, "Missing UI resource " + resource);
+				assertTrue(input.readAllBytes().length > 0, "Empty UI resource " + resource);
+			}
+		}
 	}
 }

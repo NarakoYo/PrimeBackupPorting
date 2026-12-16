@@ -38,6 +38,7 @@ final class ManagerConfig {
 	private String bootstrapMode;
 	private RuntimeBackend runtimeBackend;
 	private Path workspaceDirectory;
+	private Path sharedRuntimeDirectory;
 	private Path serverDirectory;
 	private Path serverJar;
 	private String pythonCommand;
@@ -49,6 +50,9 @@ final class ManagerConfig {
 	private boolean trustedNetworkAdmin;
 	private boolean remoteLoginEnabled;
 	private String instanceName;
+	private String instanceId;
+	private boolean controlMode;
+	private boolean controlChild;
 	private String authUsername;
 	private String authPasswordSalt;
 	private String authPasswordHash;
@@ -81,6 +85,10 @@ final class ManagerConfig {
 		config.bootstrapMode = properties.getProperty("bootstrapMode", "").trim();
 		config.runtimeBackend = RuntimeBackend.parse(properties.getProperty("runtimeBackend", "BUNDLED_CPYTHON"));
 		config.workspaceDirectory = path(properties.getProperty("workspaceDirectory"), home.resolve("workspace"));
+		config.sharedRuntimeDirectory = path(
+				properties.getProperty("sharedRuntimeDirectory"),
+				config.workspaceDirectory
+		);
 		config.serverDirectory = path(properties.getProperty("serverDirectory"), discoverServerDirectory(home));
 		config.serverJar = path(properties.getProperty("serverJar"), discoverServerJar(config.serverDirectory));
 		config.pythonCommand = properties.getProperty("pythonCommand", "");
@@ -101,6 +109,9 @@ final class ManagerConfig {
 			Path fileName = config.serverDirectory.getFileName();
 			config.instanceName = fileName == null ? "Minecraft Server" : fileName.toString();
 		}
+		config.instanceId = properties.getProperty("instanceId", "").trim();
+		config.controlMode = bool(properties, "controlMode", false);
+		config.controlChild = bool(properties, "controlChild", false);
 		config.authUsername = properties.getProperty("authUsername", "admin").trim();
 		config.authPasswordSalt = properties.getProperty("authPasswordSalt", "");
 		config.authPasswordHash = properties.getProperty("authPasswordHash", "");
@@ -170,6 +181,10 @@ final class ManagerConfig {
 		return workspaceDirectory;
 	}
 
+	Path sharedRuntimeDirectory() {
+		return sharedRuntimeDirectory;
+	}
+
 	Path serverDirectory() {
 		return serverDirectory;
 	}
@@ -212,6 +227,37 @@ final class ManagerConfig {
 
 	String instanceName() {
 		return instanceName;
+	}
+
+	String instanceId() {
+		return instanceId;
+	}
+
+	boolean controlMode() {
+		return controlMode;
+	}
+
+	boolean controlChild() {
+		return controlChild;
+	}
+
+	synchronized void setInstanceId(String value) throws IOException {
+		String normalized = value == null ? "" : value.trim();
+		if (!normalized.isEmpty() && !normalized.matches("[a-z0-9][a-z0-9_-]{0,31}")) {
+			throw new IllegalArgumentException("instanceId must match [a-z0-9][a-z0-9_-]{0,31}");
+		}
+		instanceId = normalized;
+		save();
+	}
+
+	synchronized void markControlMode() throws IOException {
+		controlMode = true;
+		save();
+	}
+
+	synchronized void setSharedRuntimeDirectory(Path value) throws IOException {
+		sharedRuntimeDirectory = value == null ? workspaceDirectory : value.toAbsolutePath().normalize();
+		save();
 	}
 
 	String authUsername() {
@@ -690,6 +736,7 @@ final class ManagerConfig {
 		output.put("mode", mode.name());
 		output.put("runtimeBackend", runtimeBackend.name());
 		output.put("workspaceDirectory", workspaceDirectory.toString());
+		output.put("sharedRuntimeDirectory", sharedRuntimeDirectory.toString());
 		output.put("serverDirectory", serverDirectory.toString());
 		output.put("serverJar", serverJar == null ? null : serverJar.toString());
 		output.put("pythonCommand", pythonCommand);
@@ -701,6 +748,7 @@ final class ManagerConfig {
 		output.put("trustedNetworkAdmin", trustedNetworkAdmin);
 		output.put("remoteLoginEnabled", remoteLoginEnabled);
 		output.put("instanceName", instanceName);
+		output.put("instanceId", instanceId);
 		return output;
 	}
 
@@ -719,6 +767,7 @@ final class ManagerConfig {
 		properties.setProperty("mode", mode.name());
 		properties.setProperty("runtimeBackend", runtimeBackend.name());
 		properties.setProperty("workspaceDirectory", workspaceDirectory.toString());
+		properties.setProperty("sharedRuntimeDirectory", sharedRuntimeDirectory.toString());
 		properties.setProperty("serverDirectory", serverDirectory.toString());
 		properties.setProperty("serverJar", serverJar == null ? "" : serverJar.toString());
 		properties.setProperty("pythonCommand", pythonCommand);
@@ -730,6 +779,9 @@ final class ManagerConfig {
 		properties.setProperty("trustedNetworkAdmin", Boolean.toString(trustedNetworkAdmin));
 		properties.setProperty("remoteLoginEnabled", Boolean.toString(remoteLoginEnabled));
 		properties.setProperty("instanceName", instanceName);
+		properties.setProperty("instanceId", instanceId);
+		properties.setProperty("controlMode", Boolean.toString(controlMode));
+		properties.setProperty("controlChild", Boolean.toString(controlChild));
 		properties.setProperty("authUsername", authUsername);
 		properties.setProperty("authPasswordSalt", authPasswordSalt);
 		properties.setProperty("authPasswordHash", authPasswordHash);
@@ -761,7 +813,7 @@ final class ManagerConfig {
 		return discoverServerJar(directory) != null;
 	}
 
-	private static Path discoverServerJar(Path serverDirectory) {
+	static Path discoverServerJar(Path serverDirectory) {
 		if (serverDirectory == null || !Files.isDirectory(serverDirectory)) {
 			return null;
 		}
@@ -769,7 +821,11 @@ final class ManagerConfig {
 			return stream
 					.filter(Files::isRegularFile)
 					.filter(path -> path.getFileName().toString().endsWith(".jar"))
-					.filter(path -> path.getFileName().toString().startsWith("fabric-server"))
+					.filter(path -> {
+						String name = path.getFileName().toString().toLowerCase(java.util.Locale.ROOT);
+						return name.startsWith("fabric-server")
+								&& !name.contains("installer");
+					})
 					.findFirst()
 					.orElse(null);
 		} catch (IOException ignored) {

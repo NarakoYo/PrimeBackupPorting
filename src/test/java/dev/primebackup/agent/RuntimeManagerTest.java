@@ -27,6 +27,27 @@ class RuntimeManagerTest {
 	Path tempDirectory;
 
 	@Test
+	void keepsInstanceMcdrInWorkspaceWhileSharingMainRuntime() throws Exception {
+		Path server = tempDirectory.resolve("server");
+		Path instanceWorkspace = tempDirectory.resolve("instances").resolve("creative").resolve("workspace");
+		Path mainRuntime = tempDirectory.resolve("main-workspace");
+		Files.createDirectories(server);
+		ManagerConfig config = ManagerConfig.load(tempDirectory.resolve("manager.properties"));
+		config.update(Map.of(
+				"serverDirectory", server.toString(),
+				"workspaceDirectory", instanceWorkspace.toString()
+		));
+		config.setSharedRuntimeDirectory(mainRuntime);
+		RuntimeManager runtime = new RuntimeManager(config);
+		Map<String, Object> status = runtime.status();
+
+		assertTrue(String.valueOf(status.get("mcdrDirectory")).startsWith(instanceWorkspace.toString()));
+		assertTrue(String.valueOf(status.get("vendor")).startsWith(mainRuntime.toString()));
+		assertTrue(String.valueOf(status.get("pythonLibraries")).startsWith(mainRuntime.toString()));
+		assertTrue(String.valueOf(status.get("embeddedVenv")).startsWith(mainRuntime.toString()));
+	}
+
+	@Test
 	void reportsAndExplicitlyUpdatesMinecraftPortWithBackup() throws Exception {
 		Path server = tempDirectory.resolve("server");
 		Path workspace = tempDirectory.resolve("workspace");

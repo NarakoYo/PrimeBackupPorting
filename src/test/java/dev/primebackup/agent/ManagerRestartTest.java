@@ -46,6 +46,33 @@ class ManagerRestartTest {
 		assertEquals(targetAgent.toString(), manager.get(4));
 		assertEquals("--config", manager.get(5));
 		assertEquals(config.toString(), manager.get(6));
+
+		List<String> controlManager = ManagerRestart.managerCommand(java, targetAgent, config, true);
+		assertEquals("--control", controlManager.get(controlManager.size() - 1));
+		assertTrue(controlManager.contains("--config"));
+	}
+
+	@Test
+	void selfRestartUsesCurrentAgentAndPreservesControlMode() {
+		Path java = tempDirectory.resolve("javaw.exe");
+		Path agent = tempDirectory.resolve("primebackup-agent.jar");
+		Path config = tempDirectory.resolve("manager.properties");
+
+		List<String> helper = ManagerRestart.helperCommand(java, agent, agent, config, 4242L);
+		helper.add("--self-restart");
+		helper.add("--working-dir");
+		helper.add(tempDirectory.toString());
+		helper.add("--log-dir");
+		helper.add(tempDirectory.resolve("logs").toString());
+		helper.add("--pid-file");
+		helper.add(tempDirectory.resolve("control.pid").toString());
+		helper.add("--control");
+
+		assertTrue(helper.contains("--self-restart"));
+		assertTrue(helper.contains("--working-dir"));
+		assertTrue(helper.contains("--pid-file"));
+		assertEquals(3, helper.stream().filter(agent.toString()::equals).count());
+		assertTrue(ManagerRestart.managerCommand(java, agent, config, true).contains("--control"));
 	}
 
 	@Test

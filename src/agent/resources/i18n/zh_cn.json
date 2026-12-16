@@ -11,7 +11,13 @@
     "channel.beta": "公开测试版",
     "channel.stable": "稳定版",
     "update.installed": "当前已是最新版本",
-    "update.available": "发现新版本"
+    "update.available": "发现新版本",
+    "theme.status.manualLight": "已手动开启；当前使用浅色节日外观。",
+    "theme.status.manualDark": "已手动开启；当前使用深色节日外观。",
+    "theme.status.seasonal": "圣诞季自动开启中；将在 1 月 2 日自动关闭。",
+    "theme.status.seasonalLastDay": "圣诞季自动开启中；将在明日自动关闭。",
+    "theme.status.scheduled": "将在每年 12 月 18 日自动开启，持续 15 天。",
+    "theme.reset": "主题已恢复为跟随系统"
   },
   "patterns": []
 }

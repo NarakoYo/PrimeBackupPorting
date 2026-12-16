@@ -30,6 +30,7 @@ class ManagerConfigTest {
 
 		assertEquals(RunMode.MANAGED, config.mode());
 		assertEquals(RuntimeBackend.BUNDLED_CPYTHON, config.runtimeBackend());
+		assertEquals(config.workspaceDirectory(), config.sharedRuntimeDirectory());
 		assertEquals(24 * 2, config.token().length());
 		assertTrue(Files.isRegularFile(file));
 	}
@@ -86,6 +87,42 @@ class ManagerConfigTest {
 		assertEquals(26680, reloaded.port());
 		assertEquals("https://backup.example.test:26680/", reloaded.publicUrl());
 		assertEquals(26681, reloaded.bridgePort());
+	}
+
+	@Test
+	void persistsControlPlaneInstanceIdentity() throws Exception {
+		Path file = tempDirectory.resolve("manager.properties");
+		ManagerConfig config = ManagerConfig.load(file);
+		config.setInstanceId("creative");
+		config.markControlMode();
+
+		ManagerConfig reloaded = ManagerConfig.load(file);
+		assertEquals("creative", reloaded.instanceId());
+		assertTrue(reloaded.controlMode());
+		assertFalse(reloaded.controlChild());
+	}
+
+	@Test
+	void persistsSharedMainRuntimeDirectory() throws Exception {
+		Path file = tempDirectory.resolve("child-manager.properties");
+		Path mainRuntime = tempDirectory.resolve("main-workspace");
+		ManagerConfig config = ManagerConfig.load(file);
+		config.setSharedRuntimeDirectory(mainRuntime);
+
+		assertEquals(mainRuntime.toAbsolutePath().normalize(), config.sharedRuntimeDirectory());
+		assertEquals(mainRuntime.toAbsolutePath().normalize(), ManagerConfig.load(file).sharedRuntimeDirectory());
+	}
+
+	@Test
+	void discoversFabricServerLauncherButIgnoresInstaller() throws Exception {
+		Path server = tempDirectory.resolve("server");
+		Files.createDirectories(server);
+		Files.writeString(server.resolve("fabric-server-installer-1.1.2.jar"), "installer");
+		assertEquals(null, ManagerConfig.discoverServerJar(server));
+
+		Path launcher = server.resolve("fabric-server-mc.26.3-loader.0.20.1-launcher.1.1.2.jar");
+		Files.writeString(launcher, "launcher");
+		assertEquals(launcher, ManagerConfig.discoverServerJar(server));
 	}
 
 	@Test

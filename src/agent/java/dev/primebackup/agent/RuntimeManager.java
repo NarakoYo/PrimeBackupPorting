@@ -9,9 +9,12 @@ package dev.primebackup.agent;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -33,13 +36,15 @@ final class RuntimeManager {
 
 	private final ManagerConfig config;
 	private final Path workspace;
+	private final Path sharedRuntime;
 	private final Path vendorRoot;
 	private Path backupRoot;
 
 	RuntimeManager(ManagerConfig config) {
 		this.config = config;
 		this.workspace = config.workspaceDirectory();
-		this.vendorRoot = workspace.resolve("vendor");
+		this.sharedRuntime = config.sharedRuntimeDirectory();
+		this.vendorRoot = sharedRuntime.resolve("vendor");
 	}
 
 	Path workspace() {
@@ -55,7 +60,7 @@ final class RuntimeManager {
 	}
 
 	Path pythonLibraries() {
-		return workspace.resolve("python-libs");
+		return sharedRuntime.resolve("python-libs");
 	}
 
 	Path startupDiscoveryPath() {
@@ -64,7 +69,20 @@ final class RuntimeManager {
 
 	void prepare() throws IOException, InterruptedException {
 		Files.createDirectories(workspace);
+		Files.createDirectories(sharedRuntime);
 		backupRoot = null;
+		Path runtimeRoot = sharedRuntime.resolve("runtime");
+		Files.createDirectories(runtimeRoot);
+		try (FileChannel channel = FileChannel.open(
+				runtimeRoot.resolve(".primebackup-prepare.lock"),
+				StandardOpenOption.CREATE,
+				StandardOpenOption.WRITE
+		); FileLock ignored = channel.lock()) {
+			prepareLocked();
+		}
+	}
+
+	private void prepareLocked() throws IOException, InterruptedException {
 		if (config.runtimeBackend() == RuntimeBackend.BUNDLED_CPYTHON) {
 			installEmbeddedRuntime();
 		}
@@ -80,7 +98,9 @@ final class RuntimeManager {
 		writeServerEula();
 		packagePrimeBackupPlugin();
 		installBridgePlugin();
-		writeStartScripts();
+		if (!config.controlChild()) {
+			writeStartScripts();
+		}
 		ensurePythonDependencies();
 	}
 
@@ -125,6 +145,7 @@ final class RuntimeManager {
 		output.put("fallbackActive", effectiveBackend != config.runtimeBackend());
 		output.put("hostPlatform", hostPlatform());
 		output.put("workspace", workspace.toString());
+		output.put("sharedRuntime", sharedRuntime.toString());
 		output.put("vendor", vendorRoot.toString());
 		output.put("mcdrDirectory", mcdrDirectory().toString());
 		output.put("pythonLibraries", pythonLibraries().toString());
@@ -248,7 +269,7 @@ final class RuntimeManager {
 		if (!Files.isRegularFile(archive)) {
 			throw new IOException("Runtime pack does not exist: " + archive);
 		}
-		Path runtimeRoot = workspace.resolve("runtime");
+		Path runtimeRoot = sharedRuntime.resolve("runtime");
 		Path target = switch (backend) {
 			case BUNDLED_CPYTHON -> runtimeRoot.resolve("manual");
 			case GRAALPY -> runtimeRoot.resolve("graalpy");
@@ -311,7 +332,7 @@ final class RuntimeManager {
 	}
 
 	private Path embeddedRuntimeRoot() {
-		return workspace.resolve("runtime").resolve("embedded");
+		return sharedRuntime.resolve("runtime").resolve("embedded");
 	}
 
 	private Path embeddedVenvDirectory() {
@@ -339,7 +360,7 @@ final class RuntimeManager {
 			Files.writeString(marker, incompatibleMarker + "\n", StandardCharsets.UTF_8);
 			return;
 		}
-		Path runtimeRoot = workspace.resolve("runtime");
+		Path runtimeRoot = sharedRuntime.resolve("runtime");
 		Path staging = runtimeRoot.resolve(".embedded-" + System.currentTimeMillis());
 		Files.createDirectories(staging);
 		try (InputStream resource = RuntimeManager.class.getResourceAsStream(EMBEDDED_RUNTIME_RESOURCE)) {
@@ -439,8 +460,8 @@ final class RuntimeManager {
 			try (ZipInputStream zip = new ZipInputStream(resource, StandardCharsets.UTF_8)) {
 				ZipEntry entry;
 				while ((entry = zip.getNextEntry()) != null) {
-					Path destination = workspace.resolve(entry.getName()).normalize();
-					if (!destination.startsWith(workspace)) {
+					Path destination = sharedRuntime.resolve(entry.getName()).normalize();
+					if (!destination.startsWith(sharedRuntime)) {
 						throw new IOException("Unsafe vendor entry: " + entry.getName());
 					}
 					if (entry.isDirectory()) {
@@ -1859,7 +1880,8 @@ final class RuntimeManager {
 
 	private List<String> bundledPython() {
 		List<Path> candidates = new ArrayList<>();
-		Path manualEntrypoint = installedRuntimeEntrypoint(workspace.resolve("runtime").resolve("manual"));
+		Path runtimeRoot = sharedRuntime.resolve("runtime");
+		Path manualEntrypoint = installedRuntimeEntrypoint(runtimeRoot.resolve("manual"));
 		if (manualEntrypoint != null) {
 			candidates.add(manualEntrypoint);
 		}
@@ -1867,12 +1889,12 @@ final class RuntimeManager {
 				embeddedPythonExecutable(),
 				embeddedRuntimeRoot().resolve("venv").resolve("Scripts").resolve("python.exe"),
 				embeddedRuntimeRoot().resolve("venv").resolve("bin").resolve("python3"),
-				workspace.resolve("runtime").resolve("manual").resolve("venv").resolve("Scripts").resolve("python.exe"),
-				workspace.resolve("runtime").resolve("manual").resolve("venv").resolve("bin").resolve("python3"),
-				workspace.resolve("runtime").resolve("manual").resolve("python").resolve("bin").resolve("python3"),
-				workspace.resolve("runtime").resolve("manual").resolve("python.exe"),
-				workspace.resolve("runtime").resolve("python").resolve("python.exe"),
-				workspace.resolve("runtime").resolve("python").resolve("bin").resolve("python3")
+				runtimeRoot.resolve("manual").resolve("venv").resolve("Scripts").resolve("python.exe"),
+				runtimeRoot.resolve("manual").resolve("venv").resolve("bin").resolve("python3"),
+				runtimeRoot.resolve("manual").resolve("python").resolve("bin").resolve("python3"),
+				runtimeRoot.resolve("manual").resolve("python.exe"),
+				runtimeRoot.resolve("python").resolve("python.exe"),
+				runtimeRoot.resolve("python").resolve("bin").resolve("python3")
 		));
 		for (Path candidate : candidates) {
 			if (Files.isRegularFile(candidate)) {
@@ -1884,7 +1906,8 @@ final class RuntimeManager {
 	}
 
 	private List<String> graalPython() {
-		Path runtime = workspace.resolve("runtime").resolve("graalpy");
+		Path runtimeRoot = sharedRuntime.resolve("runtime");
+		Path runtime = runtimeRoot.resolve("graalpy");
 		Path entrypoint = installedRuntimeEntrypoint(runtime);
 		if (entrypoint != null) {
 			return List.of(entrypoint.toString());
@@ -1894,8 +1917,8 @@ final class RuntimeManager {
 				runtime.resolve("bin").resolve("graalpy"),
 				runtime.resolve("bin").resolve("python.exe"),
 				runtime.resolve("bin").resolve("python"),
-				workspace.resolve("runtime").resolve("graalpy.exe"),
-				workspace.resolve("runtime").resolve("bin").resolve("graalpy")
+				runtimeRoot.resolve("graalpy.exe"),
+				runtimeRoot.resolve("bin").resolve("graalpy")
 		)) {
 			if (Files.isRegularFile(candidate)) {
 				return List.of(candidate.toString());
