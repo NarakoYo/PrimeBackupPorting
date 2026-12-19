@@ -69,4 +69,34 @@ class ErrorCatalogTest {
 				)).code()
 		);
 	}
+
+	@Test
+	void explainsWhenMcdrOrInstanceMustBeStarted() {
+		ErrorCatalog.Problem mcdr = ErrorCatalog.classify(
+				ErrorCatalog.mcdrNotRunning("创造服", "立即备份")
+		);
+		assertEquals(ErrorCatalog.E_MCDR_NOT_RUNNING, mcdr.code());
+		assertEquals("创造服", mcdr.params().get("instance"));
+		assertEquals("立即备份", mcdr.params().get("operation"));
+		assertTrue(mcdr.message().contains("请先启动 MCDR"));
+		assertFalse(mcdr.message().contains("自动重试"));
+
+		ErrorCatalog.Problem instance = ErrorCatalog.classify(
+				ErrorCatalog.instanceNotRunning("创造服")
+		);
+		assertEquals(ErrorCatalog.E_INSTANCE_NOT_RUNNING, instance.code());
+		assertTrue(instance.message().contains("请先启动该实例"));
+		assertFalse(instance.message().contains("自动重试"));
+	}
+
+	@Test
+	void reportsLocalOwnerOnlySecurityBoundary() {
+		ErrorCatalog.Problem problem = ErrorCatalog.problem(
+				ErrorCatalog.E_LOCAL_ADMIN_REQUIRED,
+				Map.of()
+		);
+		assertEquals(403, problem.status());
+		assertEquals(ErrorCatalog.E_LOCAL_ADMIN_REQUIRED, problem.code());
+		assertTrue(problem.message().contains("SSH"));
+	}
 }

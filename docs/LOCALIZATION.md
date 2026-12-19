@@ -21,7 +21,7 @@ PrimeBackup Porting 使用独立于代码的版本化 JSON 语言包，内置 `z
   "locale": "xx_test",
   "name": "Test Language",
   "htmlLang": "xx",
-  "packVersion": "4",
+  "packVersion": "5",
   "fallback": "zh_cn",
   "text": {
     "旧版兼容文本": "Legacy compatibility text"
@@ -47,7 +47,7 @@ PrimeBackup Porting 使用独立于代码的版本化 JSON 语言包，内置 `z
 - `locale`：小写字母、数字、下划线或连字符组成的语言代码，必须与文件名一致，例如 `en_us.json`。
 - `name`：设置页显示名称。
 - `htmlLang`：写入页面 `<html lang>` 的标准语言标签。
-- `packVersion`：语言包自身的内容版本，可在不修改主程序的情况下升级文案；内置语言包当前为 `4`。
+- `packVersion`：语言包自身的内容版本，可在不修改主程序的情况下升级文案；内置语言包当前为 `5`。
 - `fallback`：缺失文本时使用的回退语言，默认回退到 `zh_cn`。
 - `messages`：**正式消息 ID 目录**。按命名空间组织语义 ID，例如 `nav.*`、`instance.*`、`sync.schedule.*`、`globalSearch.*`、`settings.*`、`update.*`、`theme.*`；占位符格式为 `{name}`。
 - `text`：**旧版兼容字段**。按界面源文本精确替换，供已迁移前的旧页面使用；新功能不应再新增 `text` 条目。

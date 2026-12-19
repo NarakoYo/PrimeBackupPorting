@@ -15,7 +15,7 @@
   <a href="https://github.com/NarakoYo/PrimeBackupPorting/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/NarakoYo/PrimeBackupPorting?style=social"></a>
 </p>
 
-> **当前版本：`0.9.3-alpha`（早期测试版）**
+> **当前版本：`0.9.4-alpha`（早期测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
 
@@ -46,7 +46,7 @@
 - 控制台终端独立滚动、自动跟随最新输出但保留向上翻阅与文本选区，支持复制/全选/粘贴右键菜单和鼠标中键复制粘贴；命令目录与 RCON 收进输入框旁的“命令帮助”弹窗，支持功能备注、来源筛选与即时搜索，插件卸载或禁用后旧命令自动消失。
 - PB 快照创建、恢复、删除、差异、标签、数据库维护、可追踪结果的完整性验证和可视化定时备份配置：支持固定间隔、日历 Crontab、随机延迟、在线玩家与 Carpet 假人排除规则、备份前提示和计划备份保留清理；保存时保留配置备份并在 MCDR 在线时自动重载 PrimeBackup 插件。
 - 插件入口动态显示：读取实例 MCDR 插件目录，PrimeBackup 等插件未安装、禁用或删除后自动隐藏对应备份、数据库、定时备份和快照同步入口与界面，相关 API 同步拒绝操作。
-- 多用户远程管理、外部登录总开关、PBKDF2 密码、会话撤销与 OpenSSH 公钥管理。
+- 多用户远程管理、外部登录总开关、PBKDF2 密码、会话撤销与 OpenSSH 公钥管理；用户与公钥管理仅限服务器本机或已验证的 SSH 隧道，远程账号不可查看或调用。
 - 登录页支持账号密码登录与 SSH 私钥隧道说明；私钥始终留在客户端，由 OpenSSH 本地验证，网页不上传私钥。
 - 系统设置统一管理控制中心全局配置，实例的 Minecraft、MCDR、端口和运行参数集中在“实例管理”。
 - 多服控制中心实验版：控制中心独立启动，初始服务端固定为主服核心并提供共享 Python/vendor 运行环境；各子实例保持独立 MCDR/PB 数据、世界、端口和玩家白名单/权限。左侧“当前服务器”卡片集中处理实例切换与启停，切换时保留当前页面；支持新建实例、缺失运行组件与依赖模组从主服补齐、平行服务器迁移、分组启停及 Fabric `/servers`、`/server <实例ID>` 切服。玩家执行切服只会转移自己，目标实例会校验封禁与白名单并给出游戏内提示；每个实例可在“实例管理 → 网络与端口”单独配置对外切服地址，留空时使用控制中心公共主机名和该实例端口。
@@ -90,7 +90,7 @@ tests                       Python Bridge 测试
 产物：
 
 ```text
-build/libs/primebackup-server-porting-0.9.3-alpha.jar
+build/libs/primebackup-server-porting-0.9.4-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -173,6 +173,7 @@ Linux/macOS 说明：
 
 - 管理服务默认只监听 `127.0.0.1:25580`。所有 API 只接受 `X-PrimeBackup-Token` 请求头中的随机令牌，不再接受 URL 查询参数令牌；WebSocket 需要先通过已认证 POST 获取 30 秒有效、仅可使用一次的连接票据。
 - 本机免登录同时校验 TCP 回环来源、回环 `Host` 头与不存在代理转发头，防止 DNS 重绑定和反向代理误判；非本机连接必须启用外部登录并验证账号密码。
+- 用户、外部登录总开关与 SSH 公钥接口采用本机管理员边界：远程已登录账号不会显示“用户与公钥”入口，直接请求相关接口也会返回 `403 E_LOCAL_ADMIN_REQUIRED`。
 - 不读取或上传私钥，只保存经过校验的 OpenSSH 公钥内容；登录页的 SSH 私钥方式由本机 OpenSSH 客户端验证私钥，再通过端口转发进入回环管理页。
 - 合并的公钥文件写入当前实例 `config/primebackup/auth/authorized_keys` 并限制为仅所有者可读写，拒绝覆盖符号链接。
 - 网页资源使用同源 CSP、禁止内嵌脚本与对象、拒绝被 iframe 嵌入，并设置 `nosniff`、`no-referrer`、COOP/CORP 与最小化浏览器权限策略。前端 API 通信拆分为独立 ES 模块，不加载外部 CDN。

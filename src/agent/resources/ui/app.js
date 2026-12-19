@@ -26,9 +26,20 @@ const confirm = (message) => nativeConfirm(translateText(message));
 const nativePrompt = window.prompt.bind(window);
 const prompt = (message, defaultValue) => nativePrompt(translateText(message), defaultValue);
 
+try {
+	const bootUrl = new URL(location.href);
+	if (bootUrl.searchParams.has("_pb")) {
+		bootUrl.searchParams.delete("_pb");
+		history.replaceState(null, "", `${bootUrl.pathname}${bootUrl.search}${bootUrl.hash}`);
+	}
+} catch {
+	// URL cleanup is optional; the reloaded page still loads fresh assets.
+}
+
 const guideStorageKey = "primebackup.guide.v1";
 const guideCookieKey = "primebackup_guide";
 const pageReloadStorageKey = "primebackup.page-reload-at";
+const updateTransitionStorageKey = "primebackup.update-transition";
 const appearanceCore = window.PrimeBackupTheme;
 const themeStorageKey = appearanceCore?.STORAGE_KEYS?.mode || "primebackup.theme";
 const holidaySchemeStorageKey = appearanceCore?.STORAGE_KEYS?.holidayScheme || "primebackup.holidayScheme";
@@ -218,6 +229,8 @@ let managerRestartPreviousInstanceId = "";
 let managerRestartTimer = null;
 let updateRestartRequested = false;
 let updateRestartTimer = null;
+let updateWatchTimer = null;
+let updateTransitionState = null;
 let identityState = null;
 let systemInfo = null;
 let instanceState = {
@@ -2106,7 +2119,7 @@ function applyVersionPresentation() {
 	}
 }
 
-function reloadPageForFreshContent(reason, force = false) {
+function reloadPageForFreshContent(reason, force = false, cacheBust = false) {
 	if (pageReloading) return true;
 	let lastReload = 0;
 	if (!force) {
@@ -2126,7 +2139,17 @@ function reloadPageForFreshContent(reason, force = false) {
 		// Continue with reload even when session storage is unavailable.
 	}
 	pageReloading = true;
-	location.reload();
+	if (cacheBust) {
+		const url = new URL(location.href);
+		const token = String(reason || "refresh")
+			.replace(/[^a-zA-Z0-9_-]+/g, "-")
+			.replace(/^-+|-+$/g, "")
+			.slice(0, 36);
+		url.searchParams.set("_pb", `${token || "refresh"}-${Date.now()}`);
+		location.replace(url.toString());
+	} else {
+		location.reload();
+	}
 	return true;
 }
 
@@ -3247,8 +3270,9 @@ function setActiveView(view) {
 	if (view === "database") loadDatabase();
 	if (view === "settings") {
 		if (status && !settingsDirty) fillSettings(status.config);
+		syncOwnerOnlyAccessControls();
 		setSettingsTab(activeSettingsTab);
-		loadAuthUsers();
+		if (isLocalOwnerSession()) loadAuthUsers();
 		loadUpdateStatus();
 		loadLocalizationSettings();
 		loadSystemInfo();
@@ -3375,6 +3399,7 @@ function updateSettingsScope() {
 function setSettingsTab(tab) {
 	const allowed = ["localization", "appearance", "accounts", "velocity", "updates", "service"];
 	let selected = allowed.includes(tab) ? tab : "appearance";
+	if (selected === "accounts" && identityState && !isLocalOwnerSession()) selected = "appearance";
 	if (selected === "velocity" && !instanceState.supported) selected = "appearance";
 	activeSettingsTab = selected;
 	try {
@@ -3757,8 +3782,9 @@ function fillSettings(config) {
 	}
 }
 
-function applyInstanceAutoStartOverride() {
+function applyInstanceAutoStartOverride(force = false) {
 	if (!instanceState.supported) return;
+	if (settingsDirty && !force) return;
 	const item = instanceById(getActiveInstanceId());
 	const input = document.querySelector('[form="settings-form"][name="autoStartServer"]');
 	if (item && input) {
@@ -3816,6 +3842,7 @@ function confirmImportantSettings(validation) {
 }
 
 async function loadStatus() {
+	if (updateRestartRequested) return;
 	if (statusLoading) return;
 	statusLoading = true;
 	try {
@@ -3823,13 +3850,6 @@ async function loadStatus() {
 		const serverVersion = String(nextStatus.version || "");
 		if (serverVersion && appVersion && serverVersion !== appVersion) {
 			if (reloadPageForFreshContent(`version:${appVersion}->${serverVersion}`)) return;
-		}
-		if (updateRestartRequested) {
-			clearUpdateRestartTimeout();
-			updateRestartRequested = false;
-			hideManagerShutdownOverlay();
-			if (reloadPageForFreshContent("update-manager-reconnected", true)) return;
-			notify("管理服务已恢复连接");
 		}
 		if (managerRestartRequested) {
 			let nextManagerId = "";
@@ -3943,10 +3963,10 @@ async function loadStatus() {
 			|| managerShutdownRequested;
 		if (updateRestartRequested) {
 			$("#bridge-label").textContent = "管理服务正在重启";
-			showManagerShutdownOverlay(
-				"正在重启管理服务",
-				"正在切换到新版本并等待管理后台恢复连接，请稍候...",
+			showUpdateTransitionOverlay(
+				updateTransitionState?.sawDisconnect ? "waiting" : "restarting",
 			);
+			if (!updateWatchTimer) startUpdateWatcher();
 		} else if (managerRestartRequested) {
 			managerRestartDisconnected = true;
 			$("#bridge-label").textContent = "控制中心正在重启";
@@ -4208,6 +4228,35 @@ function formatIdentityDetail(auth) {
 	return parts.join(" · ");
 }
 
+function isLocalOwnerSession() {
+	const auth = identityState;
+	return Boolean(auth && (auth.local || auth.user?.local));
+}
+
+function syncOwnerOnlyAccessControls() {
+	const localOwner = isLocalOwnerSession();
+	$$("[data-local-owner-only]").forEach((element) => {
+		element.hidden = !localOwner;
+		element.classList.toggle("hidden", !localOwner);
+	});
+	const remoteSession = Boolean(
+		identityState?.authenticated
+		&& !identityState?.local
+		&& identityState?.user
+		&& !identityState.user.local
+	);
+	$("#topbar-logout")?.classList.toggle("hidden", !remoteSession);
+	if (identityState && !localOwner && activeSettingsTab === "accounts") {
+		activeSettingsTab = "appearance";
+		try {
+			localStorage.setItem(settingsTabStorageKey, activeSettingsTab);
+		} catch {
+			// The remote session still keeps the safe in-memory fallback.
+		}
+		if (activeView === "settings") setSettingsTab(activeSettingsTab);
+	}
+}
+
 function renderIdentityAndSystem() {
 	const auth = identityState;
 	const sys = systemInfo;
@@ -4260,7 +4309,11 @@ async function loadIdentityStatus() {
 	try {
 		identityState = await api("/api/v1/auth/status");
 		authUsersState.currentUser = identityState.user || null;
+		syncOwnerOnlyAccessControls();
 		renderIdentityAndSystem();
+		if (activeView === "settings" && isLocalOwnerSession()) {
+			loadAuthUsers();
+		}
 	} catch {
 		// The login page handles authentication failures.
 	}
@@ -5124,6 +5177,8 @@ function globalSearchFeatureEntries() {
 		});
 	}
 	for (const [tab, icon, keywords] of settings) {
+		const control = document.querySelector(`.settings-nav-item[data-settings-tab="${tab}"]`);
+		if (control?.classList.contains("hidden") || control?.closest(".hidden")) continue;
 		const title = t(`globalSearch.feature.${tab}.title`, null, tab);
 		const subtitle = t(`globalSearch.feature.${tab}.subtitle`, null, "");
 		results.push({
@@ -7406,18 +7461,15 @@ function renderAuthUsers() {
 }
 
 async function loadAuthUsers() {
+	if (!isLocalOwnerSession()) return;
 	try {
-		const [data, auth] = await Promise.all([
-			api("/api/v1/auth/users"),
-			api("/api/v1/auth/status"),
-		]);
+		const data = await api("/api/v1/auth/users");
 		authUsersState = {
 			remoteLoginEnabled: Boolean(data.remoteLoginEnabled),
 			authorizedKeysPath: data.authorizedKeysPath || "",
 			users: data.users || [],
-			currentUser: auth.user || null,
+			currentUser: identityState?.user || null,
 		};
-		identityState = auth;
 		const toggle = $("#remote-login-enabled");
 		if (toggle) toggle.checked = authUsersState.remoteLoginEnabled;
 		renderAuthUsers();
@@ -7718,6 +7770,10 @@ async function refreshAuthAfterMutation() {
 		location.replace("/login");
 		return false;
 	}
+	identityState = auth;
+	authUsersState.currentUser = auth.user || null;
+	syncOwnerOnlyAccessControls();
+	renderIdentityAndSystem();
 	await loadAuthUsers();
 	return true;
 }
@@ -8737,35 +8793,240 @@ async function downloadPendingUpdate() {
 	}
 }
 
+function readStoredUpdateTransition() {
+	try {
+		const raw = sessionStorage.getItem(updateTransitionStorageKey);
+		if (!raw) return null;
+		const state = JSON.parse(raw);
+		if (!state || typeof state !== "object") return null;
+		const elapsed = Date.now() - Number(state.startedAt || 0);
+		if (elapsed < 0 || elapsed > 180_000) {
+			sessionStorage.removeItem(updateTransitionStorageKey);
+			return null;
+		}
+		return state;
+	} catch {
+		return null;
+	}
+}
+
+function persistUpdateTransition() {
+	if (!updateTransitionState) return;
+	try {
+		sessionStorage.setItem(
+			updateTransitionStorageKey,
+			JSON.stringify(updateTransitionState),
+		);
+	} catch {
+		// The in-memory transition still works when session storage is unavailable.
+	}
+}
+
+function clearUpdateTransition() {
+	updateRestartRequested = false;
+	updateTransitionState = null;
+	if (updateWatchTimer) {
+		clearTimeout(updateWatchTimer);
+		updateWatchTimer = null;
+	}
+	clearUpdateRestartTimeout();
+	try {
+		sessionStorage.removeItem(updateTransitionStorageKey);
+	} catch {
+		// Storage may be unavailable in hardened browsers.
+	}
+}
+
+function showUpdateTransitionOverlay(phase, version = "") {
+	const config = {
+		stopping: {
+			step: 0,
+			title: "正在停止服务并准备更新",
+			text: "正在安全停止 Minecraft 与 MCDR，随后会切换新版本并重启管理服务...",
+		},
+		restarting: {
+			step: 1,
+			title: "正在切换新版本",
+			text: "新版本文件已写入，正在重启管理服务并切换 Manager Agent...",
+		},
+		waiting: {
+			step: 2,
+			title: "正在等待新版管理服务启动",
+			text: "旧管理服务已退出，新版本正在启动并校验，请稍候...",
+		},
+		complete: {
+			step: 3,
+			title: "新版本已就绪",
+			text: `v${version || "最新版本"} 已接管管理服务，正在重新加载全新页面...`,
+		},
+	}[phase] || {
+		step: 0,
+		title: "正在更新管理服务",
+		text: "正在应用新版本，请稍候...",
+	};
+	if (updateTransitionState) {
+		updateTransitionState.phase = phase;
+		persistUpdateTransition();
+	}
+	showManagerShutdownOverlay(config.title, config.text, null, {
+		update: true,
+		step: config.step,
+	});
+}
+
+async function beginUpdateTransition(targetVersion = "") {
+	let info = null;
+	try {
+		info = await api("/api/v1/manager/info");
+	} catch {
+		// Fall back to the last status snapshot.
+	}
+	updateTransitionState = {
+		previousVersion: String(info?.version || status?.version || appVersion || ""),
+		previousManagerId: String(info?.managerInstanceId || status?.managerInstanceId || ""),
+		targetVersion: String(targetVersion || ""),
+		startedAt: Date.now(),
+		sawDisconnect: false,
+		phase: "stopping",
+	};
+	updateRestartRequested = true;
+	persistUpdateTransition();
+	scheduleUpdateRestartTimeout();
+	showUpdateTransitionOverlay("stopping");
+	return updateTransitionState;
+}
+
+function handleUpdateTimeout() {
+	if (!updateRestartRequested && !updateTransitionState) return;
+	clearUpdateTransition();
+	hideManagerShutdownOverlay();
+	showManagerShutdownOverlay(
+		"管理服务未在预期时间内恢复",
+		"更新文件已暂存，不会丢失。请重新运行服务端目录中的 PrimeBackup 启动脚本（Start-PrimeBackup.bat / start-primebackup.sh），然后重新加载本页面。",
+		{ label: "重新加载页面" },
+	);
+	notify("等待管理服务恢复超时，请重新运行 PrimeBackup 启动脚本", true);
+}
+
+function startUpdateWatcher() {
+	if (updateWatchTimer) {
+		clearTimeout(updateWatchTimer);
+		updateWatchTimer = null;
+	}
+	const tick = async () => {
+		const state = updateTransitionState;
+		if (!state || !updateRestartRequested) return;
+		if (Date.now() - Number(state.startedAt || 0) > 120_000) {
+			handleUpdateTimeout();
+			return;
+		}
+		let info;
+		try {
+			info = await api("/api/v1/manager/info");
+		} catch {
+			if (updateTransitionState !== state) return;
+			state.sawDisconnect = true;
+			persistUpdateTransition();
+			showUpdateTransitionOverlay("waiting");
+			updateWatchTimer = setTimeout(tick, 700);
+			return;
+		}
+		if (updateTransitionState !== state || !updateRestartRequested) return;
+		const version = String(info?.version || "");
+		const managerId = String(info?.managerInstanceId || "");
+		const targetVersion = String(state.targetVersion || "");
+		const previousVersion = String(state.previousVersion || "");
+		const previousManagerId = String(state.previousManagerId || "");
+		const identityChanged = Boolean(
+			previousManagerId && managerId && managerId !== previousManagerId
+		);
+		const versionChanged = Boolean(
+			version && previousVersion && version !== previousVersion
+		);
+		const targetReady = Boolean(
+			targetVersion
+			&& version
+			&& version === targetVersion
+			&& (targetVersion !== previousVersion || identityChanged)
+		);
+		const ready = targetVersion
+			? targetReady
+			: (identityChanged || (versionChanged && state.sawDisconnect));
+		if (ready) {
+			state.sawDisconnect = true;
+			state.readyVersion = version;
+			showUpdateTransitionOverlay("complete", version);
+			clearUpdateRestartTimeout();
+			if (updateWatchTimer) {
+				clearTimeout(updateWatchTimer);
+				updateWatchTimer = null;
+			}
+			updateWatchTimer = setTimeout(() => {
+				clearUpdateTransition();
+				reloadPageForFreshContent("update-applied", true, true);
+			}, 700);
+			return;
+		}
+		if (Date.now() - Number(state.startedAt || 0) > 2500) {
+			showUpdateTransitionOverlay(identityChanged ? "waiting" : "restarting");
+		}
+		updateWatchTimer = setTimeout(tick, 700);
+	};
+	updateWatchTimer = setTimeout(tick, 350);
+}
+
+function resumeUpdateTransitionIfNeeded() {
+	const stored = readStoredUpdateTransition();
+	if (!stored) return false;
+	updateTransitionState = stored;
+	updateRestartRequested = true;
+	showUpdateTransitionOverlay(
+		stored.phase === "complete"
+			? "complete"
+			: stored.sawDisconnect ? "waiting" : "restarting",
+		stored.readyVersion || "",
+	);
+	scheduleUpdateRestartTimeout();
+	startUpdateWatcher();
+	return true;
+}
+
 async function applyPendingUpdate() {
 	const button = $("#apply-pending-update");
 	const actionButtons = $$("#apply-pending-update, .apply-update-action");
 	if (actionButtons.some((item) => item.disabled)) return;
 	if (!confirm("将停止 Minecraft 与 MCDR，应用已下载的更新包并自动重启管理服务。确认继续？")) return;
-	updateRestartRequested = true;
-	scheduleUpdateRestartTimeout();
-	showManagerShutdownOverlay(
-		"正在应用更新",
-		"正在安全停止 Minecraft 与 MCDR，随后重启管理服务并加载新版本...",
-	);
 	actionButtons.forEach((item) => {
 		item.disabled = true;
 		item.innerHTML = '<i data-lucide="loader-circle"></i>正在应用并重启...';
 	});
+	let targetVersion = "";
+	try {
+		const snapshot = await api("/api/v1/update");
+		targetVersion = String(
+			snapshot?.pendingUpdate?.version
+			|| snapshot?.download?.pendingUpdate?.version
+			|| "",
+		);
+	} catch {
+		// The apply response will provide the target version when available.
+	}
+	await beginUpdateTransition(targetVersion);
 	renderIcons();
 	try {
 		const result = await post("/api/v1/update/apply");
 		if (result.restarting) {
-			updateRestartRequested = true;
-			showManagerShutdownOverlay(
-				"正在重启管理服务",
-				"正在应用新版本并重新加载管理页面，请稍候...",
-			);
+			const resolvedTarget = String(result.pendingUpdate?.version || targetVersion || "");
+			if (updateTransitionState && resolvedTarget) {
+				updateTransitionState.targetVersion = resolvedTarget;
+				persistUpdateTransition();
+			}
+			showUpdateTransitionOverlay("restarting");
+			startUpdateWatcher();
 			notify(result.message || "更新已应用，管理服务正在重启");
 			return;
 		}
-		updateRestartRequested = false;
-		clearUpdateRestartTimeout();
+		clearUpdateTransition();
 		hideManagerShutdownOverlay();
 		renderPendingUpdateBanner(result.pendingUpdate);
 		notify(result.message || "更新已暂存，请重启管理服务");
@@ -8774,17 +9035,22 @@ async function applyPendingUpdate() {
 	} catch (error) {
 		let managerReachable = false;
 		try {
-			await api("/api/v1/status");
+			await api("/api/v1/manager/info");
 			managerReachable = true;
 		} catch {
 			// The Manager may already be restarting and temporarily unreachable.
 		}
 		if (!managerReachable) {
+			if (updateTransitionState) {
+				updateTransitionState.sawDisconnect = true;
+				persistUpdateTransition();
+			}
+			showUpdateTransitionOverlay("waiting");
+			startUpdateWatcher();
 			notify("管理服务正在重启，请等待页面自动恢复；若长时间未恢复将提示重新运行启动脚本");
 			return;
 		}
-		updateRestartRequested = false;
-		clearUpdateRestartTimeout();
+		clearUpdateTransition();
 		hideManagerShutdownOverlay();
 		notify(error.message, true);
 		await loadUpdateStatus();
@@ -9163,7 +9429,7 @@ document.addEventListener("click", async (event) => {
 			notify("SSH 公钥已移除并重新生成合并文件");
 			await loadAuthUsers();
 		} catch (error) {
-			notify(error.message, true);
+			notify(error, true);
 		}
 		return;
 	}
@@ -9518,7 +9784,7 @@ document.addEventListener("click", async (event) => {
 			notify(`已请求删除备份 #${id}`);
 			scheduleBackupRefresh();
 		} catch (error) {
-			notify(error.message, true);
+			notify(error, true);
 		}
 		return;
 	}
@@ -9533,7 +9799,7 @@ $("#create-backup").addEventListener("click", async () => {
 		renderActivity("提交手动备份任务");
 		scheduleBackupRefresh();
 	} catch (error) {
-		notify(error.message, true);
+		notify(error, true);
 	}
 });
 
@@ -9560,7 +9826,7 @@ $("#pb-command").addEventListener("click", async () => {
 		renderActivity(`提交 PB 命令：${command}`);
 		scheduleBackupRefresh();
 	} catch (error) {
-		notify(error.message, true);
+		notify(error, true);
 	}
 });
 
@@ -9578,19 +9844,43 @@ $("#confirm-restore").addEventListener("click", async (event) => {
 		renderActivity(`提交恢复任务 #${restoreTarget}`);
 		scheduleBackupRefresh();
 	} catch (error) {
-		notify(error.message, true);
+		notify(error, true);
 	}
 });
 
-function showManagerShutdownOverlay(title, text, action = null) {
+function showManagerShutdownOverlay(title, text, action = null, options = {}) {
 	const overlay = $("#manager-shutdown-overlay");
 	if (!overlay) return;
-	const restarting = /重启/.test(String(title || "")) && !action;
+	const transition = options.update === true;
+	const step = Math.max(0, Math.min(3, Number(options.step ?? 0)));
+	const complete = transition && step >= 3;
+	const restarting = transition
+		? !complete
+		: /重启/.test(String(title || "")) && !action;
 	overlay.classList.toggle("restarting", restarting);
+	overlay.classList.toggle("update-transition", transition);
+	overlay.classList.toggle("complete", complete);
 	const icon = $("#manager-shutdown-icon");
-	if (icon) icon.setAttribute("data-lucide", action ? "unplug" : restarting ? "rotate-cw" : "power-off");
+	if (icon) {
+		icon.setAttribute(
+			"data-lucide",
+			action ? "unplug" : complete ? "circle-check" : restarting ? "rotate-cw" : "power-off",
+		);
+	}
 	$("#manager-shutdown-title").textContent = title;
 	$("#manager-shutdown-text").textContent = text;
+	const steps = overlay.querySelectorAll("[data-transition-step]");
+	steps.forEach((node) => {
+		const index = Number(node.dataset.transitionStep);
+		node.classList.toggle("done", transition && index < step);
+		node.classList.toggle("active", transition && index === step && !complete);
+		node.classList.toggle("complete", complete && index <= step);
+	});
+	const bar = $("#manager-transition-bar");
+	if (bar) {
+		const progress = [18, 46, 76, 100][step] ?? 18;
+		bar.style.width = transition ? `${progress}%` : "18%";
+	}
 	const actionButton = $("#manager-shutdown-action");
 	if (actionButton) {
 		actionButton.classList.toggle("hidden", !action);
@@ -9601,7 +9891,9 @@ function showManagerShutdownOverlay(title, text, action = null) {
 }
 
 function hideManagerShutdownOverlay() {
-	$("#manager-shutdown-overlay")?.classList.add("hidden");
+	const overlay = $("#manager-shutdown-overlay");
+	overlay?.classList.add("hidden");
+	overlay?.classList.remove("restarting", "update-transition", "complete");
 	$("#manager-shutdown-action")?.classList.add("hidden");
 }
 
@@ -9616,14 +9908,7 @@ function scheduleUpdateRestartTimeout() {
 	clearUpdateRestartTimeout();
 	updateRestartTimer = setTimeout(() => {
 		if (!updateRestartRequested) return;
-		updateRestartRequested = false;
-		updateRestartTimer = null;
-		showManagerShutdownOverlay(
-			"管理服务未在预期时间内恢复",
-			"更新文件已暂存，不会丢失。请重新运行服务端目录中的 PrimeBackup 启动脚本（Start-PrimeBackup.bat / start-primebackup.sh），然后重新加载本页面。",
-			{ label: "重新加载页面" },
-		);
-		notify("等待管理服务恢复超时，请重新运行 PrimeBackup 启动脚本", true);
+		handleUpdateTimeout();
 	}, 120000);
 }
 
@@ -10878,10 +11163,12 @@ $("#settings-form").addEventListener("submit", async (event) => {
 				registryChanges.name = data.instanceName.trim();
 			}
 			await post("/api/v1/instances/update", registryChanges);
+			settingsDirty = false;
 			await loadInstances(true);
-			applyInstanceAutoStartOverride();
+			applyInstanceAutoStartOverride(true);
+		} else {
+			settingsDirty = false;
 		}
-		settingsDirty = false;
 		const restartNotes = [];
 		if (validation.requiresRestart) restartNotes.push("需重启 Manager");
 		if (validation.requiresServiceRestart) restartNotes.push("需重启 MCDR 与 Minecraft");
@@ -11240,7 +11527,7 @@ $("#user-delete").addEventListener("click", async () => {
 	}
 });
 
-$("#logout-admin").addEventListener("click", async () => {
+async function logoutCurrentSession() {
 	try {
 		await post("/api/v1/auth/logout");
 		const auth = await api("/api/v1/auth/status");
@@ -11252,7 +11539,10 @@ $("#logout-admin").addEventListener("click", async () => {
 	} catch (error) {
 		notify(error.message, true);
 	}
-});
+}
+
+$("#logout-admin").addEventListener("click", logoutCurrentSession);
+$("#topbar-logout")?.addEventListener("click", logoutCurrentSession);
 
 $("#accept-eula").addEventListener("click", async () => {
 	if (!confirm("确认你已阅读并接受 Minecraft 最终用户许可协议？")) return;
@@ -11772,6 +12062,7 @@ applyVersionPresentation();
 renderIcons();
 updateConsoleRouteHint();
 if (!controlCenterAvailable) connectEvents();
+const updateTransitionResumed = resumeUpdateTransitionIfNeeded();
 loadStatus();
 if (!controlCenterAvailable) loadPortStatus();
 if (activePrimeBackupEnabled()) loadBackups();
@@ -11780,7 +12071,7 @@ if (controlCenterAvailable) loadVelocityStatus();
 loadUpdateStatus();
 loadSystemInfo();
 loadIdentityStatus();
-setTimeout(openFirstRunGuide, 250);
+if (!updateTransitionResumed) setTimeout(openFirstRunGuide, 250);
 
 setInterval(renderConsoleStatus, 1000);
 setInterval(refreshActiveView, 1000);

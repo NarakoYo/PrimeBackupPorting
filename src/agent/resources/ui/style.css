@@ -1037,6 +1037,8 @@ h2 {
 	place-items: center;
 	padding: 20px;
 	background: rgba(13, 21, 27, .74);
+	backdrop-filter: blur(7px);
+	animation: managerOverlayIn .22s ease both;
 }
 
 .manager-shutdown-card {
@@ -1050,6 +1052,7 @@ h2 {
 	background: var(--surface);
 	box-shadow: 0 24px 70px rgba(0, 0, 0, .28);
 	text-align: center;
+	animation: managerCardIn .34s cubic-bezier(.2, .8, .2, 1) both;
 }
 
 .manager-shutdown-card > i,
@@ -1062,6 +1065,13 @@ h2 {
 .manager-shutdown-overlay.restarting .manager-shutdown-card > i,
 .manager-shutdown-overlay.restarting .manager-shutdown-card > svg {
 	color: var(--accent);
+	animation: spin 1.25s linear infinite;
+}
+
+.manager-shutdown-overlay.complete .manager-shutdown-card > i,
+.manager-shutdown-overlay.complete .manager-shutdown-card > svg {
+	color: #2f8f5b;
+	animation: none;
 }
 
 .manager-shutdown-card h2 {
@@ -1077,6 +1087,126 @@ h2 {
 
 .manager-shutdown-card .button {
 	margin-top: 6px;
+}
+
+.manager-transition {
+	display: none;
+	gap: 12px;
+	width: 100%;
+	margin-top: 4px;
+}
+
+.manager-shutdown-overlay.update-transition .manager-transition {
+	display: grid;
+}
+
+.manager-transition-steps {
+	display: grid;
+	grid-template-columns: repeat(4, minmax(0, 1fr));
+	gap: 6px;
+}
+
+.manager-transition-steps span {
+	position: relative;
+	padding-top: 19px;
+	color: var(--muted);
+	font-size: 11px;
+	line-height: 1.3;
+	text-align: center;
+	transition: color .25s ease;
+}
+
+.manager-transition-steps span::before {
+	content: "";
+	position: absolute;
+	top: 3px;
+	left: 50%;
+	width: 10px;
+	height: 10px;
+	border: 2px solid var(--border);
+	border-radius: 50%;
+	background: var(--surface);
+	transform: translateX(-50%);
+	transition: border-color .25s ease, background .25s ease, box-shadow .25s ease;
+}
+
+.manager-transition-steps span.done,
+.manager-transition-steps span.complete {
+	color: var(--ink);
+}
+
+.manager-transition-steps span.done::before,
+.manager-transition-steps span.complete::before {
+	border-color: var(--accent);
+	background: var(--accent);
+}
+
+.manager-transition-steps span.active {
+	color: var(--accent-strong);
+	font-weight: 600;
+}
+
+.manager-transition-steps span.active::before {
+	border-color: var(--accent);
+	box-shadow: 0 0 0 5px color-mix(in srgb, var(--accent) 18%, transparent);
+	animation: managerStepPulse 1.25s ease-in-out infinite;
+}
+
+.manager-transition-track {
+	height: 5px;
+	overflow: hidden;
+	border-radius: 999px;
+	background: var(--surface-muted);
+}
+
+#manager-transition-bar {
+	position: relative;
+	display: block;
+	width: 18%;
+	height: 100%;
+	overflow: hidden;
+	border-radius: inherit;
+	background: linear-gradient(
+		90deg,
+		var(--accent-strong),
+		color-mix(in srgb, var(--accent) 72%, #ffffff)
+	);
+	transition: width .55s cubic-bezier(.2, .8, .2, 1);
+}
+
+#manager-transition-bar::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	width: 40%;
+	background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .55), transparent);
+	animation: managerBarSweep 1.2s linear infinite;
+}
+
+@keyframes managerOverlayIn {
+	from { opacity: 0; }
+	to { opacity: 1; }
+}
+
+@keyframes managerCardIn {
+	from {
+		opacity: 0;
+		transform: translateY(10px) scale(.97);
+	}
+	to {
+		opacity: 1;
+		transform: translateY(0) scale(1);
+	}
+}
+
+@keyframes managerStepPulse {
+	0%, 100% { transform: translateX(-50%) scale(1); }
+	50% { transform: translateX(-50%) scale(1.15); }
+}
+
+@keyframes managerBarSweep {
+	from { transform: translateX(-130%); }
+	to { transform: translateX(380%); }
 }
 
 .message-filters {

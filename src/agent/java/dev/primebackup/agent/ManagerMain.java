@@ -15,7 +15,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 
 public final class ManagerMain {
-	public static final String VERSION = "0.9.3-alpha";
+	public static final String VERSION = "0.9.4-alpha";
 	public static final String GITHUB_REPOSITORY = "NarakoYo/PrimeBackupPorting";
 	public static final String GITHUB_URL = "https://github.com/NarakoYo/PrimeBackupPorting";
 	static final String PROCESS_INSTANCE_ID = UUID.randomUUID().toString();

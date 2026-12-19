@@ -7,6 +7,8 @@
 package dev.primebackup.agent;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
 import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
@@ -25,12 +27,21 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Executors;
 
 final class ManagerHttpApi implements AutoCloseable {
 	private static final Gson GSON = new Gson();
 	private static final TypeToken<Map<String, Object>> MAP_TYPE = new TypeToken<>() { };
 	private static final int MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+	private static final Set<String> LOCAL_OWNER_AUTH_PATHS = Set.of(
+			"/api/v1/auth/credentials",
+			"/api/v1/auth/users",
+			"/api/v1/auth/public-keys/preview",
+			"/api/v1/auth/settings",
+			"/api/v1/auth/users/action",
+			"/api/v1/auth/authorized-keys"
+	);
 
 	private final ManagerService service;
 	private final EventHub events;
@@ -774,8 +785,127 @@ final class ManagerHttpApi implements AutoCloseable {
 		return controlCenter.primeBackupEnabled(controlCenter.resolveInstanceId(requestedInstance));
 	}
 
+	private void sendMcdrNotRunning(HttpExchange exchange, String operation) throws IOException {
+		String instance = service.config().instanceName();
+		ErrorCatalog.Problem problem = ErrorCatalog.problem(
+				ErrorCatalog.E_MCDR_NOT_RUNNING,
+				ErrorCatalog.params(
+						"instance", instance == null || instance.isBlank() ? "当前实例" : instance,
+						"operation", operation == null || operation.isBlank() ? "该操作" : operation
+				)
+		);
+		sendJson(exchange, 409, ErrorCatalog.payload(problem, problem.code()));
+	}
+
+	private void sendMinecraftNotRunning(HttpExchange exchange, String operation) throws IOException {
+		String instance = service.config().instanceName();
+		ErrorCatalog.Problem problem = ErrorCatalog.problem(
+				ErrorCatalog.E_MINECRAFT_NOT_RUNNING,
+				ErrorCatalog.params(
+						"instance", instance == null || instance.isBlank() ? "当前实例" : instance,
+						"operation", operation == null || operation.isBlank() ? "该操作" : operation
+				)
+		);
+		sendJson(exchange, 409, ErrorCatalog.payload(problem, problem.code()));
+	}
+
+	private boolean requireLocalOwner(HttpExchange exchange) throws IOException {
+		if (auth.isLocal(exchange)) {
+			return true;
+		}
+		ErrorCatalog.Problem problem = ErrorCatalog.problem(
+				ErrorCatalog.E_LOCAL_ADMIN_REQUIRED,
+				Map.of()
+		);
+		sendJson(exchange, 403, ErrorCatalog.payload(problem, problem.code()));
+		return false;
+	}
+
+	static boolean isLocalOwnerOnlyAuthPath(String path) {
+		return LOCAL_OWNER_AUTH_PATHS.contains(path);
+	}
+
+	private PythonBridgeClient.Response normalizeBridgeResponse(
+			String path,
+			PythonBridgeClient.Response response
+	) {
+		if (response == null || response.status() < 400 || response.body() == null) {
+			return response;
+		}
+		try {
+			JsonObject object = JsonParser.parseString(response.body()).getAsJsonObject();
+			String error = object.has("error") && !object.get("error").isJsonNull()
+					? object.get("error").getAsString()
+					: "";
+			String instance = service.config().instanceName();
+			String safeInstance = instance == null || instance.isBlank() ? "当前实例" : instance;
+			String operation = bridgeOperationLabel(path);
+			if ("mcdr_required".equals(error)) {
+				ErrorCatalog.Problem problem = ErrorCatalog.problem(
+						ErrorCatalog.E_MCDR_NOT_RUNNING,
+						ErrorCatalog.params("instance", safeInstance, "operation", operation)
+				);
+				return new PythonBridgeClient.Response(
+						409,
+						Json.write(ErrorCatalog.payload(problem, problem.code()))
+				);
+			}
+			if ("server_offline".equals(error)) {
+				ErrorCatalog.Problem problem = ErrorCatalog.problem(
+						ErrorCatalog.E_MINECRAFT_NOT_RUNNING,
+						ErrorCatalog.params("instance", safeInstance, "operation", operation)
+				);
+				return new PythonBridgeClient.Response(
+						409,
+						Json.write(ErrorCatalog.payload(problem, problem.code()))
+				);
+			}
+		} catch (RuntimeException ignored) {
+		}
+		return response;
+	}
+
+	static String bridgeOperationLabel(String path) {
+		if (path == null) return "该操作";
+		return switch (path) {
+			case "/api/v1/backups" -> "读取备份列表";
+			case "/api/v1/backups/create" -> "立即备份";
+			case "/api/v1/backups/restore" -> "恢复备份";
+			case "/api/v1/backups/delete" -> "删除备份";
+			case "/api/v1/pb/command" -> "执行 PrimeBackup 命令";
+			case "/api/v1/database/overview" -> "读取数据库信息";
+			case "/api/v1/database/validate" -> "验证数据库备份";
+			case "/api/v1/database/validate/status" -> "读取数据库验证状态";
+			case "/api/v1/plugins" -> "读取 MCDR 插件列表";
+			case "/api/v1/plugins/reload" -> "重载 MCDR 插件";
+			case "/api/v1/mcdr/plugins" -> "读取 MCDR 插件列表";
+			case "/api/v1/mcdr/plugins/freeze" -> "导出 MCDR 插件依赖清单";
+			case "/api/v1/mcdr/plugins/action" -> "管理 MCDR 插件";
+			case "/api/v1/mcdr/plugins/catalogue" -> "浏览 MCDR 插件目录";
+			case "/api/v1/mcdr/plugins/catalogue/detail" -> "读取 MCDR 插件详情";
+			case "/api/v1/mcdr/plugins/catalogue/install" -> "安装 MCDR 插件";
+			case "/api/v1/mods" -> "读取 Fabric Mod 列表";
+			case "/api/v1/mods/toggle" -> "启停 Fabric Mod";
+			case "/api/v1/commands/catalog" -> "读取命令列表";
+			case "/api/v1/commands/execute" -> "执行服务器命令";
+			case "/api/v1/mcdr/server/action" -> "控制 Minecraft/MCDR 服务";
+			case "/api/v1/mcdr/action" -> "执行 MCDR 操作";
+			case "/api/v1/mcdr/rcon" -> "发送 RCON 命令";
+			case "/api/v1/mcdr/status" -> "读取 MCDR 状态";
+			case "/api/v1/mcdr/diagnostics" -> "读取 MCDR 诊断信息";
+			case "/api/v1/mcdr/config" -> "保存 MCDR 配置";
+			case "/api/v1/mcdr/preferences/action" -> "修改 MCDR 偏好设置";
+			case "/api/v1/players/client-metadata" -> "读取玩家客户端信息";
+			case "/api/v1/players/verify" -> "验证玩家身份";
+			default -> "该操作";
+		};
+	}
+
 	private void route(HttpExchange exchange, String path, Map<String, String> query) throws Exception {
 		String method = exchange.getRequestMethod();
+		if (isLocalOwnerOnlyAuthPath(path) && !requireLocalOwner(exchange)) {
+			return;
+		}
 		switch (path) {
 			case "/api/v1/status" -> get(exchange, method, () -> service.status());
 			case "/api/v1/search" -> {
@@ -998,7 +1128,9 @@ final class ManagerHttpApi implements AutoCloseable {
 						"user", userMap(user)
 				));
 			}
-			case "/api/v1/auth/users" -> get(exchange, method, this::authUsersPayload);
+			case "/api/v1/auth/users" -> {
+				get(exchange, method, this::authUsersPayload);
+			}
 			case "/api/v1/auth/public-keys/preview" -> {
 				if (!requirePost(exchange, method)) {
 					return;
@@ -1022,13 +1154,17 @@ final class ManagerHttpApi implements AutoCloseable {
 				}
 				handleAuthSettings(exchange);
 			}
-			case "/api/v1/auth/users/action" -> handleAuthUserAction(exchange, method);
-			case "/api/v1/auth/authorized-keys" -> get(exchange, method, () -> {
-				Map<String, Object> output = new LinkedHashMap<>();
-				output.put("path", service.users().authorizedKeysPath().toString());
-				output.put("content", service.users().authorizedKeysContent());
-				return output;
-			});
+			case "/api/v1/auth/users/action" -> {
+				handleAuthUserAction(exchange, method);
+			}
+			case "/api/v1/auth/authorized-keys" -> {
+				get(exchange, method, () -> {
+					Map<String, Object> output = new LinkedHashMap<>();
+					output.put("path", service.users().authorizedKeysPath().toString());
+					output.put("content", service.users().authorizedKeysContent());
+					return output;
+				});
+			}
 			case "/api/v1/config" -> {
 				if (method.equals("GET")) {
 					sendJson(exchange, 200, service.config().json());
@@ -1457,8 +1593,16 @@ final class ManagerHttpApi implements AutoCloseable {
 					return;
 				}
 				Map<String, Object> body = readBody(exchange);
-				PythonBridgeClient.Response response =
-						service.bridge().post("/api/v1/mcdr/server/action", body);
+				PythonBridgeClient.Response response;
+				try {
+					response = normalizeBridgeResponse(
+							"/api/v1/mcdr/server/action",
+							service.bridge().post("/api/v1/mcdr/server/action", body)
+					);
+				} catch (IOException e) {
+					sendMcdrNotRunning(exchange, "控制 Minecraft/MCDR 服务");
+					return;
+				}
 				String action = stringValue(body.get("action"));
 				if (response.status() < 400 && (action.equals("kill") || action.equals("shutdown"))) {
 					boolean kill = action.equals("kill");
@@ -2114,10 +2258,7 @@ final class ManagerHttpApi implements AutoCloseable {
 			Thread.currentThread().interrupt();
 		} catch (Exception ignored) {
 		}
-		sendJson(exchange, 409, Map.of(
-				"error", "instance_offline",
-				"message", "实例未运行，玩家与权限配置当前为只读模式；启动实例后才能修改"
-		));
+		sendMcdrNotRunning(exchange, "修改 MCDR 权限");
 	}
 
 	private void proxyGet(HttpExchange exchange, String method, String bridgePath) throws Exception {
@@ -2130,13 +2271,13 @@ final class ManagerHttpApi implements AutoCloseable {
 			target += (bridgePath.contains("?") ? "&" : "?") + rawQuery;
 		}
 		try {
-			PythonBridgeClient.Response response = service.bridge().get(target);
+			PythonBridgeClient.Response response = normalizeBridgeResponse(
+					bridgePath,
+					service.bridge().get(target)
+			);
 			sendRawJson(exchange, response.status(), response.body());
 		} catch (IOException e) {
-			sendJson(exchange, 503, Map.of(
-					"error", "bridge_unavailable",
-					"message", "MCDR 或 PrimeBackup Bridge 当前未运行，实时数据将在服务启动后恢复；静态配置与审计历史仍可离线读取"
-			));
+			sendMcdrNotRunning(exchange, bridgeOperationLabel(bridgePath));
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			sendJson(exchange, 503, Map.of("error", "interrupted", "message", "MCDR Bridge 请求被中断"));
@@ -2148,7 +2289,22 @@ final class ManagerHttpApi implements AutoCloseable {
 			return;
 		}
 		Map<String, Object> body = readBody(exchange);
-		Map<String, Object> response = service.proxyBackupAction(bridgePath, body);
+		Map<String, Object> response;
+		try {
+			response = service.proxyBackupAction(bridgePath, body);
+		} catch (IOException e) {
+			sendMcdrNotRunning(exchange, bridgeOperationLabel(bridgePath));
+			return;
+		}
+		String bridgeError = stringValue(response.get("error"));
+		if ("mcdr_required".equals(bridgeError)) {
+			sendMcdrNotRunning(exchange, bridgeOperationLabel(bridgePath));
+			return;
+		}
+		if ("server_offline".equals(bridgeError)) {
+			sendMinecraftNotRunning(exchange, bridgeOperationLabel(bridgePath));
+			return;
+		}
 		int status = response.containsKey("error") ? 409 : 202;
 		if (status == 202) {
 			recordBackupRequestMessage(exchange, bridgePath, body);
@@ -2163,10 +2319,7 @@ final class ManagerHttpApi implements AutoCloseable {
 	) throws Exception {
 		if (!requirePost(exchange, method)) return;
 		if (!service.bridge().healthy()) {
-			sendJson(exchange, 409, Map.of(
-					"error", "instance_offline",
-					"message", "实例未运行，玩家配置当前为只读模式；启动实例后才能修改"
-			));
+			sendMcdrNotRunning(exchange, "修改玩家与访问控制");
 			return;
 		}
 		proxyPostDirect(exchange, method, bridgePath);
@@ -2178,13 +2331,13 @@ final class ManagerHttpApi implements AutoCloseable {
 		}
 		Map<String, Object> body = readBody(exchange);
 		try {
-			PythonBridgeClient.Response response = service.bridge().post(bridgePath, body);
+			PythonBridgeClient.Response response = normalizeBridgeResponse(
+					bridgePath,
+					service.bridge().post(bridgePath, body)
+			);
 			sendRawJson(exchange, response.status(), response.body());
 		} catch (IOException e) {
-			sendJson(exchange, 503, Map.of(
-					"error", "bridge_unavailable",
-					"message", "MCDR 或 PrimeBackup Bridge 当前未运行；请先启动实例后再执行此操作"
-			));
+			sendMcdrNotRunning(exchange, bridgeOperationLabel(bridgePath));
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			sendJson(exchange, 503, Map.of("error", "interrupted", "message", "MCDR Bridge 请求被中断"));

@@ -31,6 +31,10 @@ final class ErrorCatalog {
 	static final String E_SERVICE_ACTION_INVALID = "E_SERVICE_ACTION_INVALID";
 	static final String E_PROCESS_NOT_RUNNING = "E_PROCESS_NOT_RUNNING";
 	static final String E_MCDR_OFFLINE = "E_MCDR_OFFLINE";
+	static final String E_INSTANCE_NOT_RUNNING = "E_INSTANCE_NOT_RUNNING";
+	static final String E_MCDR_NOT_RUNNING = "E_MCDR_NOT_RUNNING";
+	static final String E_MINECRAFT_NOT_RUNNING = "E_MINECRAFT_NOT_RUNNING";
+	static final String E_MINECRAFT_MUST_STOP = "E_MINECRAFT_MUST_STOP";
 	static final String E_MINECRAFT_BIND_FAILED = "E_MINECRAFT_BIND_FAILED";
 	static final String E_MINECRAFT_OUT_OF_MEMORY = "E_MINECRAFT_OUT_OF_MEMORY";
 	static final String E_MINECRAFT_CRASHED = "E_MINECRAFT_CRASHED";
@@ -48,6 +52,7 @@ final class ErrorCatalog {
 	static final String E_DELETE_DATA_UNSAFE = "E_DELETE_DATA_UNSAFE";
 	static final String E_DELETE_BACKUP_FAILED = "E_DELETE_BACKUP_FAILED";
 	static final String E_INSTANCE_NOT_FOUND = "E_INSTANCE_NOT_FOUND";
+	static final String E_LOCAL_ADMIN_REQUIRED = "E_LOCAL_ADMIN_REQUIRED";
 
 	private static final Map<String, String> TEMPLATES = Map.ofEntries(
 			Map.entry(E_PORT_CONFLICT,
@@ -86,6 +91,16 @@ final class ErrorCatalog {
 			Map.entry(E_SERVICE_ACTION_INVALID, "不支持的服务操作：{action}"),
 			Map.entry(E_PROCESS_NOT_RUNNING, "服务进程当前未运行，无法执行该操作。"),
 			Map.entry(E_MCDR_OFFLINE, "MCDR 当前未运行，请先启动 MCDR。"),
+			Map.entry(E_INSTANCE_NOT_RUNNING,
+					"实例“{instance}”尚未启动或控制代理未运行，请先启动该实例后再执行此操作。"),
+			Map.entry(E_MCDR_NOT_RUNNING,
+					"无法执行{operation}：实例“{instance}”的 MCDR 尚未运行或尚未就绪，"
+							+ "请先启动 MCDR 并等待准备完成后再试。"),
+			Map.entry(E_MINECRAFT_NOT_RUNNING,
+					"无法执行{operation}：实例“{instance}”的 Minecraft 服务器尚未运行，"
+							+ "请先启动 Minecraft 后再试。"),
+			Map.entry(E_MINECRAFT_MUST_STOP,
+					"无法执行{operation}：请先停止 Minecraft 服务器后再试。"),
 			Map.entry(E_MINECRAFT_BIND_FAILED,
 					"Minecraft 已因端口 {port} 绑定失败而停止：端口已被其他进程占用。"
 							+ "请修改实例的 server-port，或关闭占用端口的程序后重试。"),
@@ -118,7 +133,10 @@ final class ErrorCatalog {
 							+ "出于安全考虑不能自动删除全部数据；请取消勾选“删除全部数据”，改为仅删除实例登记。"),
 			Map.entry(E_DELETE_BACKUP_FAILED,
 					"删除前备份重要文件失败，已中止删除。请检查磁盘空间和文件权限。"),
-			Map.entry(E_INSTANCE_NOT_FOUND, "实例不存在或已被删除：{id}")
+			Map.entry(E_INSTANCE_NOT_FOUND, "实例不存在或已被删除：{id}"),
+			Map.entry(E_LOCAL_ADMIN_REQUIRED,
+					"用户与公钥管理仅允许在服务器本机或已验证的 SSH 隧道中操作；"
+							+ "远程账号不能查看或修改登录用户与 SSH 公钥。")
 	);
 
 	private static final Pattern LEGACY_MINECRAFT_PORT = Pattern.compile(
@@ -339,6 +357,32 @@ final class ErrorCatalog {
 
 	static CodedException mcdrOffline() {
 		return coded(E_MCDR_OFFLINE, 409, Map.of(), null);
+	}
+
+	static CodedException instanceNotRunning(String instance) {
+		return coded(E_INSTANCE_NOT_RUNNING, 409, params(
+				"instance", instance == null || instance.isBlank() ? "当前实例" : instance
+		), null);
+	}
+
+	static CodedException mcdrNotRunning(String instance, String operation) {
+		return coded(E_MCDR_NOT_RUNNING, 409, params(
+				"instance", instance == null || instance.isBlank() ? "当前实例" : instance,
+				"operation", operation == null || operation.isBlank() ? "该操作" : operation
+		), null);
+	}
+
+	static CodedException minecraftMustStop(String operation) {
+		return coded(E_MINECRAFT_MUST_STOP, 409, params(
+				"operation", operation == null || operation.isBlank() ? "该操作" : operation
+		), null);
+	}
+
+	static CodedException minecraftNotRunning(String instance, String operation) {
+		return coded(E_MINECRAFT_NOT_RUNNING, 409, params(
+				"instance", instance == null || instance.isBlank() ? "当前实例" : instance,
+				"operation", operation == null || operation.isBlank() ? "该操作" : operation
+		), null);
 	}
 
 	static CodedException primaryInstanceProtected() {
@@ -566,6 +610,9 @@ final class ErrorCatalog {
 	private static int statusFor(String code) {
 		if (E_INVALID_PORT.equals(code) || E_SERVICE_ACTION_INVALID.equals(code)) {
 			return 400;
+		}
+		if (E_LOCAL_ADMIN_REQUIRED.equals(code)) {
+			return 403;
 		}
 		if (E_INSTANCE_NOT_FOUND.equals(code)) {
 			return 404;

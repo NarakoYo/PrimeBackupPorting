@@ -857,7 +857,7 @@ final class ManagerService implements AutoCloseable {
 			return bridge.post("/api/v1/backups/create", Map.of("comment", reason)).asMap();
 		}
 		if (process.state() != ProcessSupervisor.State.RUNNING) {
-			return error("bridge_offline", "The attached PrimeBackup bridge is not running");
+			throw ErrorCatalog.mcdrNotRunning(config.instanceName(), "创建备份");
 		}
 		if (isMinecraftOnline()) {
 			if (!controlJobs.isEmpty() || activeJobId != null) {
@@ -938,10 +938,7 @@ final class ManagerService implements AutoCloseable {
 		if (!isMinecraftOnline()) {
 			return bridge.post(path, body).asMap();
 		}
-		return error(
-				"server_online",
-				"Stop the Minecraft server before restoring or deleting backups in attached mode"
-		);
+		throw ErrorCatalog.minecraftMustStop("恢复或删除备份");
 	}
 
 	boolean isMinecraftOnline() {

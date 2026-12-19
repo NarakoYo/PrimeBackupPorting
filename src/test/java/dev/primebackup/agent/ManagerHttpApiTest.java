@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -52,5 +53,27 @@ class ManagerHttpApiTest {
 				assertTrue(input.readAllBytes().length > 0, "Empty UI resource " + resource);
 			}
 		}
+	}
+
+	@Test
+	void labelsOperationsForMcdrOfflineMessages() {
+		assertEquals("立即备份", ManagerHttpApi.bridgeOperationLabel("/api/v1/backups/create"));
+		assertEquals("恢复备份", ManagerHttpApi.bridgeOperationLabel("/api/v1/backups/restore"));
+		assertEquals("验证数据库备份", ManagerHttpApi.bridgeOperationLabel("/api/v1/database/validate"));
+		assertEquals("执行服务器命令", ManagerHttpApi.bridgeOperationLabel("/api/v1/commands/execute"));
+		assertEquals("控制 Minecraft/MCDR 服务", ManagerHttpApi.bridgeOperationLabel("/api/v1/mcdr/server/action"));
+	}
+
+	@Test
+	void restrictsUserAndPublicKeyManagementToLocalOwner() {
+		assertTrue(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/credentials"));
+		assertTrue(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/users"));
+		assertTrue(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/public-keys/preview"));
+		assertTrue(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/settings"));
+		assertTrue(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/users/action"));
+		assertTrue(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/authorized-keys"));
+		assertFalse(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/status"));
+		assertFalse(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/login"));
+		assertFalse(ManagerHttpApi.isLocalOwnerOnlyAuthPath("/api/v1/auth/logout"));
 	}
 }

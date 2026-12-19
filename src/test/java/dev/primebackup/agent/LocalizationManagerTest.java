@@ -43,7 +43,7 @@ class LocalizationManagerTest {
 		@SuppressWarnings("unchecked")
 		Map<String, String> messages = (Map<String, String>) en.get("messages");
 		assertEquals("Overview", messages.get("nav.overview"));
-		assertEquals("4", en.get("packVersion"));
+		assertEquals("5", en.get("packVersion"));
 		assertEquals("zh_cn", en.get("fallbackLocale"));
 	}
 

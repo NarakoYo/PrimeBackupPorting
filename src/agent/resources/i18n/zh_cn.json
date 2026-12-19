@@ -3,7 +3,7 @@
   "locale": "zh_cn",
   "name": "简体中文",
   "htmlLang": "zh-CN",
-  "packVersion": "4",
+  "packVersion": "5",
   "fallback": "",
   "text": {},
   "messages": {
@@ -65,7 +65,7 @@
     "settings.badge.global": "控制中心全局",
     "settings.scope.localization": "界面语言写入控制中心配置，对登录当前控制中心的浏览器生效；支持导入独立升级的外置 JSON 语言包。",
     "settings.scope.appearance": "全局明暗主题、卡片材质、背景图、模糊度和动画偏好只保存在当前浏览器，不写入任何服务器实例。",
-    "settings.scope.accounts": "用户、会话与 SSH 公钥由控制中心统一管理，对所有实例生效。",
+    "settings.scope.accounts": "用户、外部登录与 SSH 公钥由控制中心统一管理，仅服务器本机管理员或已验证的 SSH 隧道可查看和操作。",
     "settings.scope.velocity": "Velocity 代理由控制中心独立管理，统一作为所有启用实例的入口；关闭控制中心时也会安全停止代理。",
     "settings.scope.updates": "更新检查由控制中心统一执行；不会用主服版本自动覆盖其他实例的模组或世界配置。",
     "settings.scope.service": "重启控制中心会重载管理后台并保留运行中的 Minecraft 与 MCDR；关闭控制中心会先安全停止全部实例、Velocity 和网页服务。",
@@ -89,6 +89,7 @@
     "topbar.search": "搜索",
     "topbar.guide": "使用说明",
     "topbar.shutdown": "关闭控制中心",
+    "topbar.logout": "退出登录",
     "settings.nav.general": "通用",
     "settings.nav.controlCenter": "控制中心",
     "settings.nav.security": "安全与访问",
@@ -103,7 +104,7 @@
     "settings.tab.velocity": "Velocity 代理",
     "settings.tab.velocityHint": "统一入口与后端转发",
     "settings.tab.accounts": "用户与公钥",
-    "settings.tab.accountsHint": "登录、会话与 SSH 公钥",
+    "settings.tab.accountsHint": "仅本机管理员可管理",
     "instance.overview.title": "实例总览",
     "instance.overview.description": "在这里新建、迁移并监控全部服务器实例。点击任意实例进入独立的“实例管理”页面，配置运行策略、端口、Minecraft 与 MCDR。",
     "instance.overview.create": "新建实例",
@@ -376,6 +377,10 @@
     "error.E_SERVICE_ACTION_INVALID": "不支持的服务操作：{action}",
     "error.E_PROCESS_NOT_RUNNING": "服务进程当前未运行，无法执行该操作。",
     "error.E_MCDR_OFFLINE": "MCDR 当前未运行，请先启动 MCDR。",
+    "error.E_INSTANCE_NOT_RUNNING": "实例“{instance}”尚未启动或控制代理未运行，请先启动该实例后再执行此操作。",
+    "error.E_MCDR_NOT_RUNNING": "无法执行{operation}：实例“{instance}”的 MCDR 尚未运行或尚未就绪，请先启动 MCDR 并等待准备完成后再试。",
+    "error.E_MINECRAFT_NOT_RUNNING": "无法执行{operation}：实例“{instance}”的 Minecraft 服务器尚未运行，请先启动 Minecraft 后再试。",
+    "error.E_MINECRAFT_MUST_STOP": "无法执行{operation}：请先停止 Minecraft 服务器后再试。",
     "error.E_MINECRAFT_BIND_FAILED": "Minecraft 已因端口 {port} 绑定失败而停止：端口已被其他进程占用。请修改实例的 server-port，或关闭占用端口的程序后重试。",
     "error.E_MINECRAFT_OUT_OF_MEMORY": "Minecraft 因 Java 内存不足而停止。请检查内存参数和系统可用内存后重试。",
     "error.E_MINECRAFT_CRASHED": "Minecraft 异常崩溃并已停止：{reason}。崩溃报告：{report}。",
@@ -392,7 +397,8 @@
     "error.E_DELETE_DATA_CONFIRMATION_REQUIRED": "已勾选删除实例全部数据，需要再次确认后才能永久删除。",
     "error.E_DELETE_DATA_UNSAFE": "实例“{instance}”的部分注册路径不在受控实例目录内，出于安全考虑不能自动删除全部数据；请取消勾选“删除全部数据”，改为仅删除实例登记。",
     "error.E_DELETE_BACKUP_FAILED": "删除前备份重要文件失败，已中止删除。请检查磁盘空间和文件权限。",
-    "error.E_INSTANCE_NOT_FOUND": "实例不存在或已被删除：{id}"
+    "error.E_INSTANCE_NOT_FOUND": "实例不存在或已被删除：{id}",
+    "error.E_LOCAL_ADMIN_REQUIRED": "用户与公钥管理仅允许在服务器本机或已验证的 SSH 隧道中操作；远程账号不能查看或修改登录用户与 SSH 公钥。"
   },
   "patterns": []
 }

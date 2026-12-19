@@ -15,7 +15,7 @@
   <a href="https://github.com/NarakoYo/PrimeBackupPorting/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/NarakoYo/PrimeBackupPorting?style=social"></a>
 </p>
 
-> **Current version: `0.9.3-alpha` (Early Access)**
+> **Current version: `0.9.4-alpha` (Early Access)**
 >
 > This is an early test release. Interfaces, pages, and data organization may still change. Back up your worlds and configuration before upgrading or testing.
 
@@ -46,7 +46,7 @@ This project and its combined distributions use `LGPL-3.0-only`, matching upstre
 - The console terminal scrolls internally, follows new output without snapping back when reading or selecting text, and supports copy/select-all/paste context actions plus middle-click copy/paste. The command catalogue and RCON move into a Command Help modal next to the command input, with descriptions, source filtering, and instant search; commands disappear after a plugin is unloaded or disabled.
 - Prime Backup snapshot creation, restore, deletion, diff, tags, database maintenance, trackable integrity validation, and a visual scheduled-backup editor: interval or calendar crontab, jitter, online-player and Carpet fake-player regex exclusions, pre-backup notices, and scheduled-backup retention cleanup; saving keeps a config backup and reloads the PrimeBackup plugin when MCDR is online.
 - Plugin-aware navigation: instance MCDR plugin directories are inspected so Backup, Database, scheduled-backup, and snapshot-sync entries and interfaces disappear automatically when the PrimeBackup plugin is missing, disabled, or deleted; related APIs reject calls as well.
-- Multi-user remote management, external-login master switch, PBKDF2 passwords, session revocation, and OpenSSH public-key management.
+- Multi-user remote management, external-login master switch, PBKDF2 passwords, session revocation, and OpenSSH public-key management; user and public-key management is limited to the server host or a verified SSH tunnel and is unavailable to remote accounts.
 - Login page offers password login and SSH private-key tunnel guidance; private keys stay on the client and are verified by OpenSSH, never uploaded to the web UI.
 - System settings handle control-center-wide options, while per-instance Minecraft, MCDR, port, and runtime settings live in Instance Management.
 - Experimental multi-server control center: the controller starts independently, fixes the initial server as the primary core and shared Python/vendor runtime host, and gives each child instance isolated MCDR/PB data, worlds, ports, whitelist, and permissions. A compact sidebar server card switches and controls the active instance without forcing a page jump; new instances can copy missing runtime components and dependency mods from the primary server, import stopped parallel servers, and use group controls or Fabric `/servers` and `/server <instance-id>` switching. A player running `/server` can only transfer themselves; the target checks bans and whitelist and returns clear in-game feedback. Each instance can configure its own external transfer address under Instance Management → Network & Ports, falling back to the control center public host and that instance port.
@@ -90,7 +90,7 @@ Requirements: Java 25+, Gradle Wrapper, and network access on the first build to
 Outputs:
 
 ```text
-build/libs/primebackup-server-porting-0.9.3-alpha.jar
+build/libs/primebackup-server-porting-0.9.4-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -171,6 +171,7 @@ This repository is public open source. The Settings page provides project reposi
 
 - The management service listens on `127.0.0.1:25580` by default. APIs accept the random per-install token only in the `X-PrimeBackup-Token` header, not in URLs. WebSocket connections require a single-use 30-second ticket obtained from an authenticated POST.
 - Loopback login bypass requires a direct loopback peer, a loopback `Host` header, and no proxy forwarding headers, preventing DNS-rebinding and reverse-proxy mistakes. Non-loopback clients must use an enabled account and password.
+- User, external-login, and SSH public-key APIs enforce a local-owner boundary: signed-in remote accounts do not see the Users & Public Keys entry, and direct requests return `403 E_LOCAL_ADMIN_REQUIRED`.
 - Private keys are never read or uploaded; only validated OpenSSH public keys are stored. SSH private-key login is verified locally by OpenSSH, then tunneled into the loopback management page.
 - The merged public-key file is written to `config/primebackup/auth/authorized_keys` with owner-only permissions and refuses to overwrite symbolic links.
 - Web assets run under a same-origin CSP with inline scripts and objects blocked, framing denied, `nosniff`, `no-referrer`, COOP/CORP, and a minimal permissions policy. The API client is a separate ES module and loads no external CDN assets.

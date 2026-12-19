@@ -3958,10 +3958,11 @@ final class ControlCenter implements AutoCloseable {
 		try {
 			response = http.send(builder.build(), HttpResponse.BodyHandlers.ofByteArray());
 		} catch (IOException e) {
-			sendJson(exchange, 502, Map.of(
-					"error", "instance_unavailable",
-					"message", "实例 " + record.name + " 的控制代理未运行，请先启动该实例"
-			));
+			ErrorCatalog.Problem problem = ErrorCatalog.problem(
+					ErrorCatalog.E_INSTANCE_NOT_RUNNING,
+					ErrorCatalog.params("instance", record.name)
+			);
+			sendJson(exchange, 409, ErrorCatalog.payload(problem, problem.code()));
 			return;
 		}
 		byte[] body = response.body();

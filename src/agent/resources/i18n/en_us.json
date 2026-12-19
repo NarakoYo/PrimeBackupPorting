@@ -3,7 +3,7 @@
   "locale": "en_us",
   "name": "English (Preview)",
   "htmlLang": "en",
-  "packVersion": "4",
+  "packVersion": "5",
   "fallback": "zh_cn",
   "text": {
     "已删除": "Deleted",
@@ -338,7 +338,7 @@
     "settings.badge.global": "Control Center global",
     "settings.scope.localization": "The interface language is saved to the Control Center configuration and applies to browsers signed in to this Control Center. External JSON language packs are supported.",
     "settings.scope.appearance": "Theme, card material, background image, blur, and motion preferences stay in this browser and are not written to any server instance.",
-    "settings.scope.accounts": "Users, sessions, and SSH public keys are managed globally by the Control Center and apply to every instance.",
+    "settings.scope.accounts": "Users, external login, and SSH public keys are managed by the Control Center and can only be viewed or changed by the local server owner or through a verified SSH tunnel.",
     "settings.scope.velocity": "Velocity is managed independently by the Control Center as the shared entry for all enabled instances. Shutting down the Control Center also stops the proxy safely.",
     "settings.scope.updates": "Update checks run once through the Control Center and never overwrite mods or worlds in other instances with the primary server version.",
     "settings.scope.service": "Restarting the Control Center reloads the web backend while keeping Minecraft and MCDR running. Shutting down first stops every instance, Velocity, and the web service safely.",
@@ -368,6 +368,7 @@
     "topbar.search": "Search",
     "topbar.guide": "Guide",
     "topbar.shutdown": "Shutdown Control Center",
+    "topbar.logout": "Sign Out",
     "settings.nav.general": "General",
     "settings.nav.controlCenter": "Control Center",
     "settings.nav.security": "Security & access",
@@ -382,7 +383,7 @@
     "settings.tab.velocity": "Velocity Proxy",
     "settings.tab.velocityHint": "Shared entry and backend forwarding",
     "settings.tab.accounts": "Users & Public Keys",
-    "settings.tab.accountsHint": "Login, sessions, and SSH keys",
+    "settings.tab.accountsHint": "Local owner only",
     "instance.overview.title": "Instances",
     "instance.overview.description": "Create, migrate, and monitor every server instance. Open an instance to manage startup policy, ports, Minecraft, and MCDR on its own page.",
     "instance.overview.create": "New instance",
@@ -655,6 +656,10 @@
     "error.E_SERVICE_ACTION_INVALID": "Unsupported service action: {action}",
     "error.E_PROCESS_NOT_RUNNING": "The service process is not running, so this action cannot be performed.",
     "error.E_MCDR_OFFLINE": "MCDR is not running. Start MCDR first.",
+    "error.E_INSTANCE_NOT_RUNNING": "Instance \"{instance}\" is not running or its control agent is offline. Start the instance before performing this action.",
+    "error.E_MCDR_NOT_RUNNING": "Cannot perform {operation}: MCDR for instance \"{instance}\" is not running or not ready. Start MCDR and wait for it to become ready, then try again.",
+    "error.E_MINECRAFT_NOT_RUNNING": "Cannot perform {operation}: the Minecraft server for instance \"{instance}\" is not running. Start Minecraft first, then try again.",
+    "error.E_MINECRAFT_MUST_STOP": "Cannot perform {operation}: stop the Minecraft server first.",
     "error.E_MINECRAFT_BIND_FAILED": "Minecraft stopped because binding port {port} failed: the port is already in use. Change server-port for this instance or stop the conflicting program and try again.",
     "error.E_MINECRAFT_OUT_OF_MEMORY": "Minecraft stopped because Java ran out of memory. Check the memory settings and available system memory, then try again.",
     "error.E_MINECRAFT_CRASHED": "Minecraft crashed and stopped: {reason}. Crash report: {report}.",
@@ -671,7 +676,8 @@
     "error.E_DELETE_DATA_CONFIRMATION_REQUIRED": "Delete-all-data is selected and requires an additional confirmation before permanent deletion.",
     "error.E_DELETE_DATA_UNSAFE": "Some registered paths for instance \"{instance}\" are outside its managed instance directory. For safety, all data cannot be removed automatically; uncheck \"Delete all data\" and remove only the instance registration.",
     "error.E_DELETE_BACKUP_FAILED": "Backing up important files before deletion failed, so deletion was cancelled. Check disk space and file permissions.",
-    "error.E_INSTANCE_NOT_FOUND": "The instance does not exist or has already been deleted: {id}"
+    "error.E_INSTANCE_NOT_FOUND": "The instance does not exist or has already been deleted: {id}",
+    "error.E_LOCAL_ADMIN_REQUIRED": "User and public-key management is only available on the server host or through a verified SSH tunnel. Remote accounts cannot view or modify login users or SSH public keys."
   },
   "patterns": [
     {

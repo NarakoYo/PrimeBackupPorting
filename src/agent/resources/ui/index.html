@@ -181,6 +181,9 @@
 					<button class="button secondary" id="open-guide">
 						<i data-lucide="book-open"></i><span data-i18n="topbar.guide">使用说明</span>
 					</button>
+					<button class="button secondary topbar-logout-button hidden" id="topbar-logout" type="button">
+						<i data-lucide="log-out"></i><span data-i18n="topbar.logout">退出登录</span>
+					</button>
 					<button class="button danger manager-shutdown-button" id="shutdown-manager" type="button" title="安全停止 Minecraft 与 MCDR 后关闭管理后台">
 						<i data-lucide="power-off"></i><span data-i18n="topbar.shutdown">关闭控制中心</span>
 					</button>
@@ -2102,9 +2105,9 @@
 								<span><strong data-i18n="settings.tab.velocity">Velocity 代理</strong><small data-i18n="settings.tab.velocityHint">统一入口与后端转发</small></span>
 							</button>
 						</section>
-						<section class="settings-nav-section">
+						<section class="settings-nav-section" data-local-owner-only hidden>
 							<span class="settings-nav-section-title" data-i18n="settings.nav.security">安全与访问</span>
-							<button class="settings-nav-item" data-settings-tab="accounts" type="button">
+							<button class="settings-nav-item" data-settings-tab="accounts" data-local-owner-only type="button" hidden>
 								<i data-lucide="shield-check"></i>
 								<span><strong data-i18n="settings.tab.accounts">用户与公钥</strong><small data-i18n="settings.tab.accountsHint">登录、会话与 SSH 公钥</small></span>
 							</button>
@@ -2368,7 +2371,7 @@
 							</section>
 						</section>
 
-						<section class="settings-section" data-settings-section="accounts">
+						<section class="settings-section" data-settings-section="accounts" data-local-owner-only hidden>
 							<div class="settings-section-head">
 								<div>
 									<p class="eyebrow">Accounts</p>
@@ -2547,6 +2550,15 @@
 			<i data-lucide="power-off" id="manager-shutdown-icon"></i>
 			<h2 id="manager-shutdown-title">正在关闭管理服务</h2>
 			<p id="manager-shutdown-text">正在安全停止 Minecraft 与 MCDR，请稍候...</p>
+			<div class="manager-transition" id="manager-transition" aria-hidden="true">
+				<div class="manager-transition-steps">
+					<span data-transition-step="0">停止服务</span>
+					<span data-transition-step="1">切换版本</span>
+					<span data-transition-step="2">启动服务</span>
+					<span data-transition-step="3">刷新页面</span>
+				</div>
+				<div class="manager-transition-track"><span id="manager-transition-bar"></span></div>
+			</div>
 			<button class="button secondary hidden" id="manager-shutdown-action" type="button">重新加载页面</button>
 		</div>
 	</div>
