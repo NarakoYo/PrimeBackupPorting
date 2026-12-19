@@ -76,4 +76,38 @@ class UpdateCheckerTest {
 				checksum.get("name").getAsString()
 		);
 	}
+
+	@Test
+	void parsesPublicReleaseAtomFeedAndConvertsHtmlNotesToText() {
+		String xml = """
+				<?xml version="1.0" encoding="UTF-8"?>
+				<feed xmlns="http://www.w3.org/2005/Atom">
+				  <entry>
+				    <title>0.9.0-alpha · ALPHA 测试版</title>
+				    <link rel="alternate" type="text/html"
+				      href="https://github.com/NarakoYo/PrimeBackupPorting/releases/tag/v0.9.0-alpha"/>
+				    <updated>2026-12-16T12:00:00Z</updated>
+				    <content type="html">&lt;p&gt;旧版本&lt;/p&gt;</content>
+				  </entry>
+				  <entry>
+				    <title>0.9.1-alpha · ALPHA 测试版</title>
+				    <link rel="alternate" type="text/html"
+				      href="https://github.com/NarakoYo/PrimeBackupPorting/releases/tag/v0.9.1-alpha"/>
+				    <updated>2026-12-19T12:00:00Z</updated>
+				    <content type="html">&lt;p&gt;修复更新检查&lt;/p&gt;&lt;p&gt;Anonymous &amp;amp; token fallback&lt;/p&gt;</content>
+				  </entry>
+				</feed>
+				""";
+		UpdateChecker.AtomRelease atom = UpdateChecker.parseAtomRelease(xml);
+		assertEquals("v0.9.1-alpha", atom.tag());
+		assertEquals("0.9.1-alpha", atom.version());
+		assertTrue(atom.prerelease());
+		assertEquals(
+				"https://github.com/NarakoYo/PrimeBackupPorting/releases/tag/v0.9.1-alpha",
+				atom.htmlUrl()
+		);
+		String notes = UpdateChecker.htmlToText(atom.content());
+		assertTrue(notes.contains("修复更新检查"));
+		assertTrue(notes.contains("Anonymous & token fallback"));
+	}
 }

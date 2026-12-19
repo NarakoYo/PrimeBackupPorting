@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -40,6 +41,7 @@ final class UpdateInstaller {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 	private static final Pattern SHA256_PATTERN = Pattern.compile("(?i)\\b([0-9a-f]{64})\\b");
 	private static final Pattern SAFE_ASSET_NAME = Pattern.compile("[A-Za-z0-9._-]+\\.jar");
+	private static final Duration MOD_REPLACE_RETRY = Duration.ofSeconds(3);
 	private static final HttpClient HTTP = HttpClient.newBuilder()
 			.connectTimeout(Duration.ofSeconds(10))
 			.followRedirects(HttpClient.Redirect.NORMAL)
@@ -62,10 +64,53 @@ final class UpdateInstaller {
 	}
 
 	synchronized void markAppliedIfCurrent() {
-		pending();
+		Map<String, Object> value = readPendingRaw();
+		if (value.isEmpty()) {
+			return;
+		}
+		String version = string(value.get("version"));
+		if (!version.isBlank() && version.equals(ManagerMain.VERSION)) {
+			if (needsDeferredReplacement(value)) {
+				value = finishDeferredReplacementLocked(5);
+				if (needsDeferredReplacement(value)) {
+					return;
+				}
+			}
+			deletePendingFileQuietly();
+			String nextAgentPath = string(value.get("agentNextPath"));
+			if (!nextAgentPath.isBlank()) {
+				try {
+					Files.deleteIfExists(Path.of(nextAgentPath));
+				} catch (IOException ignored) {
+				}
+			}
+		}
 	}
 
 	synchronized Map<String, Object> pending() {
+		Map<String, Object> value = readPendingRaw();
+		if (value.isEmpty()) {
+			return Map.of();
+		}
+		String version = string(value.get("version"));
+		if (!version.isBlank() && version.equals(ManagerMain.VERSION)) {
+			if (needsDeferredReplacement(value)) {
+				return value;
+			}
+			deletePendingFileQuietly();
+			String nextAgentPath = string(value.get("agentNextPath"));
+			if (!nextAgentPath.isBlank()) {
+				try {
+					Files.deleteIfExists(Path.of(nextAgentPath));
+				} catch (IOException ignored) {
+				}
+			}
+			return Map.of();
+		}
+		return value;
+	}
+
+	private Map<String, Object> readPendingRaw() {
 		if (!Files.isRegularFile(pendingFile)) {
 			return Map.of();
 		}
@@ -77,22 +122,105 @@ final class UpdateInstaller {
 			if (value == null) {
 				return Map.of();
 			}
-			String version = string(value.get("version"));
-			if (!version.isBlank() && version.equals(ManagerMain.VERSION)) {
-				Files.deleteIfExists(pendingFile);
-				String nextAgentPath = string(value.get("agentNextPath"));
-				if (!nextAgentPath.isBlank()) {
-					try {
-						Files.deleteIfExists(Path.of(nextAgentPath));
-					} catch (IOException ignored) {
-					}
-				}
-				return Map.of();
-			}
 			return value;
 		} catch (Exception e) {
 			return Map.of();
 		}
+	}
+
+	private void deletePendingFileQuietly() {
+		try {
+			Files.deleteIfExists(pendingFile);
+		} catch (IOException ignored) {
+		}
+	}
+
+	synchronized boolean hasDeferredReplacement() {
+		return needsDeferredReplacement(readPendingRaw());
+	}
+
+	synchronized Map<String, Object> finishDeferredReplacement(long timeoutSeconds) {
+		Map<String, Object> pending = readPendingRaw();
+		if (pending.isEmpty() || !needsDeferredReplacement(pending)) {
+			return pending;
+		}
+		long seconds = Math.max(1L, timeoutSeconds);
+		return finishDeferredReplacementLocked(seconds);
+	}
+
+	private Map<String, Object> finishDeferredReplacementLocked(long timeoutSeconds) {
+		Map<String, Object> pending = readPendingRaw();
+		if (pending.isEmpty() || !needsDeferredReplacement(pending)) {
+			return pending;
+		}
+		Path jar = Path.of(string(pending.get("jarPath")));
+		Path targetMod = Path.of(string(pending.get("targetModPath")));
+		Path modsDirectory = targetMod.getParent() == null
+				? config.serverDirectory().resolve("mods")
+				: targetMod.getParent();
+		Path backupDirectory = string(pending.get("backupDirectory")).isBlank()
+				? updatesDirectory.resolve("mod-backups")
+				: Path.of(string(pending.get("backupDirectory")));
+		if (!Files.isRegularFile(jar) || targetMod.getFileName() == null) {
+			Map<String, Object> failed = new LinkedHashMap<>(pending);
+			failed.put("message", "待切换的更新包不存在，请重新下载更新");
+			writePendingQuietly(failed);
+			return failed;
+		}
+		try {
+			Files.createDirectories(modsDirectory);
+			Files.createDirectories(backupDirectory);
+			List<Path> existingMods = findPrimeBackupMods(modsDirectory);
+			boolean installed = installModJarWithRetry(
+					jar,
+					modsDirectory,
+					targetMod,
+					existingMods,
+					backupDirectory,
+					Duration.ofSeconds(Math.max(1L, timeoutSeconds))
+			);
+			Map<String, Object> updated = new LinkedHashMap<>(pending);
+			if (installed) {
+				updated.put("status", "staged");
+				updated.put("modReplaced", true);
+				updated.put("deferredModReplacement", false);
+				updated.put("modPath", targetMod.toString());
+				updated.put("message", "旧模组文件已释放并完成替换，等待 Manager 重启后加载新版本");
+			} else {
+				updated.put("modReplaced", false);
+				updated.put("deferredModReplacement", true);
+				updated.put("status", "awaiting_file_release");
+				updated.put(
+						"message",
+						"旧模组文件仍被其他进程占用；新版本已保留在更新目录，释放占用后会自动完成替换"
+				);
+			}
+			writePendingQuietly(updated);
+			return updated;
+		} catch (Exception e) {
+			Map<String, Object> failed = new LinkedHashMap<>(pending);
+			failed.put("status", "awaiting_file_release");
+			failed.put("deferredModReplacement", true);
+			failed.put("message", "等待旧模组文件释放失败：" + shortMessage(e));
+			writePendingQuietly(failed);
+			return failed;
+		}
+	}
+
+	private static boolean needsDeferredReplacement(Map<String, Object> pending) {
+		if (pending == null || pending.isEmpty()) return false;
+		String targetModPath = string(pending.get("targetModPath"));
+		String jarPath = string(pending.get("jarPath"));
+		if (targetModPath.isBlank() || jarPath.isBlank()) return false;
+		if (Boolean.TRUE.equals(pending.get("modReplaced"))) return false;
+		return Boolean.TRUE.equals(pending.get("deferredModReplacement"));
+	}
+
+	private static String shortMessage(Throwable error) {
+		Throwable current = error;
+		while (current.getCause() != null) current = current.getCause();
+		String message = current.getMessage();
+		return message == null || message.isBlank() ? current.getClass().getSimpleName() : message;
 	}
 
 	synchronized Map<String, Object> download(Map<String, Object> release)
@@ -183,99 +311,254 @@ final class UpdateInstaller {
 		Files.createDirectories(backupDirectory);
 
 		List<String> previousMods = new ArrayList<>();
+		List<String> backupWarnings = new ArrayList<>();
 		String assetName = string(pending.get("assetName"));
 		Path targetMod = modsDirectory.resolve(assetName);
-		List<Path> existingMods;
+		List<Path> existingMods = findPrimeBackupMods(modsDirectory);
+		for (Path file : existingMods) {
+			Path backup = backupDirectory.resolve(file.getFileName());
+			try {
+				Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING);
+			} catch (IOException e) {
+				backupWarnings.add(file.getFileName() + "：" + shortMessage(e));
+			}
+			previousMods.add(file.toString());
+		}
+		boolean modReplaced = installModJarWithRetry(
+				jar,
+				modsDirectory,
+				targetMod,
+				existingMods,
+				backupDirectory,
+				MOD_REPLACE_RETRY
+		);
+
+		Path managerHome = config.path().getParent();
+		Path nextAgent = prepareNextAgent(managerHome, agentJar, stamp);
+
+		Map<String, Object> staged = new LinkedHashMap<>(pending);
+		staged.put("status", "staged");
+		staged.put("targetModPath", targetMod.toString());
+		if (modReplaced) {
+			staged.put("modPath", targetMod.toString());
+		}
+		staged.put("modReplaced", modReplaced);
+		staged.put("deferredModReplacement", !modReplaced);
+		staged.put("agentNextPath", nextAgent.toString());
+		staged.put("modsDirectory", modsDirectory.toString());
+		staged.put("previousMods", previousMods);
+		staged.put("backupDirectory", backupDirectory.toString());
+		if (!backupWarnings.isEmpty()) {
+			staged.put("backupWarnings", backupWarnings);
+		}
+		staged.put("stagedAt", Instant.now().toString());
+		staged.put(
+				"message",
+				modReplaced
+						? "更新已暂存，等待 Manager 自动重启并加载新版本"
+						: "更新包已暂存；旧模组文件仍被占用，将在管理服务退出后自动完成替换"
+		);
+		writePending(staged);
+		return staged;
+	}
+
+	private static List<Path> findPrimeBackupMods(Path modsDirectory) throws IOException {
+		if (!Files.isDirectory(modsDirectory)) return List.of();
 		try (var stream = Files.list(modsDirectory)) {
-			existingMods = stream.filter(Files::isRegularFile)
+			return stream.filter(Files::isRegularFile)
 					.filter(file -> {
 						String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
 						return name.startsWith("primebackup-server-porting") && name.endsWith(".jar");
 					})
 					.toList();
 		}
-		for (Path file : existingMods) {
-			Path backup = backupDirectory.resolve(file.getFileName());
-			Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING);
-			previousMods.add(file.toString());
-			if (!file.toAbsolutePath().normalize().equals(targetMod.toAbsolutePath().normalize())) {
-				Files.delete(file);
+	}
+
+	private static Path prepareNextAgent(Path managerHome, Path agentJar, String stamp) throws IOException {
+		Files.createDirectories(managerHome);
+		Path preferred = managerHome.resolve("primebackup-agent.next.jar");
+		try {
+			copyReplacingWithRetry(agentJar, preferred, MOD_REPLACE_RETRY);
+			return preferred;
+		} catch (IOException ignored) {
+			Path alternate = managerHome.resolve("primebackup-agent.next-" + stamp + ".jar");
+			copyReplacingWithRetry(agentJar, alternate, MOD_REPLACE_RETRY);
+			return alternate;
+		}
+	}
+
+	private static void copyReplacingWithRetry(Path source, Path target, Duration timeout) throws IOException {
+		IOException last = null;
+		long deadline = System.nanoTime() + timeout.toNanos();
+		while (System.nanoTime() < deadline) {
+			try {
+				Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+				return;
+			} catch (IOException e) {
+				last = e;
+				try {
+					TimeUnit.MILLISECONDS.sleep(200L);
+				} catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt();
+					throw new IOException("等待文件释放时被中断", interrupted);
+				}
 			}
 		}
-		Files.copy(jar, targetMod, StandardCopyOption.REPLACE_EXISTING);
+		throw last == null ? new IOException("复制文件失败：" + target.getFileName()) : last;
+	}
 
-		Path managerHome = config.path().getParent();
-		Path nextAgent = managerHome.resolve("primebackup-agent.next.jar");
-		Files.copy(agentJar, nextAgent, StandardCopyOption.REPLACE_EXISTING);
+	private static boolean installModJarWithRetry(
+			Path jar,
+			Path modsDirectory,
+			Path targetMod,
+			List<Path> existingMods,
+			Path backupDirectory,
+			Duration timeout
+	) throws IOException {
+		long deadline = System.nanoTime() + timeout.toNanos();
+		while (true) {
+			try {
+				installModJarOnce(jar, modsDirectory, targetMod, existingMods, backupDirectory);
+				return true;
+			} catch (IOException e) {
+				if (System.nanoTime() >= deadline) {
+					return false;
+				}
+				try {
+					TimeUnit.MILLISECONDS.sleep(250L);
+				} catch (InterruptedException interrupted) {
+					Thread.currentThread().interrupt();
+					throw new IOException("等待旧模组文件释放时被中断", interrupted);
+				}
+			}
+		}
+	}
 
-		Map<String, Object> staged = new LinkedHashMap<>(pending);
-		staged.put("status", "staged");
-		staged.put("modPath", targetMod.toString());
-		staged.put("agentNextPath", nextAgent.toString());
-		staged.put("modsDirectory", modsDirectory.toString());
-		staged.put("previousMods", previousMods);
-		staged.put("backupDirectory", backupDirectory.toString());
-		staged.put("stagedAt", Instant.now().toString());
-		staged.put("message", "更新已暂存，等待 Manager 自动重启并加载新版本");
-		writePending(staged);
-		return staged;
+	private static void installModJarOnce(
+			Path jar,
+			Path modsDirectory,
+			Path targetMod,
+			List<Path> existingMods,
+			Path backupDirectory
+	) throws IOException {
+		Path temporary = modsDirectory.resolve(
+				".primebackup-update-" + ProcessHandle.current().pid() + "-" + System.nanoTime() + ".tmp"
+		);
+		Files.copy(jar, temporary, StandardCopyOption.REPLACE_EXISTING);
+		List<Path> removed = new ArrayList<>();
+		try {
+			Path normalizedTarget = targetMod.toAbsolutePath().normalize();
+			for (Path file : existingMods) {
+				if (!file.toAbsolutePath().normalize().equals(normalizedTarget)) {
+					Files.deleteIfExists(file);
+					removed.add(file);
+				}
+			}
+			if (Files.exists(targetMod)) {
+				Files.delete(targetMod);
+				removed.add(targetMod);
+			}
+			moveReplacing(temporary, targetMod);
+		} catch (IOException e) {
+			Files.deleteIfExists(temporary);
+			for (Path file : removed) {
+				Path backup = backupDirectory.resolve(file.getFileName());
+				if (Files.isRegularFile(backup)) {
+					try {
+						Files.copy(backup, file, StandardCopyOption.REPLACE_EXISTING);
+					} catch (IOException restoreError) {
+						e.addSuppressed(restoreError);
+					}
+				}
+			}
+			throw e;
+		}
+	}
+
+	private void writePendingQuietly(Map<String, Object> pending) {
+		try {
+			writePending(pending);
+		} catch (IOException ignored) {
+		}
 	}
 
 	private void downloadBinary(Map<String, Object> release, Path destination)
 			throws IOException, InterruptedException {
 		String token = githubToken();
-		String url = !token.isBlank() && !string(release.get("assetApiUrl")).isBlank()
-				? string(release.get("assetApiUrl"))
-				: string(release.get("assetUrl"));
-		if (url.isBlank()) {
+		String apiUrl = string(release.get("assetApiUrl"));
+		String publicUrl = string(release.get("assetUrl"));
+		String primaryUrl;
+		boolean apiRequest;
+		if (!token.isBlank() && !apiUrl.isBlank()) {
+			primaryUrl = apiUrl;
+			apiRequest = true;
+		} else {
+			primaryUrl = !publicUrl.isBlank() ? publicUrl : apiUrl;
+			apiRequest = false;
+		}
+		if (primaryUrl.isBlank()) {
 			throw new IOException("GitHub Release 缺少更新包下载地址");
 		}
+		HttpResponse<Path> response = sendDownload(
+				primaryUrl,
+				apiRequest ? token : "",
+				apiRequest,
+				destination
+		);
+		if (response.statusCode() == 200) {
+			return;
+		}
+		Files.deleteIfExists(destination);
+		int status = response.statusCode();
+		if (!token.isBlank() && apiRequest && isCredentialFailure(status)) {
+			String fallbackUrl = !publicUrl.isBlank() ? publicUrl : apiUrl;
+			if (!fallbackUrl.isBlank()) {
+				response = sendDownload(fallbackUrl, "", false, destination);
+				if (response.statusCode() == 200) {
+					return;
+				}
+				Files.deleteIfExists(destination);
+				status = response.statusCode();
+			}
+		}
+		throw new IOException("下载更新包失败：HTTP " + status);
+	}
+
+	private static HttpResponse<Path> sendDownload(
+			String url,
+			String token,
+			boolean apiRequest,
+			Path destination
+	) throws IOException, InterruptedException {
 		HttpRequest.Builder request = HttpRequest.newBuilder()
 				.uri(URI.create(url))
 				.timeout(Duration.ofMinutes(5))
 				.header("User-Agent", "PrimeBackupPorting/" + ManagerMain.VERSION)
-				.header("Accept", !token.isBlank() ? "application/octet-stream" : "application/java-archive")
+				.header("Accept", apiRequest ? "application/octet-stream" : "application/java-archive")
 				.GET();
-		if (!token.isBlank()) {
+		if (apiRequest && !token.isBlank()) {
 			request.header("Authorization", "Bearer " + token);
 		}
-		HttpResponse<Path> response = HTTP.send(
-				request.build(),
-				HttpResponse.BodyHandlers.ofFile(destination)
-		);
-		if (response.statusCode() != 200) {
-			Files.deleteIfExists(destination);
-			throw new IOException("下载更新包失败：HTTP " + response.statusCode());
-		}
+		return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofFile(destination));
+	}
+
+	private static boolean isCredentialFailure(int status) {
+		return status == 401 || status == 403 || status == 404 || status == 429;
 	}
 
 	private String expectedChecksum(Map<String, Object> release)
 			throws IOException, InterruptedException {
 		String checksum = "";
 		String token = githubToken();
-		String checksumUrl = !token.isBlank() && !string(release.get("checksumApiUrl")).isBlank()
-				? string(release.get("checksumApiUrl"))
-				: string(release.get("checksumUrl"));
-		if (!checksumUrl.isBlank()) {
-			HttpRequest.Builder request = HttpRequest.newBuilder()
-					.uri(URI.create(checksumUrl))
-					.timeout(Duration.ofSeconds(20))
-					.header("User-Agent", "PrimeBackupPorting/" + ManagerMain.VERSION)
-					.header("Accept", !token.isBlank() ? "application/octet-stream" : "text/plain")
-					.GET();
-			if (!token.isBlank()) {
-				request.header("Authorization", "Bearer " + token);
+		String apiUrl = string(release.get("checksumApiUrl"));
+		String publicUrl = string(release.get("checksumUrl"));
+		if (!token.isBlank() && !apiUrl.isBlank()) {
+			checksum = fetchChecksum(apiUrl, token, true);
+			if (checksum.isBlank()) {
+				checksum = fetchChecksum(!publicUrl.isBlank() ? publicUrl : apiUrl, "", false);
 			}
-			HttpResponse<String> response = HTTP.send(
-					request.build(),
-					HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
-			);
-			if (response.statusCode() == 200) {
-				Matcher matcher = SHA256_PATTERN.matcher(response.body());
-				if (matcher.find()) {
-					checksum = matcher.group(1);
-				}
-			}
+		} else {
+			checksum = fetchChecksum(!publicUrl.isBlank() ? publicUrl : apiUrl, "", false);
 		}
 		if (checksum.isBlank()) {
 			String digest = string(release.get("assetDigest"));
@@ -284,6 +567,27 @@ final class UpdateInstaller {
 			}
 		}
 		return checksum.trim().toLowerCase(Locale.ROOT);
+	}
+
+	private static String fetchChecksum(String url, String token, boolean apiRequest)
+			throws IOException, InterruptedException {
+		if (url == null || url.isBlank()) return "";
+		HttpRequest.Builder request = HttpRequest.newBuilder()
+				.uri(URI.create(url))
+				.timeout(Duration.ofSeconds(20))
+				.header("User-Agent", "PrimeBackupPorting/" + ManagerMain.VERSION)
+				.header("Accept", apiRequest ? "application/octet-stream" : "text/plain")
+				.GET();
+		if (apiRequest && !token.isBlank()) {
+			request.header("Authorization", "Bearer " + token);
+		}
+		HttpResponse<String> response = HTTP.send(
+				request.build(),
+				HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+		);
+		if (response.statusCode() != 200) return "";
+		Matcher matcher = SHA256_PATTERN.matcher(response.body());
+		return matcher.find() ? matcher.group(1) : "";
 	}
 
 	private Path extractAgent(Path releaseJar, String version) throws IOException {

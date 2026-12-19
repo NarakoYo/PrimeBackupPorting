@@ -216,9 +216,7 @@ final class RuntimeManager {
 			return current;
 		}
 		if (!PortRegistry.canBind(requested, "0.0.0.0")) {
-			throw new IllegalStateException(
-					"Minecraft 端口 " + requested + " 已被其他进程占用，请先关闭占用端口的程序或选择其他端口"
-			);
+			throw ErrorCatalog.minecraftPortInUse(requested);
 		}
 		Path properties = config.serverDirectory().resolve("server.properties");
 		backupFile(properties);
@@ -245,23 +243,14 @@ final class RuntimeManager {
 	void assertMinecraftPortAvailable() throws IOException {
 		int port = minecraftServerPort();
 		if (!PortRegistry.canBind(port, "0.0.0.0")) {
-			throw new IOException(
-					"Minecraft server port " + port + " is already in use. "
-							+ "Open Settings while the server is offline and edit port " + port
-							+ ", or edit " + config.serverDirectory().resolve("server.properties")
-							+ " property 'server-port'. No files were modified automatically."
-			);
+			throw ErrorCatalog.minecraftPortInUse(port);
 		}
 	}
 
 	void assertBridgePortAvailable() throws IOException {
 		int port = config.bridgePort();
 		if (!PortRegistry.canBind(port, "127.0.0.1")) {
-			throw new IOException(
-					"MCDR Bridge port " + port + " is already in use. "
-							+ "Edit " + config.path() + " property 'bridgePort' while the server is offline, "
-							+ "or stop the conflicting process. Configured ports were not changed automatically."
-			);
+			throw ErrorCatalog.bridgePortInUse(port);
 		}
 	}
 
@@ -514,7 +503,7 @@ final class RuntimeManager {
 			return;
 		}
 		if (config.serverJar() == null || !Files.isRegularFile(config.serverJar())) {
-			throw new IOException("Fabric server launcher JAR is not configured");
+			throw ErrorCatalog.serverJarNotConfigured();
 		}
 		List<String> command = new ArrayList<>(defaultStartCommand());
 		StartupScriptDiscovery.Result discovery =
@@ -1359,11 +1348,7 @@ final class RuntimeManager {
 		if (Files.isRegularFile(target)) {
 			return;
 		}
-		String yaml = """
-				default_level: user
-				players: {}
-				""";
-		Files.writeString(target, yaml, StandardCharsets.UTF_8);
+		McdrPermissions.write(target, "user", Map.of(), ".primebackup.tmp");
 	}
 
 	private void writePrimeBackupConfig() throws IOException {
@@ -1388,7 +1373,7 @@ final class RuntimeManager {
 		);
 	}
 
-	private int minecraftServerPort() {
+	int minecraftServerPort() {
 		Path properties = config.serverDirectory().resolve("server.properties");
 		if (Files.isRegularFile(properties)) {
 			try {
@@ -1559,6 +1544,8 @@ final class RuntimeManager {
 	private void writeStartScripts() throws IOException {
 		Path home = config.path().getParent();
 		Path serverRoot = config.serverDirectory();
+		String serverRootPs = serverRoot.toAbsolutePath().normalize().toString().replace("'", "''");
+		String serverRootSh = serverRoot.toAbsolutePath().normalize().toString().replace("'", "'\"'\"'");
 		String url = config.publicUrl();
 		String ps = """
 				$ErrorActionPreference = 'Stop'
@@ -1606,7 +1593,7 @@ final class RuntimeManager {
 				$configArg = '"' + $config + '"'
 				$process = Start-Process -FilePath $java -ArgumentList @(
 				    '-Xms64M', '-Xmx384M', '-jar', $agentArg, '--config', $configArg
-				) -WorkingDirectory $baseDir -WindowStyle Hidden -PassThru `
+				) -WorkingDirectory '%s' -WindowStyle Hidden -PassThru `
 				    -RedirectStandardOutput (Join-Path $logs 'manager.out.log') `
 				    -RedirectStandardError (Join-Path $logs 'manager.err.log')
 				Set-Content -LiteralPath (Join-Path $baseDir 'manager.pid') -Value $process.Id -Encoding ascii
@@ -1615,7 +1602,7 @@ final class RuntimeManager {
 				    $detail = Get-Content -LiteralPath (Join-Path $logs 'manager.err.log') -Tail 40 -ErrorAction SilentlyContinue
 				    throw "Manager exited during startup.`n$($detail -join "`n")"
 				}
-				""";
+				""".formatted(serverRootPs);
 		Files.writeString(home.resolve("start-primebackup.ps1"), ps, StandardCharsets.UTF_8);
 		String sh = """
 				#!/usr/bin/env sh
@@ -1649,9 +1636,9 @@ final class RuntimeManager {
 				    echo "Java 25 or newer was not found. Set JAVA_HOME or add java to PATH." >&2
 				    exit 1
 				fi
-				cd "$home"
+				cd '%s'
 				exec "$java_path" -Xms64M -Xmx384M -jar "$agent" --config "$config"
-				""";
+				""".formatted(serverRootSh);
 		Path startSh = home.resolve("start-primebackup.sh");
 		Files.writeString(startSh, sh, StandardCharsets.UTF_8);
 		try {

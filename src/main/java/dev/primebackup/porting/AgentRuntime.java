@@ -127,10 +127,16 @@ final class AgentRuntime {
 		return get("/api/v1/instances");
 	}
 
-	static CompletableFuture<HttpResponse<String>> switchServer(String player, String targetId) {
+	static CompletableFuture<HttpResponse<String>> switchServer(
+			String player,
+			String playerUuid,
+			String targetId
+	) {
 		return post(
 				"/api/v1/instances/switch",
-				"{\"id\":" + quote(targetId) + ",\"player\":" + quote(player) + "}",
+				"{\"id\":" + quote(targetId)
+						+ ",\"player\":" + quote(player)
+						+ ",\"uuid\":" + quote(playerUuid) + "}",
 				Duration.ofSeconds(130)
 		);
 	}

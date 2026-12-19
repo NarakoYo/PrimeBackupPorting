@@ -40,6 +40,10 @@ class LocalizationManagerTest {
 		@SuppressWarnings("unchecked")
 		Map<String, String> text = (Map<String, String>) en.get("text");
 		assertEquals("Overview", text.get("概览"));
+		@SuppressWarnings("unchecked")
+		Map<String, String> messages = (Map<String, String>) en.get("messages");
+		assertEquals("Overview", messages.get("nav.overview"));
+		assertEquals("4", en.get("packVersion"));
 		assertEquals("zh_cn", en.get("fallbackLocale"));
 	}
 
@@ -74,6 +78,9 @@ class LocalizationManagerTest {
 		assertEquals("New Text", text.get("新文本"));
 		assertEquals("Messages", text.get("消息"));
 		assertEquals("en_us", bundle.get("fallbackLocale"));
+		@SuppressWarnings("unchecked")
+		List<String> warnings = (List<String>) bundle.get("warnings");
+		assertTrue(warnings.stream().anyMatch(item -> item.contains("messages")));
 
 		String broken = "{\"schemaVersion\":2,\"locale\":\"yy_bad\",\"text\":{}}";
 		IllegalArgumentException error = assertThrows(

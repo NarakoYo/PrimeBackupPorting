@@ -15,6 +15,7 @@
 	const STORAGE_KEYS = Object.freeze({
 		mode: "primebackup.theme",
 		holidayScheme: "primebackup.holidayScheme",
+		holidayDismissed: "primebackup.holidayDismissed",
 		reduceMotion: "primebackup.reduceMotion",
 	});
 
@@ -37,6 +38,12 @@
 		const month = date.getMonth() + 1;
 		const day = date.getDate();
 		return (month === 12 && day >= 18) || (month === 1 && day === 1);
+	}
+
+	function seasonKey(value) {
+		const date = validDate(value);
+		const year = date.getMonth() === 0 ? date.getFullYear() - 1 : date.getFullYear();
+		return String(year);
 	}
 
 	function nextHolidayTransition(value) {
@@ -64,11 +71,13 @@
 	function readPreferences(view) {
 		let mode = "system";
 		let holidayScheme = null;
+		let holidayDismissed = "";
 		let reduceMotion = false;
 		try {
 			const storage = view?.localStorage;
 			mode = normalizeMode(storage?.getItem(STORAGE_KEYS.mode));
 			holidayScheme = normalizeScheme(storage?.getItem(STORAGE_KEYS.holidayScheme));
+			holidayDismissed = storage?.getItem(STORAGE_KEYS.holidayDismissed) || "";
 			reduceMotion = storage?.getItem(STORAGE_KEYS.reduceMotion) === "true";
 		} catch {
 			// Storage can be unavailable in hardened browsers.
@@ -76,6 +85,7 @@
 		return {
 			mode,
 			holidayScheme,
+			holidayDismissed,
 			reduceMotion,
 			prefersDark: systemPrefersDark(view),
 		};
@@ -87,22 +97,25 @@
 		const holidayScheme = normalizeScheme(options.holidayScheme);
 		const resolvedDate = validDate(options.date ?? date);
 		const prefersDark = Boolean(options.prefersDark);
-		const baseTheme = mode === "light"
-			? "light"
-			: mode === "dark"
-				? "dark"
-				: mode === "holiday" && holidayScheme
-					? holidayScheme
-					: prefersDark
-						? "dark"
-						: "light";
-		const seasonal = isHolidaySeason(resolvedDate);
+		const season = seasonKey(resolvedDate);
+		const dismissedSeason = String(options.holidayDismissed || "");
+		const seasonal = isHolidaySeason(resolvedDate) && dismissedSeason !== season;
+		const holiday = mode === "holiday" || seasonal;
+		const systemTheme = prefersDark ? "dark" : "light";
+		const baseTheme = holiday && holidayScheme
+			? holidayScheme
+			: mode === "light"
+				? "light"
+				: mode === "dark"
+					? "dark"
+					: systemTheme;
 		return {
 			mode,
 			theme: baseTheme,
-			holiday: mode === "holiday" || seasonal,
-			holidaySource: mode === "holiday" ? "manual" : seasonal ? "seasonal" : "off",
+			holiday,
+			holidaySource: mode === "holiday" ? "manual" : holiday ? "seasonal" : "off",
 			seasonal,
+			seasonKey: season,
 			date: resolvedDate,
 			nextTransition: nextHolidayTransition(resolvedDate),
 		};
@@ -148,12 +161,28 @@
 		return scheme;
 	}
 
+	function writeHolidayDismissed(view, value) {
+		const season = value == null ? "" : String(value).trim();
+		try {
+			const storage = view?.localStorage;
+			if (season) {
+				storage?.setItem(STORAGE_KEYS.holidayDismissed, season);
+			} else {
+				storage?.removeItem(STORAGE_KEYS.holidayDismissed);
+			}
+		} catch {
+			// Appearance still applies for this page session.
+		}
+		return season;
+	}
+
 	return Object.freeze({
 		MODES,
 		STORAGE_KEYS,
 		normalizeMode,
 		normalizeScheme,
 		isHolidaySeason,
+		seasonKey,
 		nextHolidayTransition,
 		systemPrefersDark,
 		readPreferences,
@@ -161,5 +190,6 @@
 		applyDocument,
 		writeMode,
 		writeHolidayScheme,
+		writeHolidayDismissed,
 	});
 });

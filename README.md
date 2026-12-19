@@ -1,10 +1,21 @@
 # PrimeBackup Porting
 
-**简体中文（默认）** | [English](#english)
+<p align="center">
+  <a href="README.md"><strong>简体中文</strong></a> | <a href="README.en.md">English</a>
+</p>
 
-<a id="zh-cn"></a>
+<p align="center">
+  <a href="https://github.com/NarakoYo/PrimeBackupPorting/releases"><img alt="GitHub Release" src="https://img.shields.io/github/v/release/NarakoYo/PrimeBackupPorting?include_prereleases&label=release"></a>
+  <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-LGPL--3.0--only-blue.svg"></a>
+  <img alt="Minecraft" src="https://img.shields.io/badge/Minecraft-26.2%20--%2026.x-4caf50.svg">
+  <img alt="Fabric" src="https://img.shields.io/badge/Fabric-26.2%2B-d8c98f.svg">
+  <a href="https://github.com/NarakoYo/PrimeBackupPorting/commits/main"><img alt="Last commit" src="https://img.shields.io/github/last-commit/NarakoYo/PrimeBackupPorting"></a>
+  <a href="https://github.com/NarakoYo/PrimeBackupPorting/issues"><img alt="Issues" src="https://img.shields.io/github/issues/NarakoYo/PrimeBackupPorting"></a>
+  <a href="https://github.com/NarakoYo/PrimeBackupPorting/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/NarakoYo/PrimeBackupPorting?style=social"></a>
+  <a href="https://github.com/NarakoYo/PrimeBackupPorting/network/members"><img alt="GitHub forks" src="https://img.shields.io/github/forks/NarakoYo/PrimeBackupPorting?style=social"></a>
+</p>
 
-> **当前版本：`0.9.0-alpha`（早期测试版）**
+> **当前版本：`0.9.3-alpha`（早期测试版）**
 >
 > 这是早期测试版本，接口、页面和数据组织仍可能调整。升级或测试前请先备份世界和配置。
 
@@ -32,19 +43,21 @@
 - MCDR 与 Minecraft 独立控制台、启停与重启控制、重要命令审计、白名单/OP/封禁/正版验证与权限管理。
 - MCDR 官方插件目录浏览、版本选择、SHA-256 校验安装，以及本地上传的 MCDR 插件管理。
 - MCDR 高级配置覆盖完整内置 Handler 列表、插件目录、官方/自定义插件目录源、下载与缓存超时、pip 额外参数、自定义 Handler/Info Reactor；插件页可复制依赖冻结清单。
-- 控制台命令目录按 MCDR 核心、Prime Backup、Minecraft 服务端和第三方插件分组，提供功能备注、来源筛选与即时搜索；插件卸载或禁用后旧命令自动消失。
-- PB 快照创建、恢复、删除、差异、标签、数据库维护、可追踪结果的完整性验证和定时任务接口。
+- 控制台终端独立滚动、自动跟随最新输出但保留向上翻阅与文本选区，支持复制/全选/粘贴右键菜单和鼠标中键复制粘贴；命令目录与 RCON 收进输入框旁的“命令帮助”弹窗，支持功能备注、来源筛选与即时搜索，插件卸载或禁用后旧命令自动消失。
+- PB 快照创建、恢复、删除、差异、标签、数据库维护、可追踪结果的完整性验证和可视化定时备份配置：支持固定间隔、日历 Crontab、随机延迟、在线玩家与 Carpet 假人排除规则、备份前提示和计划备份保留清理；保存时保留配置备份并在 MCDR 在线时自动重载 PrimeBackup 插件。
+- 插件入口动态显示：读取实例 MCDR 插件目录，PrimeBackup 等插件未安装、禁用或删除后自动隐藏对应备份、数据库、定时备份和快照同步入口与界面，相关 API 同步拒绝操作。
 - 多用户远程管理、外部登录总开关、PBKDF2 密码、会话撤销与 OpenSSH 公钥管理。
 - 登录页支持账号密码登录与 SSH 私钥隧道说明；私钥始终留在客户端，由 OpenSSH 本地验证，网页不上传私钥。
-- 系统设置统一管理控制中心全局与浏览器偏好，实例的 Minecraft、MCDR、端口和运行参数集中在“实例管理”；主题默认跟随系统，支持明暗双主题、恢复跟随系统和动画偏好。
-- 多服控制中心实验版：控制中心独立启动，初始服务端固定为主服核心并提供共享 Python/vendor 运行环境；各子实例保持独立 MCDR/PB 数据、世界和端口。左侧“当前服务器”卡片集中处理实例切换与启停，切换时保留当前页面；支持新建实例、缺失运行组件与依赖模组从主服补齐、平行服务器迁移、分组启停及 Fabric `/servers`、`/server <实例ID>` 切服。
+- 系统设置统一管理控制中心全局配置，实例的 Minecraft、MCDR、端口和运行参数集中在“实例管理”。
+- 多服控制中心实验版：控制中心独立启动，初始服务端固定为主服核心并提供共享 Python/vendor 运行环境；各子实例保持独立 MCDR/PB 数据、世界、端口和玩家白名单/权限。左侧“当前服务器”卡片集中处理实例切换与启停，切换时保留当前页面；支持新建实例、缺失运行组件与依赖模组从主服补齐、平行服务器迁移、分组启停及 Fabric `/servers`、`/server <实例ID>` 切服。玩家执行切服只会转移自己，目标实例会校验封禁与白名单并给出游戏内提示；每个实例可在“实例管理 → 网络与端口”单独配置对外切服地址，留空时使用控制中心公共主机名和该实例端口。
 - 可选 Velocity 代理模式：控制中心可从 PaperMC 官方下载并校验 SHA-256，独立安装、启停 Velocity；自动生成 Modern Forwarding 配置和随机转发密钥，按 Minecraft 版本从 Modrinth 下载校验 FabricProxy-Lite，并可备份后写入后端转发配置与 `server-ip=127.0.0.1` 安全加固。关闭代理时继续使用原版 Transfer。
 - 启动脚本自动升级：启动前从 `mods/` 中最新的本模组 JAR 读取内嵌 Agent，比较版本文件与运行中控制中心 `/health`；发现新版本会先安全停服、等待旧控制中心退出，再替换 Agent 并启动新版本，支持 Windows、Linux 和 macOS。
 - 实例管理页面重构：顶部“实例总览”以统一列表展示全部实例状态并负责选择当前实例，生命周期操作集中到“当前实例”操作台，提供打开控制台、启动/停止和重启，移除底部重复的主服与子实例卡片，降低误触；Minecraft、MCDR、端口和运行参数仍在选中实例的详情分类中维护。
-- 控制中心独立重启：在“系统设置 → 控制中心服务”可单独重启控制中心，重载管理后台与配置并自动刷新页面，不停止运行中的 Minecraft、MCDR 和各实例控制代理；关闭控制中心仍会先安全停止全部实例与 Velocity。
-- 跨实例玩家与权限同步：支持从来源实例勾选指定玩家或按 MCDR 权限等级批量筛选，再选择白名单、OP、封禁、MCDR 权限、服务器访问开关、Fabric Mod 和 MCDR 插件；默认不选任何项目，先预览后确认，写前备份，并按 UUID/昵称保持未选玩家不变。
-- 离线数据与多服命令审计：实例关闭后，玩家、白名单、OP、封禁、权限与本地命令审计仍可从实例文件读取；审计页聚合各实例 SQLite 审计库，可按实例、类别和关键词筛选。
-- 卡片外观独立设置：液态玻璃、柔光玻璃与经典面板作为独立卡片风格设置，不影响浅色/深色/节日主题；支持背景图上传（浏览器内压缩）、背景模糊/压暗、玻璃模糊和动画强度。
+- 控制中心独立重启：在“系统设置 → 控制中心服务”可单独重启控制中心，重载管理后台与配置并自动刷新页面，不停止运行中的 Minecraft、MCDR 和各实例控制代理；关闭控制中心只会安全停止当前控制中心注册并托管的实例与自管 Velocity，不会按进程名全局清理，也不会误杀其他控制中心管理的实例。
+- 实例删除与失效保护：主实例受保护不可删除；删除前自动备份关键配置文件，可选是否永久删除全部实例数据，并要求名称确认、勾选确认与多次二次确认；手动删除实例目录、配置或工作区后，列表保留登记并标记“已删除”，屏蔽启动等操作，仅允许停止残留服务或清理登记。
+- 生命周期飘窗与页面体验：MCDR、Minecraft 的启动成功/关闭、重启成功/失败及批量失败会显示可关闭的飘窗提醒；切换页面时列表滚动位置自动复位，控制台保留自身日志滚动位置；中英文本地化采用 ID 索引并覆盖新增删除、失效和生命周期界面。
+- 跨实例数据同步：独立“跨实例同步”页面统一选择来源与目标，提供玩家与权限、Mod 与插件、地图同步和指定 PrimeBackup 快照四类页签；白名单、MCDR 权限与 MCDR 插件在实例运行时通过 `whitelist reload`、`!!MCDR reload permission`、`!!MCDR reload plugin` 在线热重载，OP、封禁、`server.properties` 开关、Fabric Mod、地图与备份快照仍按需停服；所有写入先预览并在修改前自动备份，定时同步只停止确实需要停服的任务相关实例。
+- 离线数据与多服命令审计：实例关闭后，玩家、白名单、OP、封禁与 MCDR 权限仍按官方 `permissions.yml` 格式读取并只读展示，编辑入口保持禁用；本地与多服命令审计历史仍可查看，审计页聚合各实例 SQLite 审计库并支持实例、类别和关键词筛选。
 - Minecraft 服务器设置优先读取现有 `server.properties`，缺失或无法识别的值回退默认；可编辑附加 JVM/服务端参数并管理 MOTD、难度、游戏模式、人数、视距、白名单与正版验证等常用项；已有世界的目录名与世界种子为只读，修改前自动备份。
 - 概览页显示实例状态、运行时长、当前身份、本机环境、最近消息、路径与快捷操作。
 - 用户与公钥页支持指定用户、备注、公钥文件识别、OpenSSH 指纹预览、重复/归属检测和合并 `authorized_keys` 使用说明。
@@ -77,7 +90,7 @@ tests                       Python Bridge 测试
 产物：
 
 ```text
-build/libs/primebackup-server-porting-0.9.0-alpha.jar
+build/libs/primebackup-server-porting-0.9.3-alpha.jar
 build/agent/primebackup-agent.jar
 ```
 
@@ -188,193 +201,3 @@ node --check src/agent/resources/ui/app.js
 ## 许可证
 
 PrimeBackupPorting 采用与上游一致的 `LGPL-3.0-only`。上游 MCDReforged 与 Prime Backup 同样以 LGPL-3.0-only 发布，根目录 `LICENSE` 与上游许可证文件一致，完整许可证与源码快照保存在 `vendor/`。继续分发本项目或其组合发行版时，请保留上游版权、许可证和对应源码获取说明。
-
----
-
-<a id="english"></a>
-
-# English
-
-[简体中文](#zh-cn)
-
-> **Current version: `0.9.0-alpha` (Early Access)**
->
-> This is an early test release. Interfaces, pages, and data organization may still change. Back up your worlds and configuration before upgrading or testing.
-
-## Upstream Sources and Notice
-
-The core functionality of this project comes from the following open-source upstream repositories:
-
-- [PrimeBackup](https://github.com/TISUnion/PrimeBackup)
-- [MCDReforged](https://github.com/MCDReforged/MCDReforged)
-
-We sincerely thank the authors and contributors of PrimeBackup and MCDReforged for open-sourcing their work, which makes this port possible. PrimeBackup Porting is a community port and management shell, not an official release from the upstream authors. If an upstream author or rights holder has any concern about this project, please contact us through this repository's Issues, and we will remove the relevant code, build artifacts, or release content immediately.
-
-This project and its combined distributions use `LGPL-3.0-only`, matching upstream. The root `LICENSE` is identical to the MCDReforged and Prime Backup licenses. Pinned upstream snapshots, commit information, and licenses are stored under `vendor/`:
-
-- `vendor/MCDReforged`: MCDReforged 2.16.3, commit `8522e1f8897602eddd9e782506b46ba350eaee81`
-- `vendor/PrimeBackup`: Prime Backup 1.15.0, commit `77d32a17143268a44e0b348c74241f084bb61513`
-- `vendor/MCDReforged/LICENSE` and `vendor/PrimeBackup/LICENSE`
-
-## Features
-
-- Fabric mod + isolated Java Manager + real MCDR 2.16.3 + Prime Backup 1.15.0.
-- In managed mode, the Manager runs independently and MCDR starts Minecraft, so stopping Minecraft or MCDR does not stop the management UI.
-- First-run startup-script discovery safely extracts Java launch arguments without executing the script and never overwrites an existing MCDR configuration.
-- Embedded CPython 3.13.11 virtual environment with no system Python dependency; system Python and experimental GraalPy backends are also available.
-- Separate MCDR and Minecraft consoles, start/stop/restart controls, important-command auditing, whitelist/OP/ban management, online-mode verification, and permissions.
-- Official MCDR plugin catalogue browsing, version selection, SHA-256 verified installation, and local MCDR plugin management.
-- Advanced MCDR configuration covers all built-in handlers, plugin directories, catalogue/download sources, cache and timeout settings, pip arguments, and custom handlers/info reactors; the plugin page can copy a dependency freeze list.
-- Console command catalogue groups MCDR core, Prime Backup, Minecraft server, and third-party plugin commands with descriptions, source filtering, and instant search; commands disappear automatically after a plugin is unloaded or disabled.
-- Prime Backup snapshot creation, restore, deletion, diff, tags, database maintenance, trackable integrity validation, and scheduled task APIs.
-- Multi-user remote management, external-login master switch, PBKDF2 passwords, session revocation, and OpenSSH public-key management.
-- Login page offers password login and SSH private-key tunnel guidance; private keys stay on the client and are verified by OpenSSH, never uploaded to the web UI.
-- System settings handle control-center-wide options and browser preferences, while per-instance Minecraft, MCDR, port, and runtime settings live in Instance Management; the theme follows the system by default and can be restored to system mode alongside light/dark and motion preferences.
-- Experimental multi-server control center: the controller starts independently, fixes the initial server as the primary core and shared Python/vendor runtime host, and gives each child instance isolated MCDR/PB data, worlds, and ports. A compact sidebar server card switches and controls the active instance without forcing a page jump; new instances can copy missing runtime components and dependency mods from the primary server, import stopped parallel servers, and use group controls or Fabric `/servers` and `/server <instance-id>` switching.
-- Optional Velocity proxy mode: the controller can download and SHA-256 verify the official Velocity build from PaperMC, manage its process independently, generate Modern Forwarding secrets, install version-matched FabricProxy-Lite from Modrinth, and back up before writing backend forwarding settings or `server-ip=127.0.0.1` hardening. Native Transfer remains the fallback when Velocity is disabled.
-- Self-updating launchers: before startup, the script reads the embedded agent from the newest PrimeBackup Porting JAR in `mods/`, compares its version with the running control center `/health`, safely stops services and waits for the old process to exit when an update is detected, then swaps the agent and starts the new version on Windows, Linux, and macOS.
-- Instance Management redesign: a unified Fleet Overview list selects the active instance and shows status, while lifecycle actions are centralized in the Current Instance workbench (open console, start/stop, restart), removing duplicate primary/child cards and reducing misclicks; Minecraft, MCDR, port, and runtime settings remain in per-instance detail tabs.
-- Standalone control-center restart: under Settings → Control Center Service, Restart Control Center reloads the management backend and configuration and refreshes the page without stopping running Minecraft, MCDR, or instance control agents; Shutdown Control Center still stops all instances and Velocity safely first.
-- Selective cross-instance access sync: choose specific players or filter by MCDR permission level, then select whitelist, OP, ban, MCDR permission, server-switch, Fabric mod, or MCDR plugin sections. Nothing is selected by default; preview, explicit confirmation, and backups are required, and unselected players remain untouched.
-- Offline data and multi-server command audit: players, whitelist, OP, bans, permissions, and local command audit history remain readable while an instance is stopped; the audit page aggregates each instance's SQLite audit log with instance, category, and keyword filters.
-- Independent card appearance: liquid glass, soft glass, and classic panel styles are independent from the light/dark theme; background image upload (compressed in-browser), background blur/dim, glass blur, and animation-level settings are supported.
-- Minecraft Server settings show the current MCDR launch command, allow custom JVM/server arguments, and edit common `server.properties` values such as MOTD, difficulty, game mode, player limit, view distance, whitelist, and online mode with automatic backups.
-- Overview shows instance state, uptime, current identity, host environment, recent messages, paths, and quick actions.
-- Accounts and Keys provides per-user notes, public-key file recognition, OpenSSH fingerprint preview, duplicate/owner detection, and merged `authorized_keys` guidance.
-- Persistent mail-style message center for startup discovery, service lifecycle, configuration, security, and backup events.
-- The Manager checks GitHub Releases after every Manager startup/restart and every Minecraft/MCDR startup or restart, with a 6-hour fallback interval and a 10-minute throttle for event-driven checks. When a newer version exists, a `NEW` badge appears on the version label and clicking it opens update settings. Checking for updates never downloads automatically; download and verification are explicit, and applying the update stops services, restarts the management web service, and loads the new version.
-
-## Project Layout
-
-```text
-src/main                    Fabric mod adapter
-src/agent                   Isolated Java Manager, HTTP API, Web UI
-bridge                      MCDR Bridge plugin using structured PB APIs
-vendor/MCDReforged          Pinned MCDReforged source snapshot
-vendor/PrimeBackup          Pinned Prime Backup source snapshot
-runtime                     Embedded CPython runtime build scripts and lock file
-scripts                     Universal JAR and compatibility build scripts
-tests                       Python Bridge tests
-```
-
-Localization pack schema, fallback rules, and external pack upgrades are documented in [docs/LOCALIZATION.md](docs/LOCALIZATION.md).
-
-## Build
-
-Requirements: Java 25+, Gradle Wrapper, and network access on the first build to download Minecraft/Fabric dependencies.
-
-```powershell
-.\gradlew.bat build
-```
-
-Outputs:
-
-```text
-build/libs/primebackup-server-porting-0.9.0-alpha.jar
-build/agent/primebackup-agent.jar
-```
-
-Build the single universal release JAR (Minecraft 26.3 by default, declared compatible with `>=26.2 <27`):
-
-```powershell
-.\scripts\build-all.ps1
-```
-
-Also compile-check compatibility against 26.2, 26.3, and 26.4:
-
-```powershell
-.\scripts\build-all.ps1 -VerifyMatrix
-```
-
-The release JAR is written to `dist/primebackup-server-porting.jar`. Full runtime verification is currently performed on Minecraft 26.3 only.
-
-Audit publishable repository content before release to confirm that it contains no test server, runtime instance, personal absolute path, private email address, or credential:
-
-```powershell
-.\scripts\audit-git-content.ps1
-```
-
-Rebuild only the embedded CPython venv runtime:
-
-```powershell
-.\runtime\build-embedded-venv.ps1
-```
-
-On Linux/macOS, Gradle automatically uses `runtime/build-embedded-venv.sh` to build a target-platform isolated Python runtime:
-
-```bash
-bash runtime/build-embedded-venv.sh
-```
-
-Build an importable runtime pack for another instance on the same platform:
-
-```bash
-bash runtime/build-cpython-runtime.sh
-```
-
-The ZIP is written to `dist/runtime/primebackup-runtime-cpython-3.13.11-<linux|macos>-<x64|arm64>.zip`. Runtime manifests declare their platform, and the Manager rejects mismatched operating systems or architectures.
-
-## Run and First-Time Setup
-
-1. Place the built Fabric mod JAR in the server `mods/` directory.
-2. Start the server or run the generated quick-start script.
-3. Open `http://127.0.0.1:25580/`; the console page shows MCDR and Minecraft startup progress.
-4. Accept the Minecraft EULA and keep Managed mode as the default.
-5. After setup, create remote management accounts in Settings if needed; external login is disabled by default.
-
-On Windows, use `启动PrimeBackup.bat` or `Start-PrimeBackup.bat` in the server root. On Linux/macOS, use `Start-PrimeBackup.sh`. These files are generated dynamically by the Manager and contain no hard-coded absolute paths from the source repository.
-
-Linux/macOS notes:
-
-- The Manager, MCDR, Prime Backup, and Fabric mod use cross-platform Java/Python process APIs and support Linux and macOS server hosts on x64 and arm64.
-- A JAR built on the target OS embeds that platform's isolated Python runtime. A Windows-built JAR contains the Windows runtime only; on Linux/macOS the Manager shows a visible system-Python fallback status and uses `python3`, or you can import a matching runtime ZIP from Settings.
-- The generated shell launchers avoid GNU-only `seq`, support `curl` with a `wget` fallback, and open the browser with `xdg-open` or `open` when available.
-- Shutdown tracks the MCDR descendant process tree with Java `ProcessHandle`. The Manager keeps running and reports an error unless both Minecraft and MCDR have actually exited.
-
-## First-Run Protection and Single Instance
-
-- If Minecraft is started through its original launch method first, the Fabric mod loads before the Manager exists. The mod writes a one-shot `bootstrapMode=ATTACHED_FROM_FABRIC` marker and then starts the Manager.
-- For that first Manager session, only the attached Bridge and web console run. MCDR and a second Minecraft instance are not started, and the web UI shows the first-run protection banner with duplicate-start controls disabled. The Manager consumes and removes the marker on load, so the persistent mode setting remains unchanged.
-- To switch to MCDR-managed mode, stop the original Minecraft server, click "Shutdown Manager Service" in the web UI, then run `启动PrimeBackup.bat` or `Start-PrimeBackup.ps1`. The launcher starts the Manager first; the Manager starts MCDR, and MCDR starts the single Minecraft server.
-- Repeated quick-launch invocations are serialized with an OS-level lock (a named Mutex on Windows, a lock directory and PID check on Linux/macOS) plus health checks. If the Manager is already running or starting, the launcher only opens the web console and never creates duplicate Manager or Java processes.
-- Both the top-bar service menu and Settings provide "Shutdown Control Center", which safely stops Minecraft and MCDR before exiting the independent Manager. In control-center mode, Settings → Control Center Service also provides "Restart Control Center" to reload the management backend without stopping running Minecraft and MCDR.
-
-## Public Repository and Updates
-
-This repository is public open source. The Settings page provides project repository and GitHub update controls using the public GitHub Releases API, so regular users do not need a token. The Manager checks for updates after every Manager startup/restart and every Minecraft/MCDR startup or restart, with a 6-hour fallback interval and a 10-minute throttle for event-driven checks. A newer version is marked with a `NEW` badge next to the version label; clicking the badge opens update settings. Checking for updates only queries release information and does not download automatically. After an explicit download and verification, applying the update stops Minecraft/MCDR, replaces the mod and Manager Agent, and automatically restarts the management web service into the new version.
-
-- Public repositories can be checked without a GitHub token.
-- Only if the repository or a fork is later made private would a read-only token need to be supplied by the runtime environment. Never write or commit a real token to repository files. The program reads it only from environment variables and never writes it to project files, API responses, or the message center.
-- The repository can be overridden with `PRIMEBACKUP_GITHUB_REPOSITORY`; the default is `NarakoYo/PrimeBackupPorting`.
-
-## Security and Privacy
-
-- The management service listens on `127.0.0.1:25580` by default. APIs accept the random per-install token only in the `X-PrimeBackup-Token` header, not in URLs. WebSocket connections require a single-use 30-second ticket obtained from an authenticated POST.
-- Loopback login bypass requires a direct loopback peer, a loopback `Host` header, and no proxy forwarding headers, preventing DNS-rebinding and reverse-proxy mistakes. Non-loopback clients must use an enabled account and password.
-- Private keys are never read or uploaded; only validated OpenSSH public keys are stored. SSH private-key login is verified locally by OpenSSH, then tunneled into the loopback management page.
-- The merged public-key file is written to `config/primebackup/auth/authorized_keys` with owner-only permissions and refuses to overwrite symbolic links.
-- Web assets run under a same-origin CSP with inline scripts and objects blocked, framing denied, `nosniff`, `no-referrer`, COOP/CORP, and a minimal permissions policy. The API client is a separate ES module and loads no external CDN assets.
-- Passwords use salted PBKDF2-HMAC-SHA256, failed logins are rate-limited by source address, and disabling a user, resetting a password, or deleting an account revokes existing sessions.
-- Update checks send no world data, account information, paths, or tokens to any non-GitHub destination.
-- Build artifacts and repository source contain no personal absolute paths, private email addresses, test-instance tokens, or server saves.
-
-## Multiple Instances on One Host
-
-One host can run multiple Minecraft servers, MCDR instances, and management panels:
-
-1. Give each server its own directory and `config/primebackup/` workspace.
-2. Set a unique `port` (management UI), `bridgePort`, and `instanceName` in each `manager.properties`.
-3. Set a unique `server-port` in each Minecraft `server.properties`.
-4. The quick-launch single-instance lock is scoped to the server root, so different directories run independently while duplicate launches of the same instance only open the existing UI.
-
-## Tests
-
-```powershell
-.\gradlew.bat test
-python -m unittest discover -s tests -p "test_*.py"
-node --check src/agent/resources/ui/app.js
-```
-
-## License
-
-PrimeBackupPorting uses `LGPL-3.0-only`, matching upstream. MCDReforged and Prime Backup are also released under LGPL-3.0-only. The root `LICENSE` is identical to the upstream license files, and complete licenses and source snapshots are kept under `vendor/`. When redistributing this project or a combined distribution, retain the upstream copyright notices, licenses, and source acquisition information.

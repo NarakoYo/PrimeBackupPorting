@@ -124,6 +124,56 @@ class UpdateInstallerTest {
 		assertTrue(installer.pending().isEmpty());
 	}
 
+	@Test
+	void completesDeferredModReplacementAfterFileRelease() throws Exception {
+		Path workspace = tempDirectory.resolve("workspace");
+		Path server = tempDirectory.resolve("server");
+		Path configDir = tempDirectory.resolve("config");
+		Path mods = server.resolve("mods");
+		Files.createDirectories(mods);
+		Files.createDirectories(workspace.resolve("updates"));
+		ManagerConfig config = ManagerConfig.load(configDir.resolve("manager.properties"));
+		config.update(Map.of(
+				"workspaceDirectory", workspace.toString(),
+				"serverDirectory", server.toString()
+		));
+		UpdateInstaller installer = new UpdateInstaller(config, new RuntimeManager(config));
+		Path oldMod = mods.resolve("primebackup-server-porting-0.8.1-alpha.jar");
+		Path newMod = mods.resolve("primebackup-server-porting-0.9.1-alpha.jar");
+		Path releaseJar = tempDirectory.resolve("downloaded-release.jar");
+		Path backupDirectory = workspace.resolve("backups").resolve("pre-update-deferred");
+		Files.createDirectories(backupDirectory);
+		Files.writeString(oldMod, "old-mod", StandardCharsets.UTF_8);
+		Files.writeString(releaseJar, "new-mod", StandardCharsets.UTF_8);
+		Files.copy(oldMod, backupDirectory.resolve(oldMod.getFileName()));
+		Path nextAgent = configDir.resolve("primebackup-agent.next.jar");
+		Files.writeString(nextAgent, "next-agent", StandardCharsets.UTF_8);
+		Map<String, Object> pending = new LinkedHashMap<>();
+		pending.put("version", ManagerMain.VERSION);
+		pending.put("status", "awaiting_file_release");
+		pending.put("jarPath", releaseJar.toString());
+		pending.put("targetModPath", newMod.toString());
+		pending.put("backupDirectory", backupDirectory.toString());
+		pending.put("agentNextPath", nextAgent.toString());
+		pending.put("deferredModReplacement", true);
+		pending.put("modReplaced", false);
+		Files.writeString(
+				workspace.resolve("updates").resolve("pending-update.json"),
+				Json.write(pending),
+				StandardCharsets.UTF_8
+		);
+
+		Map<String, Object> result = installer.finishDeferredReplacement(2);
+		assertEquals(true, result.get("modReplaced"));
+		assertTrue(Files.isRegularFile(newMod));
+		assertFalse(Files.exists(oldMod));
+		assertEquals("new-mod", Files.readString(newMod, StandardCharsets.UTF_8));
+		installer.markAppliedIfCurrent();
+		assertFalse(Files.exists(workspace.resolve("updates").resolve("pending-update.json")));
+		assertFalse(Files.exists(nextAgent));
+		assertTrue(installer.pending().isEmpty());
+	}
+
 	private static byte[] buildFakeModJar(String agentContent) throws Exception {
 		ByteArrayOutputStream output = new ByteArrayOutputStream();
 		try (ZipOutputStream zip = new ZipOutputStream(output)) {

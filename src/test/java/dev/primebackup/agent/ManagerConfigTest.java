@@ -32,7 +32,16 @@ class ManagerConfigTest {
 		assertEquals(RuntimeBackend.BUNDLED_CPYTHON, config.runtimeBackend());
 		assertEquals(config.workspaceDirectory(), config.sharedRuntimeDirectory());
 		assertEquals(24 * 2, config.token().length());
+		assertTrue(config.autoStartServer());
 		assertTrue(Files.isRegularFile(file));
+	}
+
+	@Test
+	void childInstancesDoNotDefaultToAutoStart() throws Exception {
+		Path file = tempDirectory.resolve("child.properties");
+		Files.writeString(file, "controlChild=true\n", java.nio.charset.StandardCharsets.UTF_8);
+		ManagerConfig config = ManagerConfig.load(file);
+		assertFalse(config.autoStartServer());
 	}
 
 	@Test

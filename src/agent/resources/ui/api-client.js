@@ -62,7 +62,17 @@ export async function api(path, options = {}) {
 		throw new Error("登录会话已失效，请重新登录");
 	}
 	if (!response.ok) {
-		throw new Error(payload.message || payload.error || `HTTP ${response.status}`);
+		const rawCode = String(payload.code || "").trim();
+		const errorField = String(payload.error || "").trim();
+		const code = rawCode || (/^E_[A-Z0-9_]+$/.test(errorField) ? errorField : "");
+		const message = String(payload.message || payload.error || `HTTP ${response.status}`);
+		const error = new Error(
+			code && !message.includes(code) ? `${message} [${code}]` : message,
+		);
+		error.code = code;
+		error.params = payload.params && typeof payload.params === "object" ? payload.params : {};
+		error.status = response.status;
+		throw error;
 	}
 	return payload;
 }

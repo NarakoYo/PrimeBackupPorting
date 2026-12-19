@@ -63,6 +63,14 @@ final class ManagerConfig {
 	}
 
 	static ManagerConfig load(Path path) throws IOException {
+		return load(path, true);
+	}
+
+	static ManagerConfig loadInspection(Path path) throws IOException {
+		return load(path, false);
+	}
+
+	private static ManagerConfig load(Path path, boolean persist) throws IOException {
 		ManagerConfig config = new ManagerConfig(path);
 		Properties properties = new Properties();
 		if (Files.isRegularFile(path)) {
@@ -101,7 +109,8 @@ final class ManagerConfig {
 			config.uiLocale = LocalizationManager.DEFAULT_LOCALE;
 		}
 		config.eulaAccepted = bool(properties, "eulaAccepted", false);
-		config.autoStartServer = bool(properties, "autoStartServer", false);
+		boolean controlChild = bool(properties, "controlChild", false);
+		config.autoStartServer = bool(properties, "autoStartServer", !controlChild);
 		config.trustedNetworkAdmin = bool(properties, "trustedNetworkAdmin", true);
 		config.remoteLoginEnabled = bool(properties, "remoteLoginEnabled", false);
 		config.instanceName = properties.getProperty("instanceName", "").trim();
@@ -111,7 +120,7 @@ final class ManagerConfig {
 		}
 		config.instanceId = properties.getProperty("instanceId", "").trim();
 		config.controlMode = bool(properties, "controlMode", false);
-		config.controlChild = bool(properties, "controlChild", false);
+		config.controlChild = controlChild;
 		config.authUsername = properties.getProperty("authUsername", "admin").trim();
 		config.authPasswordSalt = properties.getProperty("authPasswordSalt", "");
 		config.authPasswordHash = properties.getProperty("authPasswordHash", "");
@@ -119,7 +128,9 @@ final class ManagerConfig {
 		if (!config.eulaAccepted) {
 			config.eulaAccepted = readEulaAcceptance(config.serverDirectory);
 		}
-		config.save();
+		if (persist) {
+			config.save();
+		}
 		return config;
 	}
 

@@ -189,6 +189,9 @@ final class LocalizationManager {
 					}
 					LocalePack pack = parsePack(Files.readString(file, StandardCharsets.UTF_8), locale, false);
 					packs.put(pack.locale(), pack);
+					if (!pack.text().isEmpty()) {
+						warnings.add(fileName + "：text 为旧版兼容字段，新文案请使用 messages 语义 ID");
+					}
 				} catch (Exception e) {
 					warnings.add(fileName + "：" + rootMessage(e));
 				}

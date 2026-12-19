@@ -32,6 +32,7 @@ const pageReloadStorageKey = "primebackup.page-reload-at";
 const appearanceCore = window.PrimeBackupTheme;
 const themeStorageKey = appearanceCore?.STORAGE_KEYS?.mode || "primebackup.theme";
 const holidaySchemeStorageKey = appearanceCore?.STORAGE_KEYS?.holidayScheme || "primebackup.holidayScheme";
+const holidayDismissedStorageKey = appearanceCore?.STORAGE_KEYS?.holidayDismissed || "primebackup.holidayDismissed";
 const motionStorageKey = "primebackup.reduceMotion";
 const animationStorageKey = "primebackup.animationLevel";
 const backgroundImageStorageKey = "primebackup.backgroundImage";
@@ -110,9 +111,11 @@ const configFieldLabels = {
 
 const viewTitles = {
 	overview: "运行概览",
-	instances: "实例管理",
+	instances: "实例总览",
+	"instance-manage": "实例管理",
+	sync: "跨实例同步",
 	messages: "消息中心",
-	backups: "备份快照",
+	backups: "备份与定时任务",
 	players: "玩家与访问控制",
 	permissions: "MCDR 权限",
 	console: "服务器控制台",
@@ -121,6 +124,22 @@ const viewTitles = {
 	mods: "Fabric Mod",
 	database: "数据库维护",
 	settings: "服务设置",
+};
+const viewTitleKeys = {
+	overview: "nav.overview",
+	instances: "nav.instances",
+	"instance-manage": "nav.instanceManage",
+	sync: "nav.sync",
+	messages: "nav.messages",
+	backups: "nav.backups",
+	players: "nav.players",
+	permissions: "nav.permissions",
+	console: "nav.console",
+	audit: "nav.audit",
+	plugins: "nav.plugins",
+	mods: "nav.mods",
+	database: "nav.database",
+	settings: "nav.settings",
 };
 
 let status = null;
@@ -133,6 +152,13 @@ let consoleLinesBySource = { mcdr: [], minecraft: [] };
 let consoleClearMarkers = { mcdr: null, minecraft: null };
 let consoleCounts = { mcdr: 0, minecraft: 0 };
 let consoleRequestId = 0;
+let consoleRenderState = { mcdr: { lines: [] }, minecraft: { lines: [] } };
+let consoleViewportState = {
+	mcdr: { follow: true, scrollTop: 0, unread: 0 },
+	minecraft: { follow: true, scrollTop: 0, unread: 0 },
+};
+let consoleRenderedSource = "";
+let consoleContextSelection = "";
 let statusLoading = false;
 let logsLoading = false;
 let lastStatusError = "";
@@ -191,6 +217,7 @@ let managerRestartDisconnected = false;
 let managerRestartPreviousInstanceId = "";
 let managerRestartTimer = null;
 let updateRestartRequested = false;
+let updateRestartTimer = null;
 let identityState = null;
 let systemInfo = null;
 let instanceState = {
@@ -200,33 +227,112 @@ let instanceState = {
 	filter: "all",
 	loading: false,
 	loaded: false,
+	operation: null,
 };
+let instanceTransferDirty = false;
+let singleInstancePlugins = null;
+let pluginAvailabilityRequestId = 0;
+let pluginAvailabilityLastCheckedAt = 0;
+let pluginAvailabilityRefreshing = false;
+let runtimePluginState = { key: null, loadedIds: null };
 let velocityState = null;
 let velocityFormDirty = false;
 let migrationState = {
 	scan: null,
 	scanning: false,
 	importing: false,
+	timer: 0,
 };
+let directoryPickerState = {
+	loading: false,
+	requestId: 0,
+	data: null,
+};
+let instanceDeleteState = { id: "", name: "", busy: false };
+const lifecycleSnapshots = new Map();
+const pendingLifecycleActions = new Map();
+let toastSequence = 0;
 let activeSettingsTab = "appearance";
 let activeInstanceDetailTab = "general";
+let instanceStorageLoading = false;
+let activeBackupTab = "snapshots";
+let backupScheduleState = null;
+let backupScheduleLoading = false;
+let backupScheduleRequestId = 0;
 let settingsKeyPreviewTimer = null;
 let auditFilterTimer = null;
+let localizationSettingsRequestId = 0;
 const appearanceVisualState = {
 	backgroundImage: "",
 	backgroundBlur: 8,
 	backgroundDim: 35,
 	glassBlur: 18,
-	cardStyle: "liquid-glass",
+	cardStyle: "crystal-glass",
 	animationLevel: "full",
 };
-const accessSyncState = {
+const moduleContrastImage = {
+	src: "",
+	width: 0,
+	height: 0,
+	pixels: null,
+	canvasWidth: 0,
+	canvasHeight: 0,
+	loading: false,
+};
+let moduleContrastFrame = 0;
+let moduleContrastTimer = 0;
+const glassPointerSelector = [
+	".topbar",
+	".panel",
+	".metric",
+	".instance-card",
+	".settings-nav",
+	".overview-banner",
+	".appearance-glass-card",
+	".instance-detail-panel",
+	".velocity-summary-panel",
+	".velocity-settings-panel",
+	".velocity-backend-panel",
+	".audit-instance-stat",
+	".access-sync-section",
+	".settings-scope-panel",
+].join(",");
+const moduleContrastSelector = `${glassPointerSelector}, .section-toolbar, .settings-section-head`;
+let glassPointerFrame = 0;
+let glassPointerElement = null;
+let glassPointerClientX = 0;
+let glassPointerClientY = 0;
+const syncState = {
+	activeTab: "access",
 	sourceId: "",
 	sourceData: null,
 	players: [],
-	selected: new Set(),
+	selectedPlayers: new Set(),
 	targetIds: new Set(),
+	backups: [],
+	selectedBackups: new Set(),
 	preview: null,
+	loading: false,
+};
+const syncScheduleState = {
+	loading: false,
+	loaded: false,
+	saving: false,
+	running: false,
+	data: null,
+	tasks: [],
+	pollTimer: 0,
+};
+const globalSearchState = {
+	open: false,
+	query: "",
+	scope: "",
+	items: [],
+	selectedIndex: 0,
+	loading: false,
+	requestId: 0,
+	timer: 0,
+	commandCatalogRequested: false,
 };
 let commandCatalogState = {
 	items: [],
@@ -243,6 +349,15 @@ let databaseValidationState = {
 	polling: false,
 	pollToken: 0,
 	jobId: null,
+};
+let playerAccessState = {
+	editable: false,
+	serverOnline: false,
+};
+let permissionAccessState = {
+	editable: false,
+	mcdrOnline: false,
+	defaultLevel: "user",
 };
 
 function formatBytes(value) {
@@ -293,10 +408,159 @@ const instanceStateLabels = {
 	idle: "MCDR 在线",
 	stopped: "已停止",
 	"agent-offline": "代理未运行",
+	deleted: "已删除",
 };
 
 function instanceById(id) {
 	return instanceState.items.find((item) => item.id === id) || null;
+}
+
+function primeBackupEnabledFor(item) {
+	return Boolean(item?.plugins?.prime_backup?.enabled);
+}
+
+function pluginEnabledFrom(availability, pluginId) {
+	return Boolean(availability?.[pluginId]?.enabled);
+}
+
+function activePluginAvailability() {
+	if (instanceState.supported) {
+		return instanceById(getActiveInstanceId())?.plugins || null;
+	}
+	return singleInstancePlugins;
+}
+
+function activePluginEnabled(pluginId) {
+	if (!pluginEnabledFrom(activePluginAvailability(), pluginId)) return false;
+	const runtimeKey = instanceState.supported ? getActiveInstanceId() : "__single__";
+	if (runtimePluginState.key === runtimeKey && runtimePluginState.loadedIds) {
+		return runtimePluginState.loadedIds.has(pluginId);
+	}
+	return true;
+}
+
+function activePrimeBackupEnabled() {
+	return activePluginEnabled("prime_backup");
+}
+
+function syncSourcePluginAvailability() {
+	return syncState.sourceData?.plugins || instanceById(syncState.sourceId)?.plugins || null;
+}
+
+function syncSourcePluginEnabled(pluginId) {
+	return pluginEnabledFrom(syncSourcePluginAvailability(), pluginId);
+}
+
+function syncSourcePrimeBackupEnabled() {
+	return syncSourcePluginEnabled("prime_backup");
+}
+
+async function loadPluginAvailability(force = false) {
+	const requestId = ++pluginAvailabilityRequestId;
+	if (instanceState.supported) {
+		if (force) {
+			const instanceIds = new Set();
+			const activeId = getActiveInstanceId();
+			if (activeId) instanceIds.add(activeId);
+			if (activeView === "sync" && syncState.sourceId) instanceIds.add(syncState.sourceId);
+			if (instanceIds.size) {
+				try {
+					const entries = await Promise.all([...instanceIds].map(async (id) => [
+						id,
+						await api(`/api/v1/plugins/availability?instance=${encodeURIComponent(id)}`),
+					]));
+					if (requestId === pluginAvailabilityRequestId) {
+						for (const [id, availability] of entries) {
+							const item = instanceById(id);
+							if (item) item.plugins = availability;
+							if (syncState.sourceId === id && syncState.sourceData) {
+								syncState.sourceData.plugins = availability;
+							}
+						}
+						pluginAvailabilityLastCheckedAt = Date.now();
+					}
+				} catch {
+					// Keep the last known availability when a transient refresh fails.
+				}
+			}
+		}
+		applyPluginAvailability();
+		return;
+	}
+	try {
+		const data = await api("/api/v1/plugins/availability");
+		if (requestId === pluginAvailabilityRequestId) {
+			singleInstancePlugins = data;
+			pluginAvailabilityLastCheckedAt = Date.now();
+		}
+	} catch {
+		// Keep the last known availability during a temporary manager outage.
+	}
+	applyPluginAvailability();
+}
+
+async function refreshPluginAvailabilityIfStale() {
+	if (pluginAvailabilityRefreshing) return;
+	if (Date.now() - pluginAvailabilityLastCheckedAt < 5000) return;
+	pluginAvailabilityRefreshing = true;
+	try {
+		await loadPluginAvailability(true);
+	} finally {
+		pluginAvailabilityRefreshing = false;
+	}
+}
+
+function applyPluginAvailability() {
+	const activeAvailability = activePluginAvailability();
+	const sourceAvailability = syncSourcePluginAvailability();
+	const requiredAvailability = (ids, availability) => ids
+		.filter(Boolean)
+		.every((pluginId) => pluginEnabledFrom(availability, pluginId));
+
+	$$("[data-plugin-required]").forEach((node) => {
+		const required = String(node.dataset.pluginRequired || "").split(/\s+/).filter(Boolean);
+		const available = required.length > 0 && requiredAvailability(required, activeAvailability);
+		node.dataset.pluginAvailable = available ? "true" : "false";
+		node.setAttribute("aria-hidden", available ? "false" : "true");
+	});
+	$$("[data-plugin-source-required]").forEach((node) => {
+		const required = String(node.dataset.pluginSourceRequired || "").split(/\s+/).filter(Boolean);
+		const available = required.length > 0 && requiredAvailability(required, sourceAvailability);
+		node.dataset.pluginSourceAvailable = available ? "true" : "false";
+		node.setAttribute("aria-hidden", available ? "false" : "true");
+	});
+	$$("option[data-plugin-required]").forEach((option) => {
+		const available = option.dataset.pluginAvailable === "true";
+		option.disabled = !available;
+		const select = option.closest("select");
+		if (!available && select?.value === option.value) {
+			select.value = select.options[0]?.value || "";
+		}
+	});
+	$$("[data-plugin-container]").forEach((container) => {
+		const hasHiddenDependent = [...container.querySelectorAll("[data-plugin-required]")]
+			.some((node) => node.dataset.pluginAvailable !== "true");
+		container.classList.toggle("has-hidden-plugin-dependent", hasHiddenDependent);
+	});
+
+	const pbEnabled = activePrimeBackupEnabled();
+	$("#nav-backups")?.classList.toggle("hidden", !pbEnabled);
+	$("#nav-database")?.classList.toggle("hidden", !pbEnabled);
+	$("#open-backup-sync")?.classList.toggle("hidden", !(instanceState.supported && pbEnabled));
+	$$("[data-nav-group]").forEach((group) => {
+		const hasVisibleItem = [...group.querySelectorAll(".nav-item")].some((item) => (
+			!item.classList.contains("hidden") && item.dataset.pluginAvailable !== "false"
+		));
+		group.classList.toggle("hidden", !hasVisibleItem);
+	});
+	const syncPbEnabled = syncSourcePrimeBackupEnabled();
+	if (!pbEnabled && (activeView === "backups" || activeView === "database")) {
+		setActiveView("overview");
+		notify("当前实例未安装或未启用 PrimeBackup 插件，相关页面已隐藏", true);
+	}
+	if (!syncPbEnabled && syncState.activeTab === "backup") {
+		setSyncTab("access");
+	}
 }
 
 function updateInstanceContextBar(item, statusData = null) {
@@ -352,6 +616,7 @@ function updateInstanceContextBar(item, statusData = null) {
 }
 
 function instanceStateTone(item) {
+	if (item?.deleted) return "offline";
 	if (item?.minecraftOnline || item?.minecraftActive) return "online";
 	if (item?.minecraftStarting || item?.agentOnline) return "starting";
 	return "offline";
@@ -359,14 +624,28 @@ function instanceStateTone(item) {
 
 function renderInstanceRow(item) {
 	const current = item.id === getActiveInstanceId();
+	const deleted = Boolean(item.deleted);
 	const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
-	const state = item.state || "agent-offline";
+	const state = deleted ? "deleted" : (item.state || "agent-offline");
 	const stateLabel = instanceStateLabels[state] || state;
-	const online = Boolean(item.minecraftOnline || item.minecraftActive);
-	const starting = Boolean(item.minecraftStarting);
-	const dot = online ? "online" : starting ? "starting" : item.agentOnline ? "starting" : "offline";
+	const online = !deleted && Boolean(item.minecraftOnline || item.minecraftActive);
+	const starting = !deleted && Boolean(item.minecraftStarting);
+	const dot = deleted ? "offline" : online ? "online" : starting ? "starting" : item.agentOnline ? "starting" : "offline";
+	const minecraftLabel = deleted
+		? (online
+			? t("instance.status.minecraftStillRunning", null, "仍运行")
+			: t("instance.status.deleted", null, "已删除"))
+		: online ? "运行中" : starting ? "启动中" : "已停止";
+	const mcdrLabel = deleted
+		? (item.mcdrOnline
+			? t("instance.status.mcdrStillOnline", null, "仍在线")
+			: t("instance.status.deleted", null, "已删除"))
+		: item.mcdrOnline ? "在线" : "已停止";
+	const agentLabel = deleted
+		? (item.agentOnline ? "在线" : t("instance.status.invalidAgent", null, "失效"))
+		: item.agentOnline ? "在线" : "离线";
 	return `
-		<button class="instance-fleet-row ${current ? "current" : ""} ${item.primary ? "primary" : ""}" type="button"
+		<button class="instance-fleet-row ${current ? "current" : ""} ${item.primary ? "primary" : ""} ${deleted ? "deleted" : ""}" type="button"
 			role="option" aria-selected="${current ? "true" : "false"}"
 			data-instance-select="${escapeHtml(item.id)}">
 			<span class="status-dot ${dot}"></span>
@@ -375,19 +654,20 @@ function renderInstanceRow(item) {
 					<strong>${escapeHtml(item.name)}</strong>
 					${item.primary ? '<span class="tag success">主服</span>' : ""}
 					<span class="tag">${escapeHtml(role)}</span>
-					<span class="tag ${online ? "success" : state === "agent-offline" ? "warning" : ""}">${escapeHtml(stateLabel)}</span>
-					${item.hasFabricProxyMod ? '<span class="tag">Velocity 后端</span>' : ""}
+					<span class="tag ${deleted ? "danger" : online ? "success" : state === "agent-offline" ? "warning" : ""}">${escapeHtml(stateLabel)}</span>
+					${!deleted && item.portConflict ? `<span class="tag warning" title="${escapeHtml(item.portConflictReason || "端口配置冲突")}">端口冲突</span>` : ""}
+					${!deleted && item.hasFabricProxyMod ? '<span class="tag">Velocity 后端</span>' : ""}
 				</span>
-				<small>${escapeHtml(item.description || "暂无实例说明")}</small>
+				<small>${escapeHtml(deleted ? (item.missingReason || t("instance.missing.fallback", null, "实例文件已不存在或不完整")) : (item.description || "暂无实例说明"))}</small>
 			</span>
 			<span class="instance-fleet-stats">
-				<span><small>Minecraft</small><strong>${online ? "运行中" : starting ? "启动中" : "已停止"}</strong></span>
-				<span><small>MCDR</small><strong>${item.mcdrOnline ? "在线" : "已停止"}</strong></span>
-				<span><small>端口</small><strong>${escapeHtml(item.gamePort || "-")}</strong></span>
-				<span><small>控制代理</small><strong>${item.agentOnline ? "在线" : "离线"}</strong></span>
+				<span><small>Minecraft</small><strong>${minecraftLabel}</strong></span>
+				<span><small>MCDR</small><strong>${mcdrLabel}</strong></span>
+				<span><small>端口</small><strong>${escapeHtml(deleted ? "-" : (item.gamePort || "-"))}</strong></span>
+				<span><small>控制代理</small><strong>${agentLabel}</strong></span>
 			</span>
 			<span class="instance-fleet-tail">
-				<span class="tag ${current ? "success" : ""}">${current ? "当前管理" : "选择"}</span>
+				<span class="tag ${deleted ? "danger" : current ? "success" : ""}">${deleted ? t("instance.status.cleanupOnly", null, "仅可删除") : current ? "当前管理" : "管理"}</span>
 				<i data-lucide="chevron-right"></i>
 			</span>
 		</button>
@@ -404,8 +684,22 @@ function renderInstanceWorkbench(item) {
 	const consoleButton = $("#instance-workbench-console");
 	const toggleButton = $("#instance-workbench-toggle");
 	const restartButton = $("#instance-workbench-restart");
+	const deleteButton = $("#instance-workbench-delete");
 	const selectedTag = $("#instance-fleet-selected-tag");
+	const detailPanel = $("#instance-detail-panel");
+	const detailContent = detailPanel?.querySelector(".instance-detail-content");
+	const detailTabs = $$(".instance-detail-tab");
 	if (!dot || !name || !description || !tags || !facts || !alerts) return;
+	const setDetailInteractive = (interactive) => {
+		detailPanel?.classList.toggle("instance-deleted", !interactive);
+		if (detailContent) {
+			detailContent.inert = !interactive;
+			detailContent.setAttribute("aria-disabled", interactive ? "false" : "true");
+		}
+		detailTabs.forEach((button) => {
+			button.disabled = !interactive;
+		});
+	};
 	if (!item) {
 		dot.className = "status-dot offline";
 		name.textContent = "未选择实例";
@@ -430,74 +724,166 @@ function renderInstanceWorkbench(item) {
 			delete restartButton.dataset.instanceAction;
 			delete restartButton.dataset.instanceId;
 		}
+		if (deleteButton) {
+			deleteButton.disabled = true;
+			deleteButton.title = "";
+			delete deleteButton.dataset.instanceDelete;
+			const label = deleteButton.querySelector("span");
+			if (label) label.textContent = "删除实例";
+		}
+		setDetailInteractive(true);
 		return;
 	}
+	const deleted = Boolean(item.deleted);
 	const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
-	const state = item.state || "agent-offline";
+	const state = deleted ? "deleted" : (item.state || "agent-offline");
 	const stateLabel = instanceStateLabels[state] || state;
 	const online = Boolean(item.minecraftOnline || item.minecraftActive);
 	const starting = Boolean(item.minecraftStarting);
-	const stopping = online || starting;
+	const mcdrOnline = Boolean(item.mcdrOnline);
+	const stopping = online || starting || (deleted && mcdrOnline);
 	dot.className = `status-dot ${instanceStateTone(item)}`;
 	name.textContent = item.name;
-	description.textContent = item.description || "暂无实例说明";
+	description.textContent = deleted
+		? (item.missingReason || t("instance.missing.fallback", null, "实例文件已不存在或不完整"))
+		: (item.description || "暂无实例说明");
 	tags.innerHTML = [
 		item.primary ? '<span class="tag success">主服核心</span>' : "",
 		`<span class="tag">${escapeHtml(role)}</span>`,
-		`<span class="tag ${online ? "success" : state === "agent-offline" ? "warning" : ""}">${escapeHtml(stateLabel)}</span>`,
-		item.hasFabricProxyMod ? '<span class="tag">Velocity 后端</span>' : "",
+		`<span class="tag ${deleted ? "danger" : online ? "success" : state === "agent-offline" ? "warning" : ""}">${escapeHtml(stateLabel)}</span>`,
+		!deleted && item.portConflict ? '<span class="tag warning">端口冲突</span>' : "",
+		!deleted && item.hasFabricProxyMod ? '<span class="tag">Velocity 后端</span>' : "",
 	].filter(Boolean).join("");
 	if (selectedTag) selectedTag.textContent = `当前：${item.name}`;
+	const minecraftLabel = deleted
+		? (online
+			? t("instance.missing.minecraftStillRunning", null, "仍运行（数据已删除）")
+			: t("instance.status.deleted", null, "已删除"))
+		: online ? "运行中" : starting ? "启动中" : "已停止";
+	const mcdrLabel = deleted
+		? (mcdrOnline
+			? t("instance.missing.mcdrStillOnline", null, "仍在线（数据已删除）")
+			: t("instance.status.deleted", null, "已删除"))
+		: mcdrOnline ? "在线" : "已停止";
 	facts.innerHTML = `
 		<div><small>实例 ID</small><code>${escapeHtml(item.id)}</code></div>
-		<div><small>Minecraft</small><strong>${online ? "运行中" : starting ? "启动中" : "已停止"}</strong></div>
-		<div><small>MCDR</small><strong>${item.mcdrOnline ? "在线" : "已停止"}</strong></div>
-		<div><small>端口 / 自动启动</small><strong>${escapeHtml(item.gamePort || "-")} · ${item.autoStart ? "自动" : "手动"}</strong></div>
-		<div><small>运行环境</small><strong>${item.primary ? "主服核心环境" : item.sharedRuntime ? "复用主服运行时" : "独立运行时"}</strong></div>
+		<div><small>Minecraft</small><strong>${minecraftLabel}</strong></div>
+		<div><small>MCDR</small><strong>${mcdrLabel}</strong></div>
+		<div><small>端口 / 自动启动</small><strong>${escapeHtml(deleted ? "-" : `${item.gamePort || "-"} · ${item.autoStart ? "自动" : "手动"}`)}</strong></div>
+		<div><small>运行环境</small><strong>${deleted ? t("instance.missing.runtimeInvalid", null, "实例登记失效") : item.primary ? "主服核心环境" : item.sharedRuntime ? "复用主服运行时" : "独立运行时"}</strong></div>
 		<div class="wide"><small>服务端目录</small><code>${escapeHtml(displayPath(item.serverDirectory || "."))}</code></div>
 	`;
 	const missingComponents = [];
-	if (!item.hasServerJar) missingComponents.push("服务端启动 JAR");
-	if (!item.hasFabricMod) missingComponents.push("PrimeBackup Fabric 模组");
-	const errorNotice = item.lastStartupError
-		? `<div class="field-note warning"><strong>最近错误：</strong>${escapeHtml(item.lastStartupError)}</div>`
+	if (!deleted && !item.hasServerJar) missingComponents.push("服务端启动 JAR");
+	if (!deleted && !item.hasFabricMod) missingComponents.push("PrimeBackup Fabric 模组");
+	const portNotice = !deleted && item.portConflict
+		? `<div class="field-note warning port-conflict-notice">
+				<span><strong>端口冲突：</strong>${escapeHtml(
+					friendlyErrorText(
+						item.portConflictReason,
+						item.portConflictCode,
+						item.portConflictParams,
+					),
+				)}</span>
+			</div>`
 		: "";
-	const componentNotice = missingComponents.length
+	const deletedNotice = deleted
+		? `<div class="field-note warning instance-deleted-notice">
+				<span><strong>${escapeHtml(t("instance.missing.label", null, "实例已删除："))}</strong>${escapeHtml(
+					item.missingReason || t("instance.missing.fallback", null, "实例文件已不存在或不完整"),
+				)}。
+				${escapeHtml(t("instance.missing.operationsBlocked", null, "启动、重启、控制台与配置修改操作已屏蔽；"))}${escapeHtml(
+					stopping
+						? t("instance.missing.runningHint", null, "请先停止仍在运行的服务，再删除实例登记。")
+						: t("instance.missing.cleanupHint", null, "可直接删除实例登记，删除前会备份关键文件。"),
+				)}</span>
+			</div>`
+		: "";
+	const errorNotice = item.lastStartupError
+		? `<div class="field-note warning"><strong>最近错误：</strong>${escapeHtml(
+				friendlyErrorText(item.lastStartupError, item.lastErrorCode, item.lastErrorParams),
+			)}</div>`
+		: "";
+	const componentNotice = deleted ? "" : missingComponents.length
 		? `<div class="field-note warning component-notice">
 				<span><strong>待补齐：</strong>${escapeHtml(missingComponents.join("、"))}。补齐时只复制主服缺失的组件，不覆盖已有文件。</span>
 				${item.primary ? "" : `<button class="button secondary" type="button" data-instance-action="prepare_components" data-instance-id="${escapeHtml(item.id)}"><i data-lucide="copy-plus"></i>从主服补齐</button>`}
 			</div>`
 		: `<div class="component-ready-note"><i data-lucide="circle-check"></i><span>运行组件完整 · MCDR/PB 插件自动准备${item.hasFabricProxyMod ? " · Velocity 后端已就绪" : ""}</span></div>`;
-	alerts.innerHTML = `${errorNotice}${componentNotice}`;
+	const operationNotice = instanceState.operation?.active
+		? `<div class="sync-operation-banner">
+				<i data-lucide="lock"></i>
+				<span>控制中心正在执行「${escapeHtml(instanceState.operation.label || "实例或同步操作")}」，期间暂时锁定实例启停与重启。</span>
+			</div>`
+		: "";
+	alerts.innerHTML = `${operationNotice}${deletedNotice}${portNotice}${errorNotice}${componentNotice}`;
 	if (consoleButton) {
-		consoleButton.disabled = item.enabled === false;
+		consoleButton.disabled = item.enabled === false || deleted;
 		consoleButton.dataset.instanceEnter = item.id;
 	}
 	if (toggleButton) {
-		toggleButton.disabled = item.enabled === false;
-		toggleButton.dataset.instanceAction = stopping ? "stop" : "start";
-		toggleButton.dataset.instanceId = item.id;
-		toggleButton.className = stopping ? "button secondary danger-quiet" : "button secondary";
-		toggleButton.innerHTML = stopping
-			? '<i data-lucide="square"></i><span>停止实例</span>'
-			: '<i data-lucide="play"></i><span>启动实例</span>';
+		if (deleted) {
+			toggleButton.disabled = !stopping || Boolean(instanceState.operation?.active);
+			if (stopping) {
+				toggleButton.dataset.instanceAction = "stop";
+				toggleButton.dataset.instanceId = item.id;
+				toggleButton.className = "button secondary danger-quiet";
+				toggleButton.innerHTML = `<i data-lucide="square"></i><span>${escapeHtml(t("instance.missing.stopRunning", null, "停止运行中的实例"))}</span>`;
+			} else {
+				delete toggleButton.dataset.instanceAction;
+				delete toggleButton.dataset.instanceId;
+				toggleButton.className = "button secondary";
+				toggleButton.innerHTML = `<i data-lucide="trash-2"></i><span>${escapeHtml(t("instance.missing.invalidLabel", null, "实例已失效"))}</span>`;
+			}
+		} else {
+			toggleButton.disabled = item.enabled === false || Boolean(instanceState.operation?.active);
+			toggleButton.dataset.instanceAction = stopping ? "stop" : "start";
+			toggleButton.dataset.instanceId = item.id;
+			toggleButton.className = stopping ? "button secondary danger-quiet" : "button secondary";
+			toggleButton.innerHTML = stopping
+				? '<i data-lucide="square"></i><span>停止实例</span>'
+				: '<i data-lucide="play"></i><span>启动实例</span>';
+		}
 	}
 	if (restartButton) {
-		restartButton.disabled = item.enabled === false;
-		restartButton.dataset.instanceAction = "restart";
-		restartButton.dataset.instanceId = item.id;
+		restartButton.disabled = deleted || item.enabled === false || Boolean(instanceState.operation?.active);
+		if (deleted) {
+			delete restartButton.dataset.instanceAction;
+			delete restartButton.dataset.instanceId;
+		} else {
+			restartButton.dataset.instanceAction = "restart";
+			restartButton.dataset.instanceId = item.id;
+		}
 	}
+	if (deleteButton) {
+		deleteButton.disabled = item.primary || Boolean(instanceState.operation?.active);
+		deleteButton.dataset.instanceDelete = item.id;
+		deleteButton.title = item.primary
+			? t("instance.delete.primaryProtected", null, "主实例受保护，不能删除")
+			: deleted
+				? t("instance.missing.cleanupTitle", null, "清理实例登记（可选择是否删除全部数据）")
+				: t("instance.delete.action", null, "删除实例");
+		const label = deleteButton.querySelector("span");
+		if (label) {
+			label.textContent = deleted
+				? t("instance.missing.cleanRegistration", null, "清理实例登记")
+				: t("instance.delete.action", null, "删除实例");
+		}
+	}
+	setDetailInteractive(!deleted);
 }
 
 function renderInstanceSelector() {
 	const card = $("#sidebar-instance-switcher");
 	const tabs = $("#instance-tabs");
 	const select = $("#instance-switcher");
+	const manageSelect = $("#manage-instance-select");
 	const groupButton = $("#context-open-instances");
 	if (card) card.classList.toggle("single", !instanceState.supported || !instanceState.items.length);
 	if (!instanceState.supported || !instanceState.items.length) {
 		tabs?.classList.add("hidden");
 		groupButton?.classList.add("hidden");
+		if (manageSelect) manageSelect.innerHTML = "";
 		setActiveInstanceId("");
 		updateInstanceContextBar(null, status);
 		renderInstanceDetailTabs();
@@ -512,19 +898,20 @@ function renderInstanceSelector() {
 	const activeId = getActiveInstanceId();
 	if (tabs) {
 		tabs.innerHTML = instanceState.items.map((item) => {
+			const deleted = Boolean(item.deleted);
 			const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
-			const online = Boolean(item.minecraftOnline || item.minecraftActive);
-			const starting = Boolean(item.minecraftStarting);
-			const dot = online ? "online" : starting ? "starting" : item.agentOnline ? "starting" : "offline";
+			const online = !deleted && Boolean(item.minecraftOnline || item.minecraftActive);
+			const starting = !deleted && Boolean(item.minecraftStarting);
+			const dot = deleted ? "offline" : online ? "online" : starting ? "starting" : item.agentOnline ? "starting" : "offline";
 			return `
-				<button class="instance-tab ${item.id === activeId ? "active" : ""}" type="button"
+				<button class="instance-tab ${item.id === activeId ? "active" : ""} ${deleted ? "deleted" : ""}" type="button"
 					role="tab" aria-selected="${item.id === activeId ? "true" : "false"}"
 					data-instance-switch="${escapeHtml(item.id)}"
-					title="${escapeHtml(item.primary ? "主服 · " : "")}${escapeHtml(item.name)} · 端口 ${escapeHtml(item.gamePort || "-")}">
+					title="${escapeHtml(item.primary ? "主服 · " : "")}${escapeHtml(item.name)} · ${deleted ? escapeHtml(t("instance.status.deleted", null, "已删除")) : `端口 ${escapeHtml(item.gamePort || "-")}`}">
 					<span class="status-dot ${dot}"></span>
 					<span class="instance-tab-copy">
 						<strong>${escapeHtml(item.primary ? `主服 · ${item.name}` : item.name)}</strong>
-						<small>${escapeHtml(role)} · ${escapeHtml(item.gamePort || "-")}</small>
+						<small>${escapeHtml(deleted ? t("instance.status.deleted", null, "已删除") : role)} · ${escapeHtml(deleted ? "-" : (item.gamePort || "-"))}</small>
 					</span>
 				</button>
 			`;
@@ -534,12 +921,40 @@ function renderInstanceSelector() {
 		select.innerHTML = instanceState.items.map((item) => {
 			const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
 			const primary = item.primary ? "主服 · " : "";
-			return `<option value="${escapeHtml(item.id)}">${escapeHtml(primary + item.name)} (${escapeHtml(role)})</option>`;
+			const suffix = item.deleted ? ` · ${t("instance.status.deleted", null, "已删除")}` : "";
+			return `<option value="${escapeHtml(item.id)}">${escapeHtml(primary + item.name)} (${escapeHtml(role)})${suffix}</option>`;
 		}).join("");
 		select.value = activeId;
 	}
+	if (manageSelect) {
+		manageSelect.innerHTML = instanceState.items.map((item) => {
+			const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
+			const primary = item.primary ? "主服 · " : "";
+			const suffix = item.deleted ? ` · ${t("instance.status.deleted", null, "已删除")}` : "";
+			return `<option value="${escapeHtml(item.id)}">${escapeHtml(primary + item.name)} (${escapeHtml(role)})${suffix}</option>`;
+		}).join("");
+		manageSelect.value = activeId;
+	}
 	updateInstanceContextBar(instanceById(activeId));
 	renderInstanceDetailTabs();
+	syncInstanceTransferAddress();
+}
+
+function syncInstanceTransferAddress(force = false) {
+	const input = $("#instance-transfer-address");
+	if (!input) return;
+	if (force) instanceTransferDirty = false;
+	const item = instanceState.supported ? instanceById(getActiveInstanceId()) : null;
+	if (force || (!instanceTransferDirty && document.activeElement !== input)) {
+		input.value = item?.transferAddress || "";
+	}
+	input.disabled = !instanceState.supported || !item || Boolean(item.deleted);
+	const button = $("#save-instance-transfer-address");
+	if (button) button.disabled = !instanceState.supported || !item || Boolean(item.deleted);
+	const effective = $("#instance-transfer-effective");
+	if (effective) {
+		effective.textContent = `当前生效地址：${item?.transferTarget || "-"}`;
+	}
 }
 
 function renderInstanceDetailTabs() {
@@ -551,13 +966,14 @@ function renderInstanceDetailTabs() {
 	}
 	const activeId = getActiveInstanceId();
 	target.innerHTML = instanceState.items.map((item) => {
+		const deleted = Boolean(item.deleted);
 		const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
-		const online = Boolean(item.minecraftOnline || item.minecraftActive);
+		const online = !deleted && Boolean(item.minecraftOnline || item.minecraftActive);
 		return `
-			<button class="instance-detail-instance-tab ${item.id === activeId ? "active" : ""}" type="button"
+			<button class="instance-detail-instance-tab ${item.id === activeId ? "active" : ""} ${deleted ? "deleted" : ""}" type="button"
 				data-instance-switch="${escapeHtml(item.id)}">
-				<span class="status-dot ${online ? "online" : item.agentOnline ? "starting" : "offline"}"></span>
-				<span><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.primary ? "主服" : role)} · ${escapeHtml(item.id)}</small></span>
+				<span class="status-dot ${deleted ? "offline" : online ? "online" : item.agentOnline ? "starting" : "offline"}"></span>
+				<span><strong>${escapeHtml(item.name)}</strong><small>${deleted ? escapeHtml(t("instance.status.deleted", null, "已删除")) : escapeHtml(item.primary ? "主服" : role)} · ${escapeHtml(item.id)}</small></span>
 			</button>
 		`;
 	}).join("");
@@ -613,6 +1029,7 @@ function renderInstances() {
 	renderIcons();
 	renderOverviewOrchestrator();
 	renderVelocityWidgets();
+	if (activeView === "instance-manage") applyInstanceAutoStartOverride();
 }
 
 function renderOverviewOrchestrator() {
@@ -653,45 +1070,53 @@ function renderOverviewOrchestrator() {
 	const list = $("#orchestrator-instance-list");
 	if (list) {
 		list.innerHTML = items.map((item) => {
+			const deleted = Boolean(item.deleted);
 			const role = instanceRoleLabels[item.role] || instanceRoleLabels.custom;
-			const stateLabel = instanceStateLabels[item.state] || item.state || "未知";
-			const onlineItem = item.minecraftOnline || item.minecraftActive;
+			const stateLabel = deleted
+				? t("instance.status.deleted", null, "已删除")
+				: (instanceStateLabels[item.state] || item.state || "未知");
+			const onlineItem = !deleted && (item.minecraftOnline || item.minecraftActive);
+			const current = item.id === activeId;
 			return `
-				<article class="orchestrator-instance ${item.id === activeId ? "current" : ""} ${item.primary ? "primary" : ""}">
-					<div class="orchestrator-instance-main">
-						<span class="status-dot ${onlineItem ? "online" : item.agentOnline ? "starting" : "offline"}"></span>
-						<div>
+				<button type="button" class="orchestrator-instance ${current ? "current" : ""} ${item.primary ? "primary" : ""} ${deleted ? "deleted" : ""}"
+					data-instance-switch="${escapeHtml(item.id)}" aria-pressed="${current ? "true" : "false"}">
+					<span class="orchestrator-instance-main">
+						<span class="status-dot ${deleted ? "offline" : onlineItem ? "online" : item.agentOnline ? "starting" : "offline"}"></span>
+						<span class="orchestrator-instance-copy">
 							<strong>${escapeHtml(item.name)} ${item.primary ? '<span class="tag success">主服</span>' : ""}</strong>
-							<small>${escapeHtml(role)} · ${escapeHtml(stateLabel)} · 端口 ${escapeHtml(item.gamePort || "-")}${item.sharedRuntime ? " · 复用主服运行时" : ""}</small>
-						</div>
-					</div>
-					<button class="button secondary" type="button" data-instance-switch="${escapeHtml(item.id)}">
-						${item.id === activeId ? "当前" : "切换"}
-					</button>
-				</article>
+							<small>${escapeHtml(role)} · ${escapeHtml(stateLabel)} · ${deleted ? escapeHtml(t("instance.status.registrationOnly", null, "仅可清理登记")) : `端口 ${escapeHtml(item.gamePort || "-")}${item.portConflict ? " · 端口冲突" : ""}${item.sharedRuntime ? " · 复用主服运行时" : ""}`}</small>
+						</span>
+					</span>
+					${current ? '<span class="orchestrator-current-mark"><i data-lucide="check"></i>当前</span>' : ""}
+				</button>
 			`;
 		}).join("");
 	}
 	renderIcons();
+	scheduleModuleContrastRefresh(40, true);
 }
 
 async function loadInstances(force = false) {
 	if (!instanceState.supported || instanceState.loading) return;
-	if (!force && instanceState.loaded && activeView !== "instances") return;
+	if (!force && instanceState.loaded && activeView !== "instances" && activeView !== "instance-manage") return;
 	instanceState.loading = true;
 	try {
 		const payload = await api("/api/v1/instances");
 		instanceState.items = Array.isArray(payload.instances) ? payload.instances : [];
 		instanceState.defaultId = payload.defaultInstanceId || "";
+		instanceState.operation = payload.operation || null;
 		if (payload.velocity) velocityState = payload.velocity;
 		instanceState.loaded = true;
+		observeLifecycleItems(instanceState.items);
 		renderInstanceSelector();
 		renderInstances();
 		populateAuditInstanceFilter();
+		applyPluginAvailability();
+		pluginAvailabilityLastCheckedAt = Date.now();
 	} catch (error) {
-		if (activeView === "instances") {
+		if (activeView === "instances" || activeView === "instance-manage") {
 			const list = $("#instance-list");
-			if (list) list.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+			if (list) list.innerHTML = `<div class="empty">${escapeHtml(friendlyErrorText(error))}</div>`;
 		}
 	} finally {
 		instanceState.loading = false;
@@ -708,8 +1133,10 @@ async function initInstances() {
 		instanceState.supported = true;
 		instanceState.items = Array.isArray(payload.instances) ? payload.instances : [];
 		instanceState.defaultId = payload.defaultInstanceId || "";
+		instanceState.operation = payload.operation || null;
 		if (payload.velocity) velocityState = payload.velocity;
 		instanceState.loaded = true;
+		observeLifecycleItems(instanceState.items);
 		const activeId = getActiveInstanceId();
 		if (activeId && instanceById(activeId)) {
 			setActiveInstanceId(activeId);
@@ -720,17 +1147,24 @@ async function initInstances() {
 		renderInstances();
 		populateAuditInstanceFilter();
 		$("#control-center-restart-card")?.classList.remove("hidden");
+		$("#nav-instances")?.classList.remove("hidden");
+		$("#nav-instance-manage")?.classList.remove("hidden");
+		$("#nav-sync")?.classList.remove("hidden");
+		$("#open-backup-sync")?.classList.remove("hidden");
 		const shutdown = $("#shutdown-manager");
 		if (shutdown) {
 			shutdown.title = "安全停止全部实例后关闭控制中心";
 			const label = shutdown.querySelector("span");
-			if (label) label.textContent = "关闭控制中心";
+			if (label) label.textContent = t("topbar.shutdown", null, "关闭控制中心");
 		}
 		renderVelocityWidgets();
+		applyPluginAvailability();
+		pluginAvailabilityLastCheckedAt = Date.now();
 		return true;
 	} catch {
 		instanceState.supported = false;
 		$("#nav-instances")?.classList.add("hidden");
+		$("#nav-instance-manage")?.classList.add("hidden");
 		renderInstanceSelector();
 		return false;
 	}
@@ -738,6 +1172,9 @@ async function initInstances() {
 
 async function switchToInstance(id, targetView = "") {
 	if (!id) return;
+	if (targetView === "console" && instanceById(id)?.deleted) {
+		targetView = "instance-manage";
+	}
 	const previous = getActiveInstanceId();
 	const changed = previous !== id;
 	if (changed) {
@@ -745,8 +1182,12 @@ async function switchToInstance(id, targetView = "") {
 		backupCache = [];
 		temporaryBackupCache = [];
 		settingsDirty = false;
+		instanceTransferDirty = false;
 		$("#settings-save-status")?.classList.add("hidden");
 		consoleLinesBySource = { mcdr: [], minecraft: [] };
+		consoleClearMarkers = { mcdr: null, minecraft: null };
+		consoleCounts = { mcdr: 0, minecraft: 0 };
+		resetConsoleRenderState();
 		commandCatalogState.loaded = false;
 		commandCatalogState.items = [];
 		const url = new URL(location.href);
@@ -755,7 +1196,9 @@ async function switchToInstance(id, targetView = "") {
 	}
 	closeServiceMenu();
 	renderInstanceSelector();
+	syncInstanceTransferAddress(true);
 	renderInstances();
+	applyPluginAvailability();
 	if (targetView && targetView !== activeView) {
 		setActiveView(targetView);
 	} else if (changed) {
@@ -766,24 +1209,157 @@ async function switchToInstance(id, targetView = "") {
 		notify(`已切换到 ${active?.name || id}`);
 		await loadStatus();
 		await loadVelocityStatus();
+		scheduleModuleContrastRefresh(80, true);
 	}
 }
 
 async function runInstanceAction(id, action) {
+	const targetItem = id ? instanceById(id) : null;
+	if (targetItem?.deleted && action !== "stop") {
+		const detail = friendlyErrorText(
+			targetItem.missingReason || t("instance.missing.fallback", null, "实例文件已不存在或不完整"),
+			"E_INSTANCE_DELETED",
+			{ instance: targetItem.name },
+		);
+		notify(detail, true);
+		pushLifecycleToast(
+			targetItem.name,
+			t("instance.toast.actionBlocked", null, "操作已屏蔽"),
+			detail,
+			"warning",
+		);
+		return;
+	}
+	const pendingIds = [];
+	const pendingAction = action === "restart"
+		? "restart"
+		: action === "start"
+			? "start"
+			: action === "stop"
+				? "stop"
+				: "";
+	if (id && pendingAction && beginLifecycleAction(id, pendingAction)) {
+		pendingIds.push(id);
+	} else if (action === "start_all" || action === "stop_all") {
+		const itemAction = action === "start_all" ? "start" : "stop";
+		for (const item of instanceState.items) {
+			if (!item?.id || item.enabled === false) continue;
+			if (action === "start_all" && item.deleted) continue;
+			if (beginLifecycleAction(item.id, itemAction)) pendingIds.push(item.id);
+		}
+	}
 	try {
 		const result = await post("/api/v1/instances/action", { id, action });
-		const combined = result?.results
-			? result.results.map((item) => `${item.id}: ${item.ok ? "成功" : item.error || "失败"}`).join("；")
-			: result?.message || "实例操作已提交";
-		notify(combined || "实例操作已提交");
+		if (Array.isArray(result?.results)) {
+			const failures = result.results
+				.filter((item) => !item.ok)
+				.map((item) => ({
+					...item,
+					name: item.name || instanceById(item.id)?.name || item.id,
+				}));
+			if (result.velocity && result.velocity.ok === false) {
+				failures.push({
+					id: "velocity",
+					name: "Velocity 代理",
+					error: result.velocity.error,
+					errorCode: result.velocity.errorCode,
+					errorParams: result.velocity.errorParams,
+				});
+			}
+			const succeeded = result.results.filter((item) => item.ok).length;
+			const actionLabel = action === "start_all"
+				? "批量启动"
+				: action === "stop_all"
+					? "批量停止"
+					: "实例操作";
+			if (!failures.length) {
+				notify(`${actionLabel}完成：成功 ${succeeded} 个实例`);
+			} else {
+				const details = failures.map((item) => (
+					`${item.name}：${friendlyErrorText(item.error || "操作失败", item.errorCode, item.errorParams)}`
+				)).join("；");
+				notify(
+					`${actionLabel}完成：成功 ${succeeded} 个，失败 ${failures.length} 个。${details}`,
+					true,
+				);
+			}
+			for (const failure of failures) {
+				if (failure.id && failure.id !== "velocity") {
+					clearLifecyclePending(failure.id);
+				}
+				pushToast(
+					`${failure.name} · ${actionLabel}失败`,
+					friendlyErrorText(
+						failure.error || "操作失败",
+						failure.errorCode,
+						failure.errorParams,
+					),
+					"error",
+				);
+			}
+		} else {
+			notify(result?.message || "实例操作已提交");
+		}
 		await loadInstances(true);
 		if (!id) await loadVelocityStatus();
-		if (id && id === getActiveInstanceId()) {
-			setTimeout(() => loadStatus(), 600);
-		}
+		await refreshLifecycleStatus(
+			id || getActiveInstanceId(),
+			action.includes("stop") ? "stopped" : action.includes("start") ? "running" : "restart",
+		);
 	} catch (error) {
-		notify(error.message || "实例操作失败", true);
+		for (const pendingId of pendingIds) clearLifecyclePending(pendingId);
+		const failureName = targetItem?.name || (id ? id : "实例操作");
+		const failureTitle = action === "restart"
+			? t("instance.toast.restartFailed", null, "重启失败")
+			: action === "start"
+				? t("instance.toast.startFailed", null, "启动失败")
+				: action === "stop"
+					? t("instance.toast.stopFailed", null, "停止失败")
+					: action === "start_all"
+						? t("instance.toast.batchStartFailed", null, "批量启动失败")
+						: action === "stop_all"
+							? t("instance.toast.batchStopFailed", null, "批量停止失败")
+							: t("instance.toast.operationFailed", null, "操作失败");
+		pushToast(
+			`${failureName} · ${failureTitle}`,
+			friendlyErrorText(error),
+			"error",
+		);
+		notify(error, true);
 	}
+}
+
+async function refreshLifecycleStatus(id, target = "restart") {
+	const rounds = target === "restart" || target === "running" ? 12 : 18;
+	for (let round = 0; round < rounds; round++) {
+		await new Promise((resolve) => setTimeout(resolve, round === 0 ? 300 : 500));
+		if (instanceState.supported) await loadInstances(true);
+		if (!id || id === getActiveInstanceId()) await loadStatus();
+		if (!instanceState.supported) {
+			const mcdrOnline = Boolean(status?.mcdrOnline ?? status?.process?.running);
+			const minecraftOnline = Boolean(
+				status?.minecraftOnline
+				|| status?.minecraftActive
+				|| status?.minecraftStarting
+				|| status?.serverOnline
+			);
+			if (target === "stopped" && !mcdrOnline && !minecraftOnline) break;
+			if (target === "running" && (mcdrOnline || minecraftOnline)) break;
+			if (target === "mc_stopped" && !minecraftOnline) break;
+			continue;
+		}
+		const item = id ? instanceById(id) : null;
+		if (!item) continue;
+		const minecraftRunning = Boolean(item.minecraftOnline || item.minecraftActive || item.minecraftStarting);
+		const stopped = !minecraftRunning
+			&& !item.minecraftStarting
+			&& (target === "mc_stopped" || !item.mcdrOnline);
+		if (target === "stopped" && stopped) break;
+		if (target === "mc_stopped" && !minecraftRunning) break;
+		if (target === "running" && (minecraftRunning || item.mcdrOnline)) break;
+	}
+	if (!id || id === getActiveInstanceId()) await loadStatus();
+	if (instanceState.supported) await loadVelocityStatus();
 }
 
 function velocityStatusLabel(v) {
@@ -955,7 +1531,7 @@ async function loadVelocityStatus() {
 		renderVelocityWidgets();
 		renderOverviewOrchestrator();
 	} catch (error) {
-		if (activeView === "instances" || (activeView === "settings" && activeSettingsTab === "velocity")) {
+		if (activeView === "instances" || activeView === "instance-manage" || (activeView === "settings" && activeSettingsTab === "velocity")) {
 			showPanelSaveStatus("#velocity-save-status", `读取 Velocity 状态失败：${error.message}`, true);
 		}
 	}
@@ -985,45 +1561,323 @@ function openInstanceCreateDialog() {
 	const dialog = $("#instance-create-dialog");
 	if (!dialog) return;
 	$("#instance-create-form")?.reset();
+	const autoStart = $("#instance-auto-start");
+	if (autoStart) autoStart.checked = false;
 	dialog.showModal();
 	renderIcons();
 	setTimeout(() => $("#instance-id")?.focus(), 40);
 }
 
+function openInstanceDeleteDialog(id) {
+	const item = instanceById(id);
+	if (!item) {
+		notify(t("instance.delete.notFound", null, "未找到要删除的实例"), true);
+		return;
+	}
+	if (item.primary) {
+		notify(t("instance.delete.primaryProtected", null, "主实例受保护，不能删除"), true);
+		return;
+	}
+	const dialog = $("#instance-delete-dialog");
+	if (!dialog) return;
+	instanceDeleteState = { id: item.id, name: item.name, busy: false };
+	$("#instance-delete-form")?.reset();
+	const nameNode = $("#instance-delete-name");
+	const idNode = $("#instance-delete-id");
+	const hintNode = $("#instance-delete-name-hint");
+	const backupNode = $("#instance-delete-backup-path");
+	if (nameNode) nameNode.textContent = item.name;
+	if (idNode) idNode.textContent = item.id;
+	if (hintNode) hintNode.textContent = item.name;
+	if (backupNode) {
+		backupNode.textContent = t(
+			"instance.delete.backupPreview",
+			{ id: item.id },
+			`PrimeBackupControl/backups/deleted-instances/${item.id}/<时间>/`,
+		);
+	}
+	syncInstanceDeleteDialogState();
+	dialog.showModal();
+	renderIcons();
+	setTimeout(() => $("#instance-delete-confirm-name")?.focus(), 40);
+}
+
+function syncInstanceDeleteDialogState() {
+	const dialog = $("#instance-delete-dialog");
+	const dataToggle = $("#instance-delete-data");
+	const dataRow = dialog?.querySelector(".instance-delete-data-row");
+	const dataWarning = $("#instance-delete-data-warning");
+	const nameInput = $("#instance-delete-confirm-name");
+	const confirmToggle = $("#instance-delete-confirm");
+	const submit = $("#instance-delete-submit");
+	const submitLabel = submit?.querySelector("span");
+	const deleteAll = Boolean(dataToggle?.checked);
+	dataRow?.classList.toggle("danger-armed", deleteAll);
+	dataWarning?.classList.toggle("hidden", !deleteAll);
+	const nameMatches = Boolean(
+		instanceDeleteState.id
+		&& nameInput
+		&& nameInput.value.trim() === instanceDeleteState.name
+	);
+	if (submit) {
+		submit.disabled = instanceDeleteState.busy
+			|| !confirmToggle?.checked
+			|| !nameMatches;
+	}
+	if (submitLabel) {
+		submitLabel.textContent = instanceDeleteState.busy
+			? t("instance.delete.submitting", null, "正在备份并删除...")
+			: deleteAll
+				? t("instance.delete.submitData", null, "永久删除实例与全部数据")
+				: t("instance.delete.submit", null, "删除实例");
+	}
+}
+
+async function submitInstanceDelete() {
+	if (instanceDeleteState.busy || !instanceDeleteState.id) return;
+	const id = instanceDeleteState.id;
+	const name = instanceDeleteState.name;
+	const nameInput = $("#instance-delete-confirm-name");
+	const confirmToggle = $("#instance-delete-confirm");
+	if (nameInput?.value.trim() !== name || !confirmToggle?.checked) {
+		syncInstanceDeleteDialogState();
+		return;
+	}
+	const deleteData = Boolean($("#instance-delete-data")?.checked);
+	if (deleteData && !confirm(
+		t(
+			"instance.delete.dataConfirm",
+			{ name },
+			`你已勾选删除实例“${name}”的全部数据，包括世界、模组、插件、MCDR 工作区和 PrimeBackup 数据。`
+				+ "删除后无法恢复。确认继续？",
+		),
+	)) {
+		return;
+	}
+	const finalMessage = deleteData
+		? t(
+			"instance.delete.finalConfirmData",
+			{ name },
+			`最终确认：永久删除实例“${name}”及其全部数据？此操作不可撤销。`,
+		)
+		: t(
+			"instance.delete.finalConfirmKeep",
+			{ name },
+			`最终确认：从控制中心删除实例“${name}”？实例文件会保留在磁盘，仅移除控制中心登记。`,
+		);
+	if (!confirm(finalMessage)) return;
+	instanceDeleteState.busy = true;
+	syncInstanceDeleteDialogState();
+	try {
+		const result = await post("/api/v1/instances/delete", {
+			id,
+			confirm: "delete-instance",
+			confirmName: name,
+			deleteData,
+			deleteDataConfirmed: deleteData,
+		});
+		const dialog = $("#instance-delete-dialog");
+		if (dialog?.open) closeDialog(dialog);
+		instanceDeleteState = { id: "", name: "", busy: false };
+		pushToast(
+			t("instance.delete.successTitle", { name }, `实例已删除 · ${name}`),
+			t(
+				deleteData
+					? "instance.delete.successDetailData"
+					: "instance.delete.successDetailKeep",
+				{ backupPath: result?.backupPath || t("instance.delete.backupDir", null, "实例备份目录") },
+				deleteData
+					? `关键文件已备份到 ${result?.backupPath || "实例备份目录"}；实例全部数据已永久删除`
+					: `关键文件已备份到 ${result?.backupPath || "实例备份目录"}；实例文件已保留`,
+			),
+			"warning",
+		);
+		notify(result?.message || t("instance.delete.completedNotice", { name }, "实例已删除"));
+		clearLifecyclePending(id);
+		lifecycleSnapshots.delete(id);
+		await loadInstances(true);
+		if (getActiveInstanceId() === id) {
+			const fallback = instanceState.items.find((entry) => entry.primary)?.id
+				|| instanceState.items[0]?.id
+				|| "";
+			if (fallback) {
+				await switchToInstance(fallback, "instances");
+			} else {
+				setActiveInstanceId("");
+				setActiveView("instances");
+			}
+		} else if (activeView === "instance-manage") {
+			await loadStatus();
+		}
+	} catch (error) {
+		notify(error, true);
+		pushToast(t("instance.delete.failedToast", null, "删除实例失败"), friendlyErrorText(error), "error");
+	} finally {
+		if (instanceDeleteState.id === id) {
+			instanceDeleteState.busy = false;
+			syncInstanceDeleteDialogState();
+		}
+	}
+}
+
 function openInstanceMigrateDialog() {
 	const dialog = $("#instance-migrate-dialog");
 	if (!dialog) return;
+	clearMigrationImportTimer();
+	setMigrationImportBusy(false);
 	$("#instance-migrate-form")?.reset();
-	migrationState = { scan: null, scanning: false, importing: false };
-	$("#migration-scan-result")?.classList.add("hidden");
-	const importButton = $("#migration-import");
-	if (importButton) importButton.disabled = true;
+	migrationState = { scan: null, scanning: false, importing: false, timer: 0 };
+	resetMigrationScanPanel();
 	dialog.showModal();
 	renderIcons();
 	setTimeout(() => $("#migration-instance-id")?.focus(), 40);
+}
+
+function resetMigrationScanPanel() {
+	const target = $("#migration-scan-result");
+	if (target) {
+		target.className = "migration-scan-panel";
+		target.innerHTML = `
+			<span class="migration-scan-empty-icon"><i data-lucide="scan-search"></i></span>
+			<div>
+				<strong>尚未执行只读预检</strong>
+				<p>填写实例信息并选择源目录后，点击“只读预检”。预检不会复制或修改任何文件。</p>
+			</div>
+		`;
+	}
+	const importButton = $("#migration-import");
+	if (importButton) importButton.disabled = true;
+	renderIcons();
+}
+
+function clearMigrationImportTimer() {
+	if (migrationState.timer) {
+		window.clearInterval(migrationState.timer);
+		migrationState.timer = 0;
+	}
+}
+
+function setMigrationImportBusy(busy, message = "") {
+	const form = $("#instance-migrate-form");
+	const progress = $("#migration-import-progress");
+	const progressText = $("#migration-import-progress-text");
+	const importButton = $("#migration-import");
+	if (busy) {
+		if (progressText) progressText.textContent = message;
+		progress?.classList.remove("hidden");
+		form?.setAttribute("aria-busy", "true");
+		form?.querySelectorAll("input, select, textarea, button").forEach((control) => {
+			control.disabled = true;
+		});
+		if (importButton) {
+			importButton.classList.add("is-busy");
+			importButton.innerHTML = '<i data-lucide="loader-circle"></i>正在导入...';
+			importButton.disabled = true;
+		}
+		renderIcons();
+		return;
+	}
+	clearMigrationImportTimer();
+	progress?.classList.add("hidden");
+	form?.removeAttribute("aria-busy");
+	form?.querySelectorAll("input, select, textarea, button").forEach((control) => {
+		control.disabled = false;
+	});
+	if (importButton) {
+		importButton.classList.remove("is-busy");
+		importButton.innerHTML = '<i data-lucide="folder-input"></i>导入并接管';
+		importButton.disabled = Boolean(migrationState.importing) || !migrationState.scan?.canImport;
+	}
+	const scanButton = $("#migration-scan");
+	if (scanButton) scanButton.disabled = Boolean(migrationState.scanning);
+	renderIcons();
+}
+
+function startMigrationImportProgress(baseMessage) {
+	clearMigrationImportTimer();
+	const startedAt = Date.now();
+	const update = () => {
+		const target = $("#migration-import-progress-text");
+		if (!target) return;
+		const elapsed = Math.max(0, Math.floor((Date.now() - startedAt) / 1000));
+		target.textContent = `${baseMessage}（已用 ${elapsed} 秒，源目录较大时可能需要数分钟，请勿关闭页面）`;
+	};
+	update();
+	migrationState.timer = window.setInterval(update, 1000);
+}
+
+function invalidateMigrationScan() {
+	if (!migrationState.scan) return;
+	migrationState.scan = null;
+	resetMigrationScanPanel();
 }
 
 function renderMigrationScan(scan) {
 	const target = $("#migration-scan-result");
 	const importButton = $("#migration-import");
 	if (!target || !importButton) return;
-	target.classList.remove("hidden", "warning", "error");
-	target.classList.toggle("warning", Boolean(scan.running || scan.portConflict));
-	const mode = scan.running
-		? "检测到源服务器仍在运行"
-		: scan.portConflict
-			? "预检通过，但目标端口与现有实例冲突"
-			: "预检通过，可以导入";
-	const details = [
-		`来源：${scan.sourceLabel || "-"}`,
-		`Minecraft 端口：${scan.gamePort || "-"}`,
-		`服务端 JAR：${scan.hasServerJar ? scan.serverJarName : "未检测到"}`,
-		`PrimeBackup 模组：${scan.hasFabricMod ? scan.fabricModName : "未检测到，可在导入后从主服补齐"}`,
-		scan.mcdrRootDetected ? "检测到 MCDR 根目录：仅复制 server/，原 MCDR 配置和第三方插件保留在原目录" : "",
-		scan.message || "",
-	].filter(Boolean);
-	target.innerHTML = `<strong>${escapeHtml(mode)}</strong><span>${details.map((line) => escapeHtml(line)).join("<br>")}</span>`;
+	const blocked = Boolean(scan.running) || !scan.canImport;
+	const warning = !blocked && Boolean(scan.portConflict);
+	const tone = blocked ? "blocked" : warning ? "warning" : "ready";
+	const statusLabel = blocked
+		? t("migration.status.blockedLabel", null, "暂不可导入")
+		: warning
+			? t("migration.status.warningLabel", null, "可以导入 · 启动前需调整端口")
+			: t("migration.status.readyLabel", null, "预检通过 · 可以导入");
+	const statusTitle = blocked
+		? t("migration.status.blockedTitle", null, "所选源目录中的 Minecraft 仍在运行")
+		: warning
+			? t("migration.status.warningTitle", null, "源目录可复制，但端口需要调整")
+			: t("migration.status.readyTitle", null, "源目录已就绪");
+	const facts = [
+		["实例 ID", scan.instanceId || "-", ""],
+		["目录结构", scan.mcdrRootDetected ? "MCDR 根目录" : "Minecraft 服务端目录", scan.mcdrRootDetected ? "仅复制 server/，原 MCDR 配置不迁移" : "直接复制该服务端目录"],
+		["世界目录", scan.worldName || "world", scan.worldExists ? "已检测到世界文件" : "尚未检测到世界文件"],
+		["Minecraft 端口", scan.gamePort || "-", scan.portListening ? "端口正被其他进程占用" : scan.existingInstanceConflict ? "与现有实例端口冲突" : "当前未发现监听冲突"],
+		["服务端 JAR", scan.hasServerJar ? scan.serverJarName : "未检测到", scan.hasServerJar ? "启动组件可用" : "导入后需要补齐"],
+		["PrimeBackup 模组", scan.hasFabricMod ? scan.fabricModName : "未检测到", scan.hasFabricMod ? "Fabric 模组已存在" : "导入后可从主服补齐"],
+		["Mod 数量", String(Number(scan.modCount || 0)), "位于副本的 mods/ 目录"],
+		["PrimeBackup 数据", scan.primeBackupDatabase ? "已检测到数据库" : "未检测到", "pb_files/prime_backup.db"],
+	];
+	const warnings = Array.isArray(scan.warnings) ? scan.warnings : [];
+	const nextStep = blocked
+		? t("migration.next.blocked", null, "停止源目录对应的 Minecraft 后重新预检；仅因端口被其他进程占用不会阻止复制。")
+		: warning
+			? t("migration.next.warning", null, "可以先导入；实例启动前请在“网络与端口”中为副本设置新的 Minecraft 端口。")
+			: t("migration.next.ready", null, "可以导入为独立实例。导入不会自动启动服务器，也不会修改源目录。");
+	target.className = `migration-scan-panel ${tone}`;
+	target.innerHTML = `
+		<div class="migration-scan-head">
+			<span class="migration-scan-status-icon"><i data-lucide="${blocked ? "folder-lock" : warning ? "triangle-alert" : "circle-check"}"></i></span>
+			<div>
+				<span class="tag ${blocked ? "danger" : warning ? "warning" : "success"}">${escapeHtml(statusLabel)}</span>
+				<strong>${escapeHtml(statusTitle)}</strong>
+				<p>${escapeHtml(scan.message || "")}</p>
+			</div>
+		</div>
+		<div class="migration-fact-grid">
+			${facts.map(([label, value, note]) => `
+				<div class="migration-fact">
+					<span>${escapeHtml(label)}</span>
+					<strong>${escapeHtml(value)}</strong>
+					<small>${escapeHtml(note)}</small>
+				</div>
+			`).join("")}
+		</div>
+		<div class="migration-scan-warnings">
+			<div class="migration-next-step">
+				<i data-lucide="arrow-right"></i>
+				<span><strong>${escapeHtml(t("migration.nextLabel", null, "下一步"))}</strong>${escapeHtml(nextStep)}</span>
+			</div>
+			${warnings.length ? `
+				<ul>
+					${warnings.map((warningText) => `<li>${escapeHtml(warningText)}</li>`).join("")}
+				</ul>
+			` : ""}
+		</div>
+	`;
 	importButton.disabled = !scan.canImport;
+	renderIcons();
 }
 
 async function scanMigrationSource() {
@@ -1049,12 +1903,25 @@ async function scanMigrationSource() {
 		});
 		migrationState.scan = scan;
 		renderMigrationScan(scan);
-		notify(scan.running ? "检测到源服务器仍在运行，请先停止后再预检" : "只读预检完成");
+		notify(
+			scan.running
+				? t("migration.notify.blocked", null, "所选源目录仍被占用，请先停止该目录对应的 Minecraft")
+				: scan.portConflict
+					? t("migration.notify.warning", null, "预检完成：可以导入，但启动副本前需要调整端口")
+					: t("migration.notify.ready", null, "只读预检完成，可以导入"),
+			Boolean(scan.running),
+		);
 	} catch (error) {
 		const target = $("#migration-scan-result");
 		if (target) {
-			target.className = "field-note error";
-			target.textContent = error.message || "预检失败";
+			target.className = "migration-scan-panel blocked";
+			target.innerHTML = `
+				<div class="migration-scan-head">
+					<span class="migration-scan-status-icon"><i data-lucide="circle-x"></i></span>
+					<div><span class="tag danger">预检失败</span><strong>无法读取所选目录</strong><p>${escapeHtml(error.message || "预检失败")}</p></div>
+				</div>
+			`;
+			renderIcons();
 		}
 		notify(error.message || "预检失败", true);
 	} finally {
@@ -1066,23 +1933,134 @@ async function scanMigrationSource() {
 async function importMigrationSource() {
 	const scan = migrationState.scan;
 	if (!scan || !scan.canImport || migrationState.importing) return;
-	const button = $("#migration-import");
 	migrationState.importing = true;
-	if (button) button.disabled = true;
+	setMigrationImportBusy(true, "正在复制服务器文件...");
+	startMigrationImportProgress("正在复制服务器文件并写入新实例");
+	let result;
 	try {
-		const result = await post("/api/v1/instances/migrate/import", {
+		result = await post("/api/v1/instances/migrate/import", {
 			migrationId: scan.migrationId,
 		});
-		closeDialog($("#instance-migrate-dialog"));
-		migrationState = { scan: null, scanning: false, importing: false };
-		notify(result.message || "平行服务器已导入");
-		await loadInstances(true);
 	} catch (error) {
-		notify(error.message || "导入失败", true);
-		if (button) button.disabled = false;
-	} finally {
 		migrationState.importing = false;
+		setMigrationImportBusy(false);
+		notify(error.message || "导入失败", true);
+		return;
 	}
+	migrationState.importing = false;
+	setMigrationImportBusy(false);
+	notify(result?.message || "平行服务器已导入");
+	closeDialog($("#instance-migrate-dialog"));
+	migrationState = { scan: null, scanning: false, importing: false, timer: 0 };
+	try {
+		await loadInstances(true);
+		const newInstanceId = String(result?.instance?.id || "");
+		if (newInstanceId && instanceById(newInstanceId)) {
+			setActiveView("instances");
+			await switchToInstance(newInstanceId);
+		}
+	} catch (error) {
+		notify(`实例已导入，但刷新实例列表失败：${error.message}`, true);
+	}
+}
+
+function openDirectoryPicker(initialPath = "") {
+	const dialog = $("#directory-picker-dialog");
+	if (!dialog) return;
+	const pathInput = $("#directory-picker-path");
+	if (pathInput) pathInput.value = initialPath || "";
+	directoryPickerState = { loading: false, requestId: 0, data: null };
+	dialog.showModal();
+	renderIcons();
+	loadDirectoryBrowser(initialPath);
+	setTimeout(() => pathInput?.focus(), 40);
+}
+
+async function loadDirectoryBrowser(path = "") {
+	const list = $("#directory-picker-list");
+	const selectButton = $("#directory-picker-select");
+	if (!list || !selectButton) return;
+	const requestId = ++directoryPickerState.requestId;
+	directoryPickerState.loading = true;
+	selectButton.disabled = true;
+	list.innerHTML = '<div class="empty"><i data-lucide="loader-circle"></i>正在读取目录</div>';
+	renderIcons();
+	try {
+		const suffix = path ? `?path=${encodeURIComponent(path)}` : "";
+		const data = await api(`/api/v1/control/fs/directories${suffix}`);
+		if (requestId !== directoryPickerState.requestId) return;
+		directoryPickerState.data = data;
+		renderDirectoryBrowser(data);
+	} catch (error) {
+		if (requestId !== directoryPickerState.requestId) return;
+		list.innerHTML = `<div class="empty error">${escapeHtml(error.message || "读取目录失败")}</div>`;
+		notify(error.message || "读取目录失败", true);
+	} finally {
+		if (requestId === directoryPickerState.requestId) {
+			directoryPickerState.loading = false;
+		}
+	}
+}
+
+function renderDirectoryBrowser(data) {
+	const pathInput = $("#directory-picker-path");
+	const list = $("#directory-picker-list");
+	const shortcuts = $("#directory-picker-shortcuts");
+	const upButton = $("#directory-picker-up");
+	const selectButton = $("#directory-picker-select");
+	if (!pathInput || !list || !shortcuts || !upButton || !selectButton) return;
+	pathInput.value = data.path || "";
+	const currentName = $("#directory-picker-current-name");
+	const currentPath = $("#directory-picker-current-path");
+	if (currentName) currentName.textContent = data.name || "-";
+	if (currentPath) currentPath.textContent = data.path || "-";
+	upButton.disabled = !data.parent;
+	selectButton.disabled = !data.path;
+	const shortcutItems = Array.isArray(data.shortcuts) ? data.shortcuts : [];
+	shortcuts.innerHTML = shortcutItems.map((item) => `
+		<button class="directory-shortcut" type="button" data-directory-enter="${escapeHtml(item.path)}" title="${escapeHtml(item.path)}">
+			<i data-lucide="${item.key === "home" ? "house" : item.key === "root" ? "hard-drive" : "folder-clock"}"></i>
+			<span>${escapeHtml(t(`directory.shortcut.${item.key}`, null, item.label || item.path))}</span>
+		</button>
+	`).join("");
+	const entries = Array.isArray(data.entries) ? data.entries : [];
+	if (!entries.length) {
+		list.innerHTML = '<div class="empty">该目录下没有可选择的子目录，可以直接选择当前目录。</div>';
+	} else {
+		list.innerHTML = entries.map((entry) => {
+			const tags = [];
+			if (entry.mcdrRoot) tags.push('<span class="tag success">MCDR 根目录</span>');
+			else if (entry.serverCandidate) tags.push('<span class="tag success">服务器目录</span>');
+			if (entry.hasWorld) tags.push('<span class="tag">世界</span>');
+			if (entry.hasMods) tags.push('<span class="tag">Mod</span>');
+			if (entry.hasPrimeBackup) tags.push('<span class="tag">PB</span>');
+			return `
+				<div class="directory-entry-row ${entry.serverCandidate ? "candidate" : ""}">
+					<button class="directory-entry-main" type="button" data-directory-enter="${escapeHtml(entry.path)}">
+						<span class="directory-entry-icon"><i data-lucide="${entry.serverCandidate ? "server" : "folder"}"></i></span>
+						<span class="directory-entry-copy">
+							<strong>${escapeHtml(entry.name)}</strong>
+							<small>${entry.mcdrRoot ? "包含 server/server.properties" : entry.serverCandidate ? "包含 server.properties" : "文件夹"}</small>
+						</span>
+						<span class="directory-entry-tags">${tags.join("")}</span>
+						<i data-lucide="chevron-right"></i>
+					</button>
+					<button class="button secondary compact directory-entry-pick" type="button" data-directory-pick="${escapeHtml(entry.path)}">选择</button>
+				</div>
+			`;
+		}).join("") + (data.truncated ? '<div class="directory-picker-truncated">目录内容较多，仅显示前 500 个子目录。可手动输入更具体的路径。</div>' : "");
+	}
+	renderIcons();
+}
+
+function chooseServerDirectory(path) {
+	const input = $("#migration-source-directory");
+	if (!input || !path) return;
+	input.value = path;
+	invalidateMigrationScan();
+	closeDialog($("#directory-picker-dialog"));
+	notify(t("directory.selected", null, "已选择服务器目录，请点击“只读预检”检查目录状态"));
+	setTimeout(() => $("#migration-scan")?.focus(), 80);
 }
 
 function releaseChannel(version = appVersion) {
@@ -1166,6 +2144,7 @@ function appearancePreferences() {
 	return {
 		mode,
 		holidayScheme: null,
+		holidayDismissed: "",
 		reduceMotion,
 		prefersDark: window.matchMedia?.("(prefers-color-scheme: dark)")?.matches || false,
 	};
@@ -1184,6 +2163,7 @@ function resolveThemeAppearance(mode) {
 		return appearanceCore.resolveAppearance({
 			mode: normalized,
 			holidayScheme: preferences.holidayScheme,
+			holidayDismissed: preferences.holidayDismissed,
 			prefersDark: preferences.prefersDark,
 		});
 	}
@@ -1234,7 +2214,15 @@ function applyTheme(mode) {
 		document.documentElement.dataset.holidaySource = appearance.holidaySource;
 	}
 	const select = $("#theme-mode-select");
-	if (select) select.value = appearance.mode;
+	if (select) {
+		select.value = appearance.holiday ? "holiday" : appearance.mode;
+		const holidayOption = select.querySelector('option[value="holiday"]');
+		if (holidayOption) {
+			holidayOption.textContent = appearance.holidaySource === "seasonal"
+				? t("theme.holidayAutoOption", null, "圣诞节日（自动）")
+				: t("theme.holidayManualOption", null, "圣诞节日（手动）");
+		}
+	}
 	updateHolidayThemeStatus(appearance);
 	const toggle = $("#theme-toggle");
 	if (toggle) {
@@ -1243,6 +2231,7 @@ function applyTheme(mode) {
 		toggle.setAttribute("aria-label", toggle.title);
 	}
 	renderIcons();
+	scheduleModuleContrastRefresh(40, true);
 }
 
 function setTheme(mode) {
@@ -1250,8 +2239,20 @@ function setTheme(mode) {
 		["system", "light", "dark", "holiday"].includes(mode) ? mode : "system"
 	);
 	if (appearanceCore) {
-		appearanceCore.writeMode(window, normalized);
-		appearanceCore.writeHolidayScheme(window, null);
+		if (normalized === "holiday") {
+			const current = resolveThemeAppearance(savedThemeMode());
+			if (!appearancePreferences().holidayScheme) {
+				appearanceCore.writeHolidayScheme(window, current.theme === "dark" ? "dark" : "light");
+			}
+			appearanceCore.writeHolidayDismissed(window, "");
+			appearanceCore.writeMode(window, "holiday");
+		} else {
+			appearanceCore.writeMode(window, normalized);
+			appearanceCore.writeHolidayScheme(window, null);
+			if (appearanceCore.isHolidaySeason(new Date())) {
+				appearanceCore.writeHolidayDismissed(window, appearanceCore.seasonKey(new Date()));
+			}
+		}
 	} else {
 		try {
 			if (normalized === "system") {
@@ -1268,9 +2269,9 @@ function setTheme(mode) {
 
 function toggleLightDarkTheme() {
 	const resolved = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
-	if (savedThemeMode() === "holiday" && appearanceCore) {
+	if (document.documentElement.dataset.holiday === "true" && appearanceCore) {
 		appearanceCore.writeHolidayScheme(window, resolved === "dark" ? "light" : "dark");
-		applyTheme("holiday");
+		applyTheme(savedThemeMode());
 		return;
 	}
 	setTheme(resolved === "dark" ? "light" : "dark");
@@ -1295,7 +2296,7 @@ function storedNumber(key, fallback, min, max) {
 function loadAppearanceVisualState() {
 	let animationLevel = "full";
 	let backgroundImage = "";
-	let cardStyle = "liquid-glass";
+	let cardStyle = "crystal-glass";
 	try {
 		const storedLevel = localStorage.getItem(animationStorageKey);
 		animationLevel = ["full", "subtle", "off"].includes(storedLevel)
@@ -1303,8 +2304,10 @@ function loadAppearanceVisualState() {
 			: (localStorage.getItem(motionStorageKey) === "true" ? "off" : "full");
 		backgroundImage = localStorage.getItem(backgroundImageStorageKey) || "";
 		const storedCardStyle = localStorage.getItem(cardStyleStorageKey);
-		if (["liquid-glass", "soft-glass", "classic"].includes(storedCardStyle)) {
+		if (["crystal-glass", "mist-glass", "classic"].includes(storedCardStyle)) {
 			cardStyle = storedCardStyle;
+		} else if (typeof storedCardStyle === "string" && storedCardStyle.endsWith("-glass")) {
+			cardStyle = /^s/i.test(storedCardStyle) ? "mist-glass" : "crystal-glass";
 		}
 	} catch {
 		animationLevel = appearancePreferences().reduceMotion ? "off" : "full";
@@ -1363,6 +2366,255 @@ function applyAppearanceVisuals() {
 	}
 	const clearButton = $("#appearance-bg-clear");
 	if (clearButton) clearButton.disabled = !visual.backgroundImage;
+	if (visual.animationLevel === "off") {
+		resetGlassPointer(glassPointerElement);
+		glassPointerElement = null;
+	}
+	scheduleModuleContrastRefresh(0, true);
+}
+
+function linearizeColor(value) {
+	const channel = Math.max(0, Math.min(1, value));
+	return channel <= 0.04045
+		? channel / 12.92
+		: Math.pow((channel + 0.055) / 1.055, 2.4);
+}
+
+function relativeLuminance(red, green, blue) {
+	return 0.2126 * linearizeColor(red)
+		+ 0.7152 * linearizeColor(green)
+		+ 0.0722 * linearizeColor(blue);
+}
+
+function ensureModuleContrastImage() {
+	const source = appearanceVisualState.backgroundImage;
+	if (!source) {
+		moduleContrastImage.src = "";
+		moduleContrastImage.pixels = null;
+		moduleContrastImage.loading = false;
+		return false;
+	}
+	if (moduleContrastImage.src === source && moduleContrastImage.pixels) return true;
+	if (moduleContrastImage.src === source && moduleContrastImage.loading) return false;
+	moduleContrastImage.src = source;
+	moduleContrastImage.pixels = null;
+	moduleContrastImage.loading = true;
+	const image = new Image();
+	image.onload = () => {
+		try {
+			const width = 160;
+			const height = 90;
+			const canvas = document.createElement("canvas");
+			canvas.width = width;
+			canvas.height = height;
+			const context = canvas.getContext("2d", { willReadFrequently: true });
+			if (!context) throw new Error("canvas unavailable");
+			context.drawImage(image, 0, 0, width, height);
+			const pixels = context.getImageData(0, 0, width, height).data;
+			if (moduleContrastImage.src !== source) return;
+			moduleContrastImage.width = image.naturalWidth || width;
+			moduleContrastImage.height = image.naturalHeight || height;
+			moduleContrastImage.canvasWidth = width;
+			moduleContrastImage.canvasHeight = height;
+			moduleContrastImage.pixels = pixels;
+			moduleContrastImage.loading = false;
+			scheduleModuleContrastRefresh(0, true);
+		} catch {
+			moduleContrastImage.pixels = null;
+			moduleContrastImage.loading = false;
+		}
+	};
+	image.onerror = () => {
+		if (moduleContrastImage.src === source) {
+			moduleContrastImage.pixels = null;
+			moduleContrastImage.loading = false;
+		}
+	};
+	image.src = source;
+	return false;
+}
+
+function sampleBackgroundLuminance(rect) {
+	const image = moduleContrastImage;
+	if (!image.pixels || !image.width || !image.height) return null;
+	const viewportWidth = window.innerWidth;
+	const viewportHeight = window.innerHeight;
+	const boxWidth = viewportWidth + 76;
+	const boxHeight = viewportHeight + 76;
+	const cover = Math.max(boxWidth / image.width, boxHeight / image.height) * 1.05;
+	const displayWidth = image.width * cover;
+	const displayHeight = image.height * cover;
+	const offsetX = viewportWidth / 2 - displayWidth / 2;
+	const offsetY = viewportHeight / 2 - displayHeight / 2;
+	const columns = 6;
+	const rows = 4;
+	const canvasWidth = image.canvasWidth;
+	const canvasHeight = image.canvasHeight;
+	const pixels = image.pixels;
+	let total = 0;
+	let count = 0;
+	for (let row = 0; row < rows; row++) {
+		for (let column = 0; column < columns; column++) {
+			const cssX = rect.left + ((column + 0.5) / columns) * rect.width;
+			const cssY = rect.top + ((row + 0.5) / rows) * rect.height;
+			const u = (cssX - offsetX) / displayWidth;
+			const v = (cssY - offsetY) / displayHeight;
+			if (u < 0 || u > 1 || v < 0 || v > 1) continue;
+			const pixelX = Math.min(canvasWidth - 1, Math.max(0, Math.floor(u * canvasWidth)));
+			const pixelY = Math.min(canvasHeight - 1, Math.max(0, Math.floor(v * canvasHeight)));
+			const index = (pixelY * canvasWidth + pixelX) * 4;
+			total += relativeLuminance(
+				pixels[index] / 255,
+				pixels[index + 1] / 255,
+				pixels[index + 2] / 255,
+			);
+			count++;
+		}
+	}
+	return count ? total / count : null;
+}
+
+function resolveModuleContrast(rect) {
+	const darkTheme = document.documentElement.dataset.theme === "dark";
+	const cardStyle = appearanceVisualState.cardStyle;
+	if (cardStyle === "classic") return darkTheme ? "dark" : "light";
+	const themeLuminance = darkTheme ? 0.016 : 0.92;
+	let backgroundLuminance = themeLuminance;
+	if (appearanceVisualState.backgroundImage && ensureModuleContrastImage()) {
+		const imageLuminance = sampleBackgroundLuminance(rect);
+		if (imageLuminance !== null) {
+			const dim = Math.max(0, Math.min(0.8, appearanceVisualState.backgroundDim / 100));
+			backgroundLuminance = imageLuminance * (1 - dim) + themeLuminance * dim;
+		}
+	}
+	let overlayLuminance;
+	let overlayAlpha;
+	if (cardStyle === "mist-glass") {
+		overlayLuminance = darkTheme ? 0.045 : 0.96;
+		overlayAlpha = darkTheme ? 0.50 : 0.70;
+	} else {
+		overlayLuminance = darkTheme ? 0.025 : 0.97;
+		overlayAlpha = 0.28;
+	}
+	const effective = backgroundLuminance * (1 - overlayAlpha) + overlayLuminance * overlayAlpha;
+	return effective < 0.22 ? "dark" : "light";
+}
+
+function applyModuleContrast(element, contrast) {
+	const cardStyle = appearanceVisualState.cardStyle;
+	const marker = `${cardStyle}:${contrast}`;
+	if (element.dataset.contrastMarker === marker) return;
+	element.dataset.contrast = contrast;
+	element.dataset.contrastMarker = marker;
+	const variables = contrast === "light"
+		? {
+			"--ink": "#141d26",
+			"--muted": "#3d4a56",
+			"--border": "rgba(23, 32, 42, .16)",
+			"--surface": cardStyle === "classic" ? "#ffffff" : "rgba(255, 255, 255, .82)",
+			"--surface-muted": cardStyle === "classic" ? "#eef1f4" : "rgba(238, 242, 246, .72)",
+			"--surface-raised": cardStyle === "classic" ? "#ffffff" : "rgba(255, 255, 255, .90)",
+		}
+		: {
+			"--ink": "#f7f9fc",
+			"--muted": "rgba(242, 247, 252, .86)",
+			"--border": "rgba(255, 255, 255, .16)",
+			"--surface": cardStyle === "classic" ? "#252526" : "rgba(28, 31, 35, .72)",
+			"--surface-muted": cardStyle === "classic" ? "#2a2d2e" : "rgba(42, 46, 51, .58)",
+			"--surface-raised": cardStyle === "classic" ? "#303134" : "rgba(45, 49, 54, .74)",
+		};
+	for (const [name, value] of Object.entries(variables)) {
+		element.style.setProperty(name, value);
+	}
+	element.style.colorScheme = contrast;
+}
+
+function refreshModuleContrast() {
+	moduleContrastFrame = 0;
+	const elements = document.querySelectorAll(moduleContrastSelector);
+	if (!elements.length) return;
+	const viewportHeight = window.innerHeight;
+	if (appearanceVisualState.backgroundImage) ensureModuleContrastImage();
+	for (const element of elements) {
+		const style = window.getComputedStyle(element);
+		if (style.display === "none" || style.visibility === "hidden") continue;
+		const rect = element.getBoundingClientRect();
+		if (rect.width < 8 || rect.height < 8) continue;
+		if (rect.bottom < -80 || rect.top > viewportHeight + 80) continue;
+		applyModuleContrast(element, resolveModuleContrast(rect));
+	}
+}
+
+function scheduleModuleContrastRefresh(delay = 60, force = false) {
+	if (force) {
+		clearTimeout(moduleContrastTimer);
+		moduleContrastTimer = 0;
+	} else if (moduleContrastTimer) {
+		return;
+	} else {
+		moduleContrastTimer = window.setTimeout(() => {
+			moduleContrastTimer = 0;
+			scheduleModuleContrastFrame();
+		}, Math.max(16, delay));
+		return;
+	}
+	scheduleModuleContrastFrame();
+}
+
+function scheduleModuleContrastFrame() {
+	if (moduleContrastFrame) return;
+	moduleContrastFrame = requestAnimationFrame(refreshModuleContrast);
+}
+
+window.addEventListener("resize", () => scheduleModuleContrastRefresh(80, true), { passive: true });
+window.addEventListener("scroll", () => scheduleModuleContrastRefresh(90), { passive: true });
+
+function resetGlassPointer(element = glassPointerElement) {
+	if (!element) return;
+	element.style.setProperty("--glass-pointer-x", "18%");
+	element.style.setProperty("--glass-pointer-y", "0%");
+}
+
+function flushGlassPointer() {
+	glassPointerFrame = 0;
+	const element = glassPointerElement;
+	if (!element || !element.isConnected) return;
+	const rect = element.getBoundingClientRect();
+	if (rect.width <= 0 || rect.height <= 0) return;
+	const x = Math.max(0, Math.min(100, ((glassPointerClientX - rect.left) / rect.width) * 100));
+	const y = Math.max(0, Math.min(100, ((glassPointerClientY - rect.top) / rect.height) * 100));
+	element.style.setProperty("--glass-pointer-x", `${x.toFixed(1)}%`);
+	element.style.setProperty("--glass-pointer-y", `${y.toFixed(1)}%`);
+}
+
+function initGlassPointerTracking() {
+	document.addEventListener("pointermove", (event) => {
+		if (event.pointerType === "touch") return;
+		if (document.documentElement.classList.contains("reduce-motion")) return;
+		const target = event.target instanceof Element ? event.target.closest(glassPointerSelector) : null;
+		if (glassPointerElement && glassPointerElement !== target) {
+			resetGlassPointer(glassPointerElement);
+		}
+		if (!target) {
+			glassPointerElement = null;
+			return;
+		}
+		glassPointerElement = target;
+		glassPointerClientX = event.clientX;
+		glassPointerClientY = event.clientY;
+		if (!glassPointerFrame) glassPointerFrame = requestAnimationFrame(flushGlassPointer);
+	}, { passive: true });
+	document.addEventListener("pointerout", (event) => {
+		if (!glassPointerElement) return;
+		const related = event.relatedTarget;
+		if (related instanceof Node && glassPointerElement.contains(related)) return;
+		resetGlassPointer(glassPointerElement);
+		glassPointerElement = null;
+	}, true);
+	window.addEventListener("blur", () => {
+		resetGlassPointer(glassPointerElement);
+		glassPointerElement = null;
+	});
 }
 
 function persistAppearanceVisuals() {
@@ -1456,7 +2708,7 @@ function initAppearancePreferences() {
 			loadAppearanceVisualState();
 			applyAppearanceVisuals();
 		}
-		if (event.key === themeStorageKey || event.key === holidaySchemeStorageKey) {
+		if (event.key === themeStorageKey || event.key === holidaySchemeStorageKey || event.key === holidayDismissedStorageKey) {
 			applyTheme(savedThemeMode());
 		}
 	});
@@ -1483,13 +2735,19 @@ function scheduleThemeCalendarRefresh() {
 async function loadLocalizationSettings(force = false) {
 	const select = $("#ui-locale-select");
 	if (!select) return;
+	const requestId = ++localizationSettingsRequestId;
 	try {
 		const suffix = force ? `?refresh=1&_=${Date.now()}` : "";
 		const bundle = await api(`/api/v1/localization${suffix}`);
+		if (requestId !== localizationSettingsRequestId) return;
+		const loadedLocale = select.dataset.loadedLocale || "";
+		const pendingUserSelection = loadedLocale && select.value && select.value !== loadedLocale
+			? select.value
+			: "";
 		const available = Array.isArray(bundle.available) ? bundle.available : [];
 		const selected = bundle.requestedLocale || bundle.locale || "zh_cn";
 		select.innerHTML = available.map((item) => {
-			const source = item.builtin ? "" : " · 外置";
+			const source = item.builtin ? "" : t("localization.externalTag", null, " · 外置");
 			return `<option value="${escapeHtml(item.locale)}">${escapeHtml(item.name || item.locale)}（${escapeHtml(item.locale)}${source}）</option>`;
 		}).join("");
 		if (selected && ![...select.options].some((option) => option.value === selected)) {
@@ -1498,34 +2756,102 @@ async function loadLocalizationSettings(force = false) {
 				`<option value="${escapeHtml(selected)}">${escapeHtml(selected)}</option>`,
 			);
 		}
-		select.value = selected;
+		if (pendingUserSelection && [...select.options].some((option) => option.value === pendingUserSelection)) {
+			select.value = pendingUserSelection;
+		} else {
+			select.value = selected;
+		}
+		select.dataset.loadedLocale = select.value;
 		const current = available.find((item) => item.locale === bundle.locale);
 		const warnings = Array.isArray(bundle.warnings) ? bundle.warnings : [];
 		const lines = [
-			`当前语言包：<strong>${escapeHtml(current?.name || bundle.name || bundle.locale || "zh_cn")}</strong>（schema v${escapeHtml(bundle.schemaVersion || 1)} · 包版本 ${escapeHtml(bundle.packVersion || "1")}）`,
-			"外置语言包目录：<code>config/primebackup/locales</code>",
+			t(
+				"localization.current",
+				{
+					name: escapeHtml(current?.name || bundle.name || bundle.locale || "zh_cn"),
+					schema: escapeHtml(bundle.schemaVersion || 1),
+					packVersion: escapeHtml(bundle.packVersion || "1"),
+				},
+				`当前语言包：<strong>{name}</strong>（schema v{schema} · 包版本 {packVersion}）`,
+			),
+			t(
+				"localization.externalDir",
+				{ path: "config/primebackup/locales" },
+				"外置语言包目录：<code>{path}</code>",
+			),
 		];
 		if (bundle.missingLocale) {
-			lines.push("配置的语言包不存在，已回退到简体中文。");
+			lines.push(t("localization.fallback", null, "配置的语言包不存在，已回退到简体中文。"));
 		}
 		if (warnings.length) {
-			lines.push(`<span class="warning-text">${warnings.map((item) => escapeHtml(item)).join("；")}</span>`);
+			lines.push(`<span class="warning-text">${t(
+				"localization.warning",
+				{ warnings: warnings.map((item) => escapeHtml(item)).join("；") },
+				"语言包警告：{warnings}",
+			)}</span>`);
 		}
 		const status = $("#localization-status");
 		if (status) status.innerHTML = lines.join("<br>");
 		renderIcons();
 	} catch (error) {
+		if (requestId !== localizationSettingsRequestId) return;
 		const status = $("#localization-status");
 		if (status) status.textContent = `读取语言包失败：${error.message}`;
 	}
 }
 
-function friendlyErrorText(message) {
-	const text = String(message ?? "");
-	if (/connection refused|getsockopt|econnrefused/i.test(text)) {
-		return "实例管理代理暂时未响应，正在自动重试";
+function errorDescriptor(value, code = "", params = null) {
+	let text = "";
+	let errorCode = String(code || "").trim();
+	let errorParams = params && typeof params === "object" ? params : null;
+	if (value && typeof value === "object") {
+		text = String(value.message ?? value.error ?? "");
+		errorCode = String(value.code || value.errorCode || errorCode || "").trim();
+		errorParams = value.params || value.errorParams || errorParams;
+	} else {
+		text = String(value ?? "");
 	}
-	return translateText(text);
+	const suffix = text.match(/\[(E_[A-Z0-9_]+)\]\s*$/);
+	if (suffix) {
+		if (!errorCode) errorCode = suffix[1];
+		text = text.slice(0, suffix.index).trim();
+	}
+	return {
+		text,
+		code: errorCode,
+		params: errorParams && typeof errorParams === "object" ? errorParams : null,
+	};
+}
+
+function friendlyErrorText(errorOrMessage, code = "", params = null) {
+	const info = errorDescriptor(errorOrMessage, code, params);
+	if (/connection refused|getsockopt|econnrefused/i.test(info.text) && !info.code) {
+		info.code = "E_AGENT_OFFLINE";
+	}
+	if (info.code) {
+		const key = `error.${info.code}`;
+		if (i18n?.has?.(key)) {
+			const candidate = t(key, info.params || {}, "");
+			const placeholders = [...String(candidate).matchAll(/\{([A-Za-z0-9_]+)\}/g)]
+				.map((match) => match[1]);
+			const complete = placeholders.length === 0
+				|| placeholders.every((name) => (
+					info.params
+					&& Object.prototype.hasOwnProperty.call(info.params, name)
+				));
+			if (candidate && complete) {
+				return `${candidate} [${info.code}]`;
+			}
+		}
+	}
+	if (/connection refused|getsockopt|econnrefused/i.test(info.text)) {
+		return `${t("error.E_AGENT_OFFLINE", null, "实例管理代理暂时未响应，正在自动重试")} [E_AGENT_OFFLINE]`;
+	}
+	const translated = translateText(info.text);
+	if (info.code && !translated.includes(info.code)) {
+		return `${translated} [${info.code}]`;
+	}
+	return translated;
 }
 
 function notify(message, error = false) {
@@ -1534,7 +2860,300 @@ function notify(message, error = false) {
 	notice.classList.toggle("error", error);
 	notice.classList.remove("hidden");
 	clearTimeout(notify.timer);
-	notify.timer = setTimeout(() => notice.classList.add("hidden"), 6000);
+	const duration = Math.min(15000, Math.max(6000, notice.textContent.length * 90));
+	notify.timer = setTimeout(() => notice.classList.add("hidden"), duration);
+}
+
+function toastIconName(tone) {
+	if (tone === "success") return "circle-check";
+	if (tone === "warning") return "triangle-alert";
+	if (tone === "error") return "circle-x";
+	return "info";
+}
+
+function dismissToast(toast) {
+	if (!toast?.isConnected || toast.classList.contains("toast-leaving")) return;
+	toast.classList.add("toast-leaving");
+	setTimeout(() => toast.remove(), 220);
+}
+
+function pushToast(title, message = "", tone = "info", options = {}) {
+	const stack = $("#toast-stack");
+	if (!stack || !title) return null;
+	const maxVisible = options.maxVisible || 4;
+	while (stack.children.length >= maxVisible) {
+		stack.lastElementChild?.remove();
+	}
+	const toast = document.createElement("div");
+	toast.className = `toast toast-${tone}`;
+	toast.dataset.toastId = String(++toastSequence);
+	toast.setAttribute("role", tone === "error" ? "alert" : "status");
+
+	const iconWrap = document.createElement("span");
+	iconWrap.className = "toast-icon";
+	const icon = document.createElement("i");
+	icon.dataset.lucide = toastIconName(tone);
+	iconWrap.append(icon);
+
+	const copy = document.createElement("div");
+	copy.className = "toast-copy";
+	const titleNode = document.createElement("strong");
+	titleNode.textContent = translateText(String(title));
+	copy.append(titleNode);
+	if (message) {
+		const messageNode = document.createElement("span");
+		messageNode.textContent = translateText(String(message));
+		copy.append(messageNode);
+	}
+
+	const close = document.createElement("button");
+	close.type = "button";
+	close.className = "toast-close";
+	const closeLabel = t("toast.close", null, "关闭提醒");
+	close.title = closeLabel;
+	close.setAttribute("aria-label", closeLabel);
+	const closeIcon = document.createElement("i");
+	closeIcon.dataset.lucide = "x";
+	close.append(closeIcon);
+	close.addEventListener("click", () => dismissToast(toast));
+
+	toast.append(iconWrap, copy, close);
+	stack.prepend(toast);
+	renderIcons();
+
+	const duration = options.duration
+		?? Math.min(9500, Math.max(4500, (String(title).length + String(message).length) * 85));
+	toast._dismissTimer = setTimeout(() => dismissToast(toast), duration);
+	toast.addEventListener("mouseenter", () => clearTimeout(toast._dismissTimer));
+	toast.addEventListener("mouseleave", () => {
+		toast._dismissTimer = setTimeout(() => dismissToast(toast), 1800);
+	});
+	return toast;
+}
+
+function pushLifecycleToast(name, title, detail, tone = "info") {
+	return pushToast(`${name ? `${name} · ` : ""}${title}`, detail, tone);
+}
+
+function lifecycleStateOfItem(item) {
+	return {
+		name: item?.name || item?.id || "实例",
+		deleted: Boolean(item?.deleted),
+		mcdrOnline: Boolean(item?.mcdrOnline),
+		mcRunning: Boolean(item?.minecraftOnline || item?.minecraftActive),
+		mcStarting: Boolean(item?.minecraftStarting),
+		error: String(item?.lastStartupError || "").trim(),
+	};
+}
+
+function lifecycleStateOfStatus(statusData) {
+	const current = statusData || status;
+	return {
+		name: current?.config?.instanceName || "当前实例",
+		deleted: false,
+		mcdrOnline: Boolean(current?.mcdrOnline ?? current?.process?.running),
+		mcRunning: Boolean(current?.minecraftOnline ?? current?.serverOnline),
+		mcStarting: Boolean(current?.minecraftStarting),
+		error: String(current?.lastStartupError || current?.process?.lastError || "").trim(),
+	};
+}
+
+function beginLifecycleAction(id, action) {
+	if (!id || !action) return false;
+	const isSingle = id === "__single__";
+	const item = isSingle ? null : instanceById(id);
+	if (!isSingle && !item) return false;
+	if (!lifecycleSnapshots.has(id)) {
+		if (isSingle) {
+			lifecycleSnapshots.set(id, lifecycleStateOfStatus(status));
+		} else {
+			lifecycleSnapshots.set(id, lifecycleStateOfItem(item));
+		}
+	}
+	const current = lifecycleSnapshots.get(id);
+	if (action === "start" && current?.mcRunning) return false;
+	if (action === "mc_start" && current?.mcRunning) return false;
+	if (action === "stop" && !current?.mcRunning && !current?.mcdrOnline) return false;
+	if (action === "mc_stop" && !current?.mcRunning) return false;
+	const timeout = action.startsWith("stop") || action === "mc_stop" ? 22_000 : 16_000;
+	pendingLifecycleActions.set(id, {
+		action,
+		startedAt: Date.now(),
+		deadline: Date.now() + timeout,
+		initialError: current?.error || "",
+	});
+	return true;
+}
+
+function clearLifecyclePending(id) {
+	if (id) pendingLifecycleActions.delete(id);
+}
+
+function failPendingLifecycle(id, pending, detail) {
+	const snapshot = lifecycleSnapshots.get(id);
+	const actionLabel = pending?.action === "restart" || pending?.action === "restart_mc"
+		? t("instance.toast.restartFailed", null, "重启失败")
+		: pending?.action === "stop" || pending?.action === "mc_stop"
+			? t("instance.toast.stopFailed", null, "停止失败")
+			: t("instance.toast.startFailed", null, "启动失败");
+	pushLifecycleToast(
+		snapshot?.name || id,
+		actionLabel,
+		detail || t("instance.toast.waitTimeout", null, "等待服务响应超时，请查看消息中心和控制台日志。"),
+		"error",
+	);
+	clearLifecyclePending(id);
+}
+
+function observeLifecycleState(id, next) {
+	const previous = lifecycleSnapshots.get(id);
+	lifecycleSnapshots.set(id, next);
+	const pending = pendingLifecycleActions.get(id);
+	const now = Date.now();
+	if (!previous) {
+		if (pending && next.deleted) {
+			failPendingLifecycle(
+				id,
+				pending,
+				t("instance.toast.filesMissing", null, "实例文件已不存在或不完整，操作已取消。"),
+			);
+		}
+		return;
+	}
+	if (next.deleted && !previous.deleted) {
+		pushLifecycleToast(
+			next.name,
+			t("instance.toast.deletedTitle", null, "实例已删除"),
+			t(
+				"instance.toast.deletedDetail",
+				null,
+				"检测到实例文件被手动删除或不完整，启动等操作已屏蔽，当前仅可删除实例登记。",
+			),
+			"warning",
+		);
+	}
+	if (next.deleted) {
+		if (pending) {
+			failPendingLifecycle(
+				id,
+				pending,
+				t("instance.toast.filesMissing", null, "实例文件已不存在或不完整，操作已取消。"),
+			);
+		}
+		return;
+	}
+	const restarting = pending && (pending.action === "restart" || pending.action === "restart_mc");
+	if (restarting) {
+		const restarted = pending.action === "restart_mc"
+			? next.mcRunning && !previous.mcRunning
+			: next.mcRunning && next.mcdrOnline && !previous.mcRunning;
+		if (restarted) {
+			pushLifecycleToast(
+				next.name,
+				t("instance.toast.restartSuccess", null, "重启成功"),
+				t("instance.toast.restartSuccessDetail", null, "MCDR 与 Minecraft 已重新启动。"),
+				"success",
+			);
+			clearLifecyclePending(id);
+			return;
+		}
+		if (next.error && next.error !== previous.error && next.error !== pending.initialError) {
+			failPendingLifecycle(id, pending, friendlyErrorText(next.error));
+			return;
+		}
+		const fastRecovered = now - pending.startedAt >= 6000
+			&& next.mcRunning
+			&& (pending.action === "restart_mc" || next.mcdrOnline)
+			&& !next.error;
+		if (fastRecovered) {
+			pushLifecycleToast(
+				next.name,
+				t("instance.toast.restartSuccess", null, "重启成功"),
+				t("instance.toast.restartRecoveredDetail", null, "服务已重新恢复运行。"),
+				"success",
+			);
+			clearLifecyclePending(id);
+			return;
+		}
+		if (now >= pending.deadline) {
+			if (next.mcRunning && (pending.action === "restart_mc" || next.mcdrOnline)) {
+				pushLifecycleToast(
+					next.name,
+					t("instance.toast.restartSuccess", null, "重启成功"),
+					t("instance.toast.restartRecoveredDetail", null, "服务已重新恢复运行。"),
+					"success",
+				);
+				clearLifecyclePending(id);
+			} else {
+				failPendingLifecycle(id, pending, next.error
+					? friendlyErrorText(next.error)
+					: t("instance.toast.waitRestartTimeout", null, "等待重启完成超时。"));
+			}
+		}
+		return;
+	}
+	if (next.mcdrOnline && !previous.mcdrOnline) {
+		pushLifecycleToast(
+			next.name,
+			t("instance.toast.mcdrStarted", null, "MCDR 启动成功"),
+			t("instance.toast.mcdrStartedDetail", null, "MCDR 进程已上线。"),
+			"success",
+		);
+	}
+	if (!next.mcdrOnline && previous.mcdrOnline) {
+		pushLifecycleToast(
+			next.name,
+			t("instance.toast.mcdrStopped", null, "MCDR 已关闭"),
+			t("instance.toast.mcdrStoppedDetail", null, "MCDR 进程已停止。"),
+			"info",
+		);
+	}
+	if (next.mcRunning && !previous.mcRunning) {
+		pushLifecycleToast(
+			next.name,
+			t("instance.toast.minecraftStarted", null, "Minecraft 启动成功"),
+			t("instance.toast.minecraftStartedDetail", null, "Minecraft 服务器已启动。"),
+			"success",
+		);
+	}
+	if (!next.mcRunning && previous.mcRunning) {
+		pushLifecycleToast(
+			next.name,
+			t("instance.toast.minecraftStopped", null, "Minecraft 已关闭"),
+			t("instance.toast.minecraftStoppedDetail", null, "Minecraft 服务器已停止。"),
+			"info",
+		);
+	}
+	if (!pending) return;
+	if (next.error && next.error !== previous.error && next.error !== pending.initialError) {
+		failPendingLifecycle(id, pending, friendlyErrorText(next.error));
+		return;
+	}
+	const completed = pending.action === "start" || pending.action === "mc_start"
+		? next.mcRunning
+		: pending.action === "mc_stop"
+			? !next.mcRunning
+			: pending.action === "stop"
+				? !next.mcRunning && !next.mcdrOnline
+				: false;
+	if (completed) {
+		clearLifecyclePending(id);
+		return;
+	}
+	if (now >= pending.deadline) {
+		const timeoutDetail = next.error
+			? friendlyErrorText(next.error)
+			: t("instance.toast.waitStopTimeout", null, "等待服务完成操作超时，请查看消息中心和控制台日志。");
+		failPendingLifecycle(id, pending, timeoutDetail);
+	}
+}
+
+function observeLifecycleItems(items) {
+	if (!Array.isArray(items)) return;
+	for (const item of items) {
+		if (!item?.id) continue;
+		observeLifecycleState(item.id, lifecycleStateOfItem(item));
+	}
 }
 
 function closeDialog(dialog, returnValue) {
@@ -1547,38 +3166,71 @@ function closeDialog(dialog, returnValue) {
 		dialog.removeEventListener("animationend", onAnimationEnd);
 		dialog.classList.remove("dialog-closing");
 		delete dialog.dataset.closing;
+		if (dialog._primeCancelClose === cancel) delete dialog._primeCancelClose;
 	};
+	const cancel = () => cleanup();
 	const finish = () => {
+		cleanup();
 		if (dialog.open) {
 			if (returnValue === undefined) dialog.close();
 			else dialog.close(returnValue);
 		}
-		cleanup();
 	};
 	const onAnimationEnd = (event) => {
 		if (event.target === dialog && event.animationName === "dialogOut") {
 			finish();
 		}
 	};
+	dialog._primeCancelClose = cancel;
 	dialog.addEventListener("animationend", onAnimationEnd);
 	fallbackTimer = setTimeout(finish, 260);
 }
 
+function resetPageScrollPosition(view) {
+	const scrolling = document.scrollingElement || document.documentElement;
+	if (scrolling) scrolling.scrollTop = 0;
+	document.documentElement.scrollTop = 0;
+	if (document.body) document.body.scrollTop = 0;
+	window.scrollTo(0, 0);
+	const panel = document.querySelector(`.view[data-panel="${view}"]`);
+	if (!panel) return;
+	panel.scrollTop = 0;
+	panel.querySelectorAll("*").forEach((element) => {
+		if (element.closest(".console-workspace") || element.id === "console-output") return;
+		if (element.scrollTop > 0) element.scrollTop = 0;
+	});
+}
+
 function setActiveView(view) {
+	if ((view === "backups" || view === "database") && !activePrimeBackupEnabled()) {
+		notify("当前实例未安装或未启用 PrimeBackup 插件，相关页面已隐藏", true);
+		view = "overview";
+	}
 	activeView = view;
+	document.documentElement.classList.toggle("console-workspace-active", view === "console");
 	if (viewTitles[view]) {
 		history.replaceState(null, "", `#${view}`);
 	}
 	$$(".nav-item").forEach((item) => item.classList.toggle("active", item.dataset.view === view));
 	$$(".view").forEach((panel) => panel.classList.toggle("active", panel.dataset.panel === view));
-	$("#view-title").textContent = viewTitles[view] || view;
+	resetPageScrollPosition(view);
+	requestAnimationFrame(() => resetPageScrollPosition(view));
+	$("#view-title").textContent = viewTitleKeys[view]
+		? t(viewTitleKeys[view], null, viewTitles[view] || view)
+		: (viewTitles[view] || view);
 	if (view === "instances") {
+		loadInstances(true);
+		loadVelocityStatus();
+	}
+	if (view === "instance-manage") {
 		loadInstances(true);
 		if (!settingsDirty) loadStatus();
 		setInstanceDetailTab(activeInstanceDetailTab);
+		applyInstanceAutoStartOverride();
 	}
+	if (view === "sync") loadSyncView();
 	if (view === "messages") loadMessages();
-	if (view === "backups") loadBackups();
+	if (view === "backups") setBackupTab(activeBackupTab);
 	if (view === "players") loadPlayers();
 	if (view === "permissions") loadPermissions();
 	if (view === "console") {
@@ -1603,6 +3255,7 @@ function setActiveView(view) {
 		loadIdentityStatus();
 		loadVelocityStatus();
 	}
+	scheduleModuleContrastRefresh(100, true);
 }
 
 function reloadInstanceScopedView() {
@@ -1614,14 +3267,27 @@ function reloadInstanceScopedView() {
 			break;
 		case "instances":
 			loadInstances(true);
+			loadVelocityStatus();
+			break;
+		case "instance-manage":
+			loadInstances(true);
 			if (!settingsDirty) loadStatus();
 			setInstanceDetailTab(activeInstanceDetailTab);
+			applyInstanceAutoStartOverride();
+			break;
+		case "sync":
+			if (instanceById(getActiveInstanceId())) {
+				setSyncSource(getActiveInstanceId());
+			} else {
+				loadSyncView();
+			}
 			break;
 		case "messages":
 			loadMessages();
 			break;
 		case "backups":
-			loadBackups();
+			if (activeBackupTab === "schedule") loadBackupSchedule();
+			else loadBackups();
 			break;
 		case "players":
 			loadPlayers();
@@ -1656,9 +3322,13 @@ function reloadInstanceScopedView() {
 }
 
 const settingsTabScopes = {
+	localization: {
+		badge: "控制中心全局",
+		description: "界面语言写入控制中心配置，对登录当前控制中心的浏览器生效；支持导入独立升级的外置 JSON 语言包。",
+	},
 	appearance: {
 		badge: "浏览器本地",
-		description: "主题、背景图、玻璃模糊、节日装饰和动画偏好只保存在当前浏览器，不写入任何服务器实例。",
+		description: "全局明暗主题、卡片材质、背景图、模糊度和动画偏好只保存在当前浏览器，不写入任何服务器实例。",
 	},
 	accounts: {
 		badge: "控制中心全局",
@@ -1685,11 +3355,17 @@ function updateSettingsScope() {
 	const descriptionNode = $("#settings-scope-description");
 	if (nameNode) {
 		nameNode.textContent = activeSettingsTab === "appearance"
-			? "当前浏览器（仅本机显示偏好）"
-			: "控制中心全局（所有实例）";
+			? t("settings.scope.browserName", null, "当前浏览器（仅本机显示偏好）")
+			: activeSettingsTab === "localization"
+				? t("settings.scope.localizationName", null, "控制中心界面语言")
+				: t("settings.scope.globalName", null, "控制中心全局（所有实例）");
 	}
-	if (badgeNode) badgeNode.textContent = scope.badge;
-	if (descriptionNode) descriptionNode.textContent = scope.description;
+	if (badgeNode) {
+		badgeNode.textContent = t(`settings.badge.${activeSettingsTab}`, null, scope.badge);
+	}
+	if (descriptionNode) {
+		descriptionNode.textContent = t(`settings.scope.${activeSettingsTab}`, null, scope.description);
+	}
 	$$(".manager-listener-setting").forEach((field) => {
 		field.classList.toggle("hidden", instanceState.supported);
 	});
@@ -1697,7 +3373,7 @@ function updateSettingsScope() {
 }
 
 function setSettingsTab(tab) {
-	const allowed = ["appearance", "accounts", "velocity", "updates", "service"];
+	const allowed = ["localization", "appearance", "accounts", "velocity", "updates", "service"];
 	let selected = allowed.includes(tab) ? tab : "appearance";
 	if (selected === "velocity" && !instanceState.supported) selected = "appearance";
 	activeSettingsTab = selected;
@@ -1713,11 +3389,12 @@ function setSettingsTab(tab) {
 		section.classList.toggle("active", section.dataset.settingsSection === selected);
 	});
 	updateSettingsScope();
+	if (selected === "localization") loadLocalizationSettings();
 	if (selected === "velocity") loadVelocityStatus();
 }
 
 function setInstanceDetailTab(tab) {
-	const allowed = ["general", "minecraft", "network", "mcdr"];
+	const allowed = ["general", "minecraft", "network", "mcdr", "storage"];
 	let selected = allowed.includes(tab) ? tab : "general";
 	activeInstanceDetailTab = selected;
 	$$(".instance-detail-tab").forEach((button) => {
@@ -1726,7 +3403,10 @@ function setInstanceDetailTab(tab) {
 	$$(".instance-detail-section").forEach((section) => {
 		section.classList.toggle("active", section.dataset.instanceDetailSection === selected);
 	});
-	if (selected === "network") loadPortStatus();
+	if (selected === "network") {
+		loadPortStatus();
+		syncInstanceTransferAddress();
+	}
 	if (selected === "minecraft") {
 		loadMinecraftConfig();
 		loadMinecraftStartup();
@@ -1736,6 +3416,7 @@ function setInstanceDetailTab(tab) {
 		loadMcdrStatus();
 		loadPreferences();
 	}
+	if (selected === "storage") loadInstanceStorage();
 }
 
 async function loadPortStatus() {
@@ -1744,6 +3425,7 @@ async function loadPortStatus() {
 	try {
 		const ports = await api("/api/v1/ports");
 		lastPortStatus = ports;
+		renderInstancePortMatrix(ports);
 		updateInstanceContextBar(
 			instanceState.supported ? instanceById(getActiveInstanceId()) : null,
 			status,
@@ -1764,7 +3446,15 @@ async function loadPortStatus() {
 		if (!ports.bridgePortAvailable) {
 			conflicts.push(`MCDR Bridge 端口 ${ports.bridgePort} 已被占用，请修改 <code>${escapeHtml(displayPath(ports.managerConfigPath))}</code> 中的 <code>bridgePort</code> 后重启`);
 		}
-		if (!ports.minecraftPortAvailable) {
+		const activeInstance = instanceState.supported ? instanceById(getActiveInstanceId()) : null;
+		if (activeInstance?.portConflict && !ports.minecraftOnline) {
+			conflicts.push(escapeHtml(friendlyErrorText(
+				activeInstance.portConflictReason,
+				activeInstance.portConflictCode,
+				activeInstance.portConflictParams,
+			)));
+		}
+		if (!ports.minecraftPortAvailable && !activeInstance?.portConflict) {
 			conflicts.push(`Minecraft 端口 ${ports.minecraftPort} 已被占用，请在下方修改，或编辑 <code>${escapeHtml(displayPath(ports.serverPropertiesPath))}</code> 中的 <code>server-port</code>`);
 		}
 		const notes = ports.minecraftOnline
@@ -1781,7 +3471,133 @@ async function loadPortStatus() {
 			<div>127.0.0.1 管理后台独立运行，MCDR 或 Minecraft 离线时仍可修改这些配置。</div>
 		`;
 	} catch (error) {
-		target.textContent = error.message;
+		target.textContent = friendlyErrorText(error);
+	}
+}
+
+function renderInstancePortMatrix(ports) {
+	const target = $("#instance-port-matrix");
+	if (!target || !ports) return;
+	const velocity = velocityState;
+	const cards = [
+		{
+			label: "Minecraft 游戏端口",
+			port: ports.minecraftPort,
+			meta: ports.minecraftPortAvailable ? "配置可用 · 在 Minecraft 配置中修改" : "端口冲突，请先停止服务后检查",
+			warning: !ports.minecraftPortAvailable,
+		},
+		{
+			label: "实例 Manager 代理端口",
+			port: ports.managerPort,
+			meta: ports.managerPortAvailable ? "控制中心内部通信 · 通常只读" : "端口被占用",
+			warning: !ports.managerPortAvailable,
+		},
+		{
+			label: "MCDR Bridge 端口",
+			port: ports.bridgePort,
+			meta: ports.bridgePortAvailable ? "MCDR 与隔离服务通信" : "端口被占用",
+			warning: !ports.bridgePortAvailable,
+		},
+	];
+	if (velocity?.enabled) {
+		cards.push({
+			label: "Velocity 共享入口",
+			port: velocity.port,
+			meta: velocity.running ? "运行中 · 所有代理后端共用" : "已配置 · 当前未运行",
+			warning: !velocity.running,
+		});
+	}
+	target.innerHTML = cards.map((item) => `
+		<div class="port-matrix-item ${item.warning ? "warning" : ""}">
+			<small>${escapeHtml(item.label)}</small>
+			<strong>${escapeHtml(item.port ?? "-")}</strong>
+			<span>${escapeHtml(item.meta)}</span>
+		</div>
+	`).join("");
+}
+
+function renderInstanceStorage(data) {
+	const world = data.world || {};
+	const backups = data.backups || {};
+	const setText = (selector, value) => {
+		const node = $(selector);
+		if (node) node.textContent = value;
+	};
+	const worldExists = Boolean(world.exists);
+	setText("#instance-storage-world-name", worldExists ? world.worldName || "world" : "未找到");
+	setText("#instance-storage-world-path", displayPath(world.relativePath || "-"));
+	setText("#instance-storage-world-size", worldExists ? formatBytes(world.totalBytes || 0) : "-");
+	setText(
+		"#instance-storage-world-files",
+		worldExists
+			? `${Number(world.fileCount || 0).toLocaleString()} 个文件${Number(world.symlinkCount || 0) > 0 ? ` · ${world.symlinkCount} 个符号链接` : ""}`
+			: "尚未生成世界目录",
+	);
+	setText("#instance-storage-backup-count", backups.available ? String(backups.total ?? 0) : "-");
+	setText(
+		"#instance-storage-backup-raw",
+		backups.available ? `原始 ${formatBytes(backups.totalRawSize || 0)}` : "数据库尚未生成",
+	);
+	setText("#instance-storage-backup-stored", backups.available ? formatBytes(backups.totalStoredSize || 0) : "-");
+	setText(
+		"#instance-storage-backup-state",
+		backups.available ? "PrimeBackup 数据库可用" : (backups.error || "PrimeBackup 数据库不可用"),
+	);
+	const worldTag = $("#instance-storage-world-tag");
+	if (worldTag) {
+		worldTag.textContent = worldExists ? (world.minecraftOnline ? "运行中" : "离线可读") : "未初始化";
+		worldTag.className = `tag ${worldExists ? (world.minecraftOnline ? "success" : "") : "warning"}`.trim();
+	}
+	const backupTag = $("#instance-storage-backup-tag");
+	if (backupTag) {
+		backupTag.textContent = backups.available ? "存储可用" : "未生成";
+		backupTag.className = `tag ${backups.available ? "success" : "warning"}`;
+	}
+	const worldDetails = $("#instance-storage-world-details");
+	if (worldDetails) {
+		const rows = [
+			["世界目录名", `<code>${escapeHtml(world.worldName || "world")}</code>`],
+			["相对路径", `<code>${escapeHtml(displayPath(world.relativePath || "-"))}</code>`],
+			["文件数量", escapeHtml(Number(world.fileCount || 0).toLocaleString())],
+			["地图大小", escapeHtml(formatBytes(world.totalBytes || 0))],
+			["最后修改", world.lastModifiedMs ? escapeHtml(new Date(world.lastModifiedMs).toLocaleString()) : "-"],
+			["符号链接", String(Number(world.symlinkCount || 0))],
+			["服务器目录", `<code>${escapeHtml(displayPath(data.serverDirectory || "."))}</code>`],
+			["工作区目录", `<code>${escapeHtml(displayPath(data.workspaceDirectory || "."))}</code>`],
+		];
+		worldDetails.innerHTML = rows.map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
+	}
+	const backupDetails = $("#instance-storage-backup-details");
+	if (backupDetails) {
+		const rows = [
+			["存储状态", backups.available ? "PrimeBackup 数据库可用" : escapeHtml(backups.error || "尚未生成")],
+			["备份总数", backups.available ? `${Number(backups.total || 0).toLocaleString()} 个` : "-"],
+			["原始大小合计", backups.available ? formatBytes(backups.totalRawSize || 0) : "-"],
+			["存储占用", backups.available ? formatBytes(backups.totalStoredSize || 0) : "-"],
+			["存储目录", `<code>${escapeHtml(displayPath(data.pbFilesDirectory || "pb_files"))}</code>`],
+			["说明", "导入其他实例的备份后会生成新的备份编号"],
+		];
+		backupDetails.innerHTML = rows.map(([label, value]) => `<div><span>${label}</span><strong>${value}</strong></div>`).join("");
+	}
+}
+
+async function loadInstanceStorage() {
+	if (!instanceState.supported) return;
+	const id = getActiveInstanceId();
+	if (!id || instanceStorageLoading) return;
+	instanceStorageLoading = true;
+	try {
+		const data = await api(`/api/v1/control/instances/storage?instance=${encodeURIComponent(id)}`);
+		if (id === getActiveInstanceId()) {
+			renderInstanceStorage(data);
+		}
+	} catch (error) {
+		const worldDetails = $("#instance-storage-world-details");
+		const backupDetails = $("#instance-storage-backup-details");
+		if (worldDetails) worldDetails.innerHTML = `<div class="empty">${escapeHtml(error.message || "读取实例存储信息失败")}</div>`;
+		if (backupDetails) backupDetails.innerHTML = `<div class="empty">${escapeHtml(error.message || "读取实例存储信息失败")}</div>`;
+	} finally {
+		instanceStorageLoading = false;
 	}
 }
 
@@ -1855,6 +3671,8 @@ async function loadMinecraftStartup() {
 const activeViewRefreshIntervals = {
 	overview: 5000,
 	instances: 2500,
+	"instance-manage": 2500,
+	sync: 8000,
 	messages: 4000,
 	backups: 2500,
 	players: 5000,
@@ -1876,14 +3694,28 @@ async function refreshActiveView(force = false) {
 	try {
 		switch (activeView) {
 			case "overview":
-				await Promise.all([loadInstances(true), loadBackups(), loadMessages()]);
+				await Promise.all([
+					loadInstances(true),
+					activePrimeBackupEnabled() ? loadBackups() : Promise.resolve(),
+					loadMessages(),
+				]);
 				break;
 			case "instances":
 				await loadInstances(true);
+				break;
+			case "instance-manage":
+				await loadInstances(true);
 				if (activeInstanceDetailTab === "mcdr") await loadMcdrStatus();
+				if (activeInstanceDetailTab === "storage") await loadInstanceStorage();
+				break;
+			case "sync":
+				await loadInstances(true);
+				if (activeView === "sync") renderSyncTargets();
 				break;
 			case "messages": await loadMessages(); break;
-			case "backups": await loadBackups(); break;
+			case "backups":
+				if (activeBackupTab === "snapshots") await loadBackups();
+				break;
 			case "players": await loadPlayers(); break;
 			case "permissions": await loadPermissions(); break;
 			case "console": await Promise.all([loadLogs(), loadCommandCatalog()]); break;
@@ -1896,6 +3728,7 @@ async function refreshActiveView(force = false) {
 				break;
 			default: break;
 		}
+		await refreshPluginAvailabilityIfStale();
 	} finally {
 		activeViewRefreshRunning = false;
 	}
@@ -1921,6 +3754,15 @@ function fillSettings(config) {
 		else if (["serverDirectory", "workspaceDirectory", "serverJar"].includes(key)) {
 			input.value = displayPath(value ?? "");
 		} else input.value = value ?? "";
+	}
+}
+
+function applyInstanceAutoStartOverride() {
+	if (!instanceState.supported) return;
+	const item = instanceById(getActiveInstanceId());
+	const input = document.querySelector('[form="settings-form"][name="autoStartServer"]');
+	if (item && input) {
+		input.checked = Boolean(item.autoStart);
 	}
 }
 
@@ -1982,6 +3824,13 @@ async function loadStatus() {
 		if (serverVersion && appVersion && serverVersion !== appVersion) {
 			if (reloadPageForFreshContent(`version:${appVersion}->${serverVersion}`)) return;
 		}
+		if (updateRestartRequested) {
+			clearUpdateRestartTimeout();
+			updateRestartRequested = false;
+			hideManagerShutdownOverlay();
+			if (reloadPageForFreshContent("update-manager-reconnected", true)) return;
+			notify("管理服务已恢复连接");
+		}
 		if (managerRestartRequested) {
 			let nextManagerId = "";
 			try {
@@ -2016,6 +3865,9 @@ async function loadStatus() {
 		const reconnected = managerConnectionLost && !instanceState.supported;
 		managerConnectionLost = false;
 		status = nextStatus;
+		if (!instanceState.supported) {
+			observeLifecycleState("__single__", lifecycleStateOfStatus(nextStatus));
+		}
 		updateInstanceContextBar(
 			instanceState.supported ? instanceById(getActiveInstanceId()) : null,
 			nextStatus
@@ -2056,7 +3908,7 @@ async function loadStatus() {
 		$("#detail-world").textContent = status.worldDirectory ? displayPath(status.worldDirectory) : "等待 Fabric 模组上报";
 		$("#detail-workspace").textContent = displayPath(status.config.workspaceDirectory);
 		$("#detail-startup-source").textContent = startupSourceLabel(status.runtime?.startupDiscovery);
-		if (status.unreadMessages !== undefined && status.unreadMessages !== null) {
+		if (!instanceState.supported && status.unreadMessages !== undefined && status.unreadMessages !== null) {
 			updateMessageBadge(Number(status.unreadMessages) || 0);
 		}
 		$("#accept-eula").disabled = status.config.eulaAccepted;
@@ -2066,8 +3918,9 @@ async function loadStatus() {
 		renderRuntimePlatformNote(status.runtime);
 		renderConsoleStatus();
 		renderOverviewStatus(status);
-		if ((activeView === "settings" || activeView === "instances") && !settingsDirty) {
+		if ((activeView === "settings" || activeView === "instance-manage") && !settingsDirty) {
 			fillSettings(status.config);
+			if (activeView === "instance-manage") applyInstanceAutoStartOverride();
 		}
 		lastStatusError = "";
 		const processError = status.process?.lastError || "";
@@ -2110,12 +3963,12 @@ async function loadStatus() {
 		} else {
 			$("#bridge-label").textContent = "管理服务连接失败";
 			if (error.message !== lastStatusError && !instanceState.supported) {
-				notify(error.message, true);
+				notify(error, true);
 				lastStatusError = error.message;
 			}
 		}
 		if (!expectedTransition) {
-			notify(error.message, true);
+			notify(error, true);
 		}
 	} finally {
 		statusLoading = false;
@@ -2258,7 +4111,9 @@ function renderOverviewStatus(currentStatus = status) {
 			: minecraftStarting
 				? "Minecraft 正在启动，控制台与后台服务保持在线。"
 				: minecraftOnline
-					? "Minecraft、MCDR 与独立管理后台运行正常，可随时执行备份和玩家管理。"
+					? (activePrimeBackupEnabled()
+						? "Minecraft、MCDR 与独立管理后台运行正常，可随时执行备份和玩家管理。"
+						: "Minecraft、MCDR 与独立管理后台运行正常，可执行玩家、权限与配置管理。")
 					: "服务端当前未运行，管理后台仍可编辑配置、查看日志和执行离线维护。";
 	}
 	const versionPill = $("#overview-version-pill");
@@ -2523,6 +4378,349 @@ async function loadBackups() {
 	}
 }
 
+function setBackupTab(tab) {
+	const selected = ["snapshots", "schedule"].includes(tab) ? tab : "snapshots";
+	activeBackupTab = selected;
+	$$("[data-backup-tab]").forEach((button) => {
+		const active = button.dataset.backupTab === selected;
+		button.classList.toggle("active", active);
+		button.setAttribute("aria-selected", active ? "true" : "false");
+	});
+	$$("[data-backup-tab-panel]").forEach((panel) => {
+		panel.classList.toggle("hidden", panel.dataset.backupTabPanel !== selected);
+	});
+	if (selected === "schedule") loadBackupSchedule();
+	else loadBackups();
+}
+
+function durationPartsToForm(raw, fallbackValue, fallbackUnit, allowedUnits) {
+	const text = String(raw ?? "").trim();
+	const match = text.match(/^([0-9]+(?:\.[0-9]+)?)(ms|s|sec|m|min|h|hour|d|day|mon|month|y|year)$/i);
+	if (!match) return { value: fallbackValue, unit: fallbackUnit };
+	const amount = Number(match[1]);
+	const rawUnit = match[2].toLowerCase();
+	const secondsPerUnit = {
+		ms: 0.001,
+		s: 1,
+		sec: 1,
+		m: 60,
+		min: 60,
+		h: 3600,
+		hour: 3600,
+		d: 86400,
+		day: 86400,
+		mon: 86400 * 30,
+		month: 86400 * 30,
+		y: 86400 * 365,
+		year: 86400 * 365,
+	}[rawUnit];
+	const seconds = amount * secondsPerUnit;
+	if (!Number.isFinite(seconds)) return { value: fallbackValue, unit: fallbackUnit };
+	if (rawUnit !== "ms" && rawUnit !== "mon" && rawUnit !== "month" && rawUnit !== "y" && rawUnit !== "year") {
+		const unit = rawUnit === "sec" ? "s" : rawUnit === "min" ? "m" : rawUnit === "hour" ? "h" : rawUnit === "day" ? "d" : rawUnit;
+		if (allowedUnits.includes(unit)) return { value: amount, unit };
+	}
+	if ((rawUnit === "mon" || rawUnit === "month" || rawUnit === "y" || rawUnit === "year")
+			&& allowedUnits.includes("d")) {
+		return { value: Number((seconds / 86400).toFixed(3)), unit: "d" };
+	}
+	if (allowedUnits.includes("s")) {
+		return { value: Number(seconds.toFixed(3)), unit: "s" };
+	}
+	return { value: Number((seconds / 3600).toFixed(3)), unit: allowedUnits[0] || fallbackUnit };
+}
+
+function normalizeNumberInput(value, fallback = 0) {
+	const number = Number(value);
+	return Number.isFinite(number) ? number : fallback;
+}
+
+function parseCronToBuilder(cron) {
+	const text = String(cron || "0 3 * * *").trim();
+	const parts = text.split(/\s+/);
+	const fallback = {
+		pattern: "custom",
+		hour: 3,
+		minute: 0,
+		weekday: "mon",
+		day: 1,
+		custom: text,
+	};
+	if (parts.length !== 5) return fallback;
+	const minute = Number(parts[0]);
+	const hour = Number(parts[1]);
+	if (!Number.isInteger(minute) || !Number.isInteger(hour)
+			|| minute < 0 || minute > 59 || hour < 0 || hour > 23 || parts[3] !== "*") {
+		return fallback;
+	}
+	const dayOfMonth = parts[2];
+	const weekday = parts[4];
+	const weekdays = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+	if (dayOfMonth === "*" && weekday === "*") {
+		return { pattern: "daily", hour, minute, weekday: "mon", day: 1, custom: text };
+	}
+	if (dayOfMonth === "*" && weekdays.includes(weekday.toLowerCase())) {
+		return { pattern: "weekly", hour, minute, weekday: weekday.toLowerCase(), day: 1, custom: text };
+	}
+	if (weekday === "*" && /^\d+$/.test(dayOfMonth)) {
+		const day = Number(dayOfMonth);
+		if (day >= 1 && day <= 31) {
+			return { pattern: "monthly", hour, minute, weekday: "mon", day, custom: text };
+		}
+	}
+	return fallback;
+}
+
+function buildCronExpressionFromForm() {
+	const form = $("#pb-schedule-form");
+	if (!form) return "";
+	const pattern = form.elements.cron_pattern.value;
+	if (pattern === "custom") return form.elements.cron_custom.value.trim();
+	const hour = Math.max(0, Math.min(23, Math.trunc(normalizeNumberInput(form.elements.cron_hour.value, 3))));
+	const minute = Math.max(0, Math.min(59, Math.trunc(normalizeNumberInput(form.elements.cron_minute.value, 0))));
+	if (pattern === "weekly") {
+		return `${minute} ${hour} * * ${form.elements.cron_weekday.value || "mon"}`;
+	}
+	if (pattern === "monthly") {
+		const day = Math.max(1, Math.min(31, Math.trunc(normalizeNumberInput(form.elements.cron_day.value, 1))));
+		return `${minute} ${hour} ${day} * *`;
+	}
+	return `${minute} ${hour} * * *`;
+}
+
+function updateBackupScheduleFormState() {
+	const form = $("#pb-schedule-form");
+	if (!form) return;
+	const mode = form.querySelector('input[name="schedule_mode"]:checked')?.value || "interval";
+	$("#pb-schedule-interval-group")?.classList.toggle("hidden", mode !== "interval");
+	$("#pb-schedule-crontab-group")?.classList.toggle("hidden", mode !== "crontab");
+	const pattern = form.elements.cron_pattern.value || "daily";
+	form.querySelector(".pb-cron-weekly")?.classList.toggle("hidden", pattern !== "weekly");
+	form.querySelector(".pb-cron-monthly")?.classList.toggle("hidden", pattern !== "monthly");
+	form.querySelector(".pb-cron-custom")?.classList.toggle("hidden", pattern !== "custom");
+	$("#pb-schedule-notice-group")?.classList.toggle("hidden", !form.elements.pre_backup_notice.checked);
+	const preview = $("#pb-schedule-cron-preview");
+	if (preview) preview.textContent = buildCronExpressionFromForm() || "（等待填写）";
+}
+
+function populateBackupSchedule(data) {
+	const form = $("#pb-schedule-form");
+	if (!form) return;
+	backupScheduleState = data || {};
+	const schedule = backupScheduleState;
+	form.elements.enabled.checked = Boolean(schedule.enabled);
+	const mode = schedule.mode === "crontab" || (schedule.crontab && !schedule.interval) ? "crontab" : "interval";
+	$$('input[name="schedule_mode"]').forEach((input) => {
+		input.checked = input.value === mode;
+	});
+	const interval = durationPartsToForm(schedule.interval || "12h", 12, "h", ["s", "m", "h", "d"]);
+	form.elements.interval_value.value = interval.value;
+	form.elements.interval_unit.value = interval.unit;
+	const jitter = durationPartsToForm(schedule.jitter || "10s", 10, "s", ["s", "m"]);
+	form.elements.jitter_value.value = jitter.value;
+	form.elements.jitter_unit.value = jitter.unit;
+	form.elements.reset_timer_on_backup.checked = schedule.reset_timer_on_backup !== false;
+	form.elements.require_online_players.checked = Boolean(schedule.require_online_players);
+	form.elements.require_online_players_blacklist.value =
+		Array.isArray(schedule.require_online_players_blacklist)
+			? schedule.require_online_players_blacklist.join("\n")
+			: "";
+	form.elements.pre_backup_notice.checked = Boolean(schedule.pre_backup_notice);
+	const noticeDelay = durationPartsToForm(schedule.pre_backup_notice_delay || "10s", 10, "s", ["s", "m"]);
+	form.elements.pre_notice_delay_value.value = noticeDelay.value;
+	form.elements.pre_notice_delay_unit.value = noticeDelay.unit;
+	const cron = parseCronToBuilder(schedule.crontab || "0 3 * * *");
+	form.elements.cron_pattern.value = cron.pattern;
+	form.elements.cron_hour.value = cron.hour;
+	form.elements.cron_minute.value = cron.minute;
+	form.elements.cron_weekday.value = cron.weekday;
+	form.elements.cron_day.value = cron.day;
+	form.elements.cron_custom.value = cron.custom;
+	const prune = schedule.prune || {};
+	form.elements.prune_enabled.checked = Boolean(prune.enabled);
+	form.elements.prune_max_amount.value = Number(prune.max_amount || 0);
+	const lifetime = durationPartsToForm(prune.max_lifetime || "0s", 0, "d", ["h", "d"]);
+	form.elements.prune_max_lifetime_value.value = lifetime.value;
+	form.elements.prune_max_lifetime_unit.value = lifetime.unit;
+	updateBackupScheduleFormState();
+
+	const tabState = $("#pb-schedule-tab-state");
+	if (tabState) {
+		tabState.textContent = schedule.enabled ? "已启用" : "未启用";
+		tabState.className = `tag ${schedule.enabled ? "success" : ""}`.trim();
+	}
+	const runtimeTag = $("#pb-schedule-runtime-tag");
+	if (runtimeTag) {
+		runtimeTag.textContent = schedule.runtimeAvailable
+			? "MCDR 已连接"
+			: schedule.mcdrOnline
+				? "MCDR 运行中 · 代理离线"
+				: "MCDR 离线";
+		runtimeTag.className = `tag ${schedule.runtimeAvailable ? "success" : "warning"}`;
+	}
+	const reloadTag = $("#pb-schedule-reload-tag");
+	if (reloadTag) {
+		if (schedule.saved && schedule.reloadRequested) {
+			reloadTag.textContent = "已请求重载插件";
+			reloadTag.className = "tag success";
+		} else if (schedule.reloadRequired) {
+			reloadTag.textContent = "下次启动生效";
+			reloadTag.className = "tag warning";
+		} else {
+			reloadTag.textContent = "配置文件已读取";
+			reloadTag.className = "tag";
+		}
+	}
+}
+
+function backupScheduleApi() {
+	if (!instanceState.supported) return { read: "/api/v1/pb/scheduled", write: "/api/v1/pb/scheduled" };
+	const id = getActiveInstanceId();
+	return {
+		read: `/api/v1/control/backup/schedule?instance=${encodeURIComponent(id)}`,
+		write: "/api/v1/control/backup/schedule",
+	};
+}
+
+async function loadBackupSchedule() {
+	const form = $("#pb-schedule-form");
+	if (!form) return;
+	if (instanceState.supported && !getActiveInstanceId()) return;
+	const requestId = ++backupScheduleRequestId;
+	const requestedInstance = instanceState.supported ? getActiveInstanceId() : "";
+	backupScheduleLoading = true;
+	const button = $("#pb-schedule-reload");
+	if (button) button.disabled = true;
+	try {
+		const data = await api(backupScheduleApi().read);
+		if (requestId !== backupScheduleRequestId) return;
+		if (instanceState.supported && getActiveInstanceId() !== requestedInstance) return;
+		populateBackupSchedule(data);
+		showPanelSaveStatus("#pb-schedule-status", "已读取当前实例的定时备份配置", false);
+	} catch (error) {
+		if (requestId !== backupScheduleRequestId) return;
+		if (instanceState.supported && getActiveInstanceId() !== requestedInstance) return;
+		showPanelSaveStatus("#pb-schedule-status", `读取定时备份配置失败：${error.message}`, true);
+	} finally {
+		if (requestId === backupScheduleRequestId) {
+			backupScheduleLoading = false;
+			if (button) button.disabled = false;
+		}
+	}
+}
+
+function buildBackupSchedulePayload() {
+	const form = $("#pb-schedule-form");
+	if (!form) return null;
+	const mode = form.querySelector('input[name="schedule_mode"]:checked')?.value || "interval";
+	let interval = null;
+	let crontab = null;
+	if (mode === "interval") {
+		const value = normalizeNumberInput(form.elements.interval_value.value, 0);
+		if (!(value > 0)) {
+			notify("固定间隔数值必须大于 0", true);
+			return null;
+		}
+		interval = `${value}${form.elements.interval_unit.value}`;
+	} else {
+		crontab = buildCronExpressionFromForm();
+		if (!crontab || crontab.split(/\s+/).length !== 5) {
+			notify("Crontab 必须包含 5 段：分 时 日 月 星期", true);
+			return null;
+		}
+	}
+	const jitterValue = normalizeNumberInput(form.elements.jitter_value.value, 0);
+	if (jitterValue < 0) {
+		notify("随机延迟不能小于 0", true);
+		return null;
+	}
+	const noticeDelay = normalizeNumberInput(form.elements.pre_notice_delay_value.value, 10);
+	if (form.elements.pre_backup_notice.checked && !(noticeDelay > 0)) {
+		notify("备份前提示延迟必须大于 0", true);
+		return null;
+	}
+	const pruneAmount = Math.trunc(normalizeNumberInput(form.elements.prune_max_amount.value, 0));
+	const pruneLifetimeValue = normalizeNumberInput(form.elements.prune_max_lifetime_value.value, 0);
+	if (pruneAmount < 0 || pruneLifetimeValue < 0) {
+		notify("计划备份保留参数不能小于 0", true);
+		return null;
+	}
+	const blacklist = form.elements.require_online_players_blacklist.value
+		.split(/\r?\n/)
+		.map((line) => line.trim())
+		.filter(Boolean);
+	return {
+		enabled: form.elements.enabled.checked,
+		mode,
+		interval,
+		crontab,
+		jitter: `${jitterValue}${form.elements.jitter_unit.value}`,
+		reset_timer_on_backup: form.elements.reset_timer_on_backup.checked,
+		require_online_players: form.elements.require_online_players.checked,
+		require_online_players_blacklist: blacklist,
+		pre_backup_notice: form.elements.pre_backup_notice.checked,
+		pre_backup_notice_delay: `${noticeDelay}${form.elements.pre_notice_delay_unit.value}`,
+		prune: {
+			enabled: form.elements.prune_enabled.checked,
+			max_amount: pruneAmount,
+			max_lifetime: pruneLifetimeValue > 0
+				? `${pruneLifetimeValue}${form.elements.prune_max_lifetime_unit.value}`
+				: "0s",
+		},
+	};
+}
+
+function summarizeBackupSchedule(schedule) {
+	if (!schedule?.enabled) return "未启用";
+	const plan = schedule.mode === "crontab" || (schedule.crontab && !schedule.interval)
+		? `Crontab ${schedule.crontab || "-"}`
+		: `每 ${schedule.interval || "-"}`;
+	return `${plan}（延迟 ${schedule.jitter || "0s"}）`;
+}
+
+async function saveBackupSchedule(event) {
+	event?.preventDefault?.();
+	const payload = buildBackupSchedulePayload();
+	if (!payload) return;
+	const button = $("#pb-schedule-save");
+	const confirmed = await confirmImportantSettings({
+		changes: [{
+			field: "定时备份计划",
+			before: summarizeBackupSchedule(backupScheduleState),
+			after: summarizeBackupSchedule(payload),
+		}],
+		warnings: [
+			"保存会修改当前实例 PrimeBackup 的 config.json，并保留 config.json.pre-schedule-edit.bak。",
+			"MCDR 在线时会自动重载 PrimeBackup 插件；正在进行的备份不会中断。",
+			"定时备份只在 Minecraft 服务端运行且满足在线玩家条件时触发。",
+		],
+		requiresRestart: false,
+		requiresServiceRestart: false,
+		requiresManagerRestart: false,
+		important: true,
+	});
+	if (!confirmed) {
+		showPanelSaveStatus("#pb-schedule-status", "已取消保存，定时备份配置未修改", false);
+		return;
+	}
+	if (button) button.disabled = true;
+	try {
+		const apiInfo = backupScheduleApi();
+		const result = await post(apiInfo.write, instanceState.supported
+			? { instanceId: getActiveInstanceId(), ...payload }
+			: payload);
+		backupScheduleState = result;
+		populateBackupSchedule(result);
+		const message = result.message || "定时备份配置已保存";
+		showPanelSaveStatus("#pb-schedule-status", `${message}（${new Date().toLocaleTimeString()}）`, false);
+	} catch (error) {
+		showPanelSaveStatus("#pb-schedule-status", `保存定时备份配置失败：${error.message}`, true);
+		notify(error.message || "保存定时备份配置失败", true);
+	} finally {
+		if (button) button.disabled = false;
+	}
+}
+
 async function loadLogs() {
 	const requestedSource = consoleSource;
 	const requestId = ++consoleRequestId;
@@ -2538,7 +4736,9 @@ async function loadLogs() {
 			visible = markerIndex >= 0 ? lines.slice(markerIndex + 1) : lines;
 		}
 		const previous = consoleLinesBySource[requestedSource] || [];
-		if (visible.length !== previous.length || visible.at(-1) !== previous.at(-1)) {
+		const staleSnapshot = previous.length > visible.length
+			&& visible.every((line, index) => line === previous[index]);
+		if (!staleSnapshot && (visible.length !== previous.length || visible.at(-1) !== previous.at(-1))) {
 			consoleLinesBySource[requestedSource] = visible;
 		}
 		if (payload.counts) {
@@ -2702,7 +4902,7 @@ function syncCommandCatalogFilters() {
 	if (commandCatalogState.filter !== "all" && !groups.has(commandCatalogState.filter)) {
 		commandCatalogState.filter = "all";
 	}
-	select.innerHTML = '<option value="all">全部来源</option>' + orderedKeys.map((key) => {
+	select.innerHTML = '<option value="all" data-i18n="console.helpAllSources">全部来源</option>' + orderedKeys.map((key) => {
 		const items = groups.get(key);
 		const info = commandGroupInfo(key, items);
 		const suffix = info.badge ? ` · ${info.badge}` : "";
@@ -2825,22 +5025,632 @@ async function loadCommandCatalog() {
 	}
 }
 
+const globalSearchScopeAliases = new Map(Object.entries({
+	pages: "pages",
+	page: "pages",
+	feature: "pages",
+	"功能": "pages",
+	"页面": "pages",
+	settings: "pages",
+	"设置": "pages",
+	servers: "servers",
+	server: "servers",
+	instances: "servers",
+	instance: "servers",
+	"服务器": "servers",
+	"实例": "servers",
+	config: "config",
+	"配置": "config",
+	players: "players",
+	player: "players",
+	"玩家": "players",
+	permissions: "permissions",
+	permission: "permissions",
+	"权限": "permissions",
+	worlds: "worlds",
+	world: "worlds",
+	saves: "worlds",
+	"世界": "worlds",
+	"存档": "worlds",
+	backups: "backups",
+	backup: "backups",
+	snapshots: "backups",
+	"备份": "backups",
+	mods: "mods",
+	mod: "mods",
+	"模组": "mods",
+	plugins: "plugins",
+	plugin: "plugins",
+	"插件": "plugins",
+	commands: "commands",
+	command: "commands",
+	"命令": "commands",
+}));
+
+const globalSearchGroupTitles = {
+	pages: "页面与设置",
+	servers: "服务器与实例",
+	config: "服务器配置",
+	players: "玩家",
+	permissions: "MCDR 权限",
+	worlds: "存档与世界",
+	backups: "备份快照",
+	mods: "Fabric Mod",
+	plugins: "MCDR 插件",
+	commands: "命令",
+};
+
+function globalSearchFeatureEntries() {
+	const entries = [
+		["overview", "layout-dashboard", ["概览", "首页", "状态", "仪表盘", "overview", "dashboard"]],
+		["instances", "server", ["实例", "服务器", "监控", "新建", "迁移", "instances"]],
+		["instance-manage", "sliders-horizontal", ["实例管理", "配置", "端口", "启动参数", "instance", "manage"]],
+		["sync", "arrow-left-right", ["同步", "跨实例", "地图", "快照", "定时同步", "sync"]],
+		["messages", "mail", ["消息", "邮件", "通知", "messages"]],
+		["console", "terminal", ["控制台", "命令", "日志", "终端", "console"]],
+		["backups", "archive-restore", ["备份", "快照", "恢复", "定时备份", "pb", "backups"]],
+		["database", "database", ["数据库", "校验", "维护", "database"]],
+		["players", "users", ["玩家", "白名单", "op", "封禁", "正版", "players"]],
+		["permissions", "shield-check", ["权限", "mcdr", "permission", "permissions"]],
+		["plugins", "blocks", ["插件", "mcdr", "plugin", "plugins"]],
+		["mods", "package", ["mod", "fabric", "模组", "mods"]],
+		["audit", "scroll-text", ["审计", "命令记录", "日志", "audit"]],
+		["settings", "settings", ["设置", "系统", "配置", "settings"]],
+	];
+	const settings = [
+		["localization", "languages", ["语言", "本地化", "language", "locale"]],
+		["appearance", "palette", ["外观", "主题", "动画", "背景", "appearance", "theme"]],
+		["updates", "refresh-cw", ["更新", "版本", "发布", "update"]],
+		["service", "power-off", ["控制中心", "服务", "重启", "关闭", "service"]],
+		["velocity", "route", ["velocity", "代理", "proxy"]],
+		["accounts", "shield-check", ["用户", "公钥", "ssh", "账号", "登录", "accounts"]],
+	];
+	const results = [];
+	for (const [view, icon, keywords] of entries) {
+		const nav = document.querySelector(`.nav-item[data-view="${view}"]`);
+		if (nav?.classList.contains("hidden")) continue;
+		const title = t(`globalSearch.feature.${view}.title`, null, viewTitles[view] || view);
+		const subtitle = t(`globalSearch.feature.${view}.subtitle`, null, "");
+		results.push({
+			id: `page:${view}`,
+			type: "page",
+			group: "pages",
+			title,
+			subtitle,
+			badge: t("globalSearch.badge.page", null, "页面"),
+			icon,
+			keywords,
+			action: { kind: "navigate", view },
+		});
+	}
+	for (const [tab, icon, keywords] of settings) {
+		const title = t(`globalSearch.feature.${tab}.title`, null, tab);
+		const subtitle = t(`globalSearch.feature.${tab}.subtitle`, null, "");
+		results.push({
+			id: `settings:${tab}`,
+			type: "setting",
+			group: "pages",
+			title,
+			subtitle,
+			badge: t("globalSearch.badge.setting", null, "设置"),
+			icon,
+			keywords: [...keywords, "设置", title],
+			action: { kind: "settings", tab },
+		});
+	}
+	results.push({
+		id: "action:guide",
+		type: "page",
+		group: "pages",
+		title: t("globalSearch.feature.guide.title", null, "使用说明"),
+		subtitle: t("globalSearch.feature.guide.subtitle", null, ""),
+		badge: t("globalSearch.badge.guide", null, "说明"),
+		icon: "book-open",
+		keywords: ["使用说明", "帮助", "指南", "文档", "guide", "help"],
+		action: { kind: "guide" },
+	});
+	return results;
+}
+
+function parseGlobalSearchInput(raw) {
+	let value = String(raw ?? "").trim();
+	let scope = "";
+	if (value.startsWith(">")) {
+		value = value.slice(1).trim();
+		if (value) {
+			const space = value.indexOf(" ");
+			const first = (space < 0 ? value : value.slice(0, space)).trim().toLowerCase();
+			const mapped = globalSearchScopeAliases.get(first);
+			if (mapped) {
+				scope = mapped;
+				value = space < 0 ? "" : value.slice(space + 1).trim();
+			} else {
+				scope = "commands";
+			}
+		}
+	}
+	return { scope, query: value };
+}
+
+function globalSearchTokens(query) {
+	return String(query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function matchesGlobalSearchTokens(entry, tokens) {
+	if (!tokens.length) return true;
+	const haystack = [
+		entry.title,
+		entry.subtitle,
+		entry.badge,
+		entry.instanceName,
+		...(entry.keywords || []),
+	].join(" ").toLowerCase();
+	return tokens.every((token) => haystack.includes(token));
+}
+
+function globalSearchCommandEntries(tokens) {
+	return commandCatalogState.items
+		.filter((item) => {
+			if (!tokens.length) return true;
+			const haystack = [
+				item.command,
+				item.description,
+				item.owner,
+				item.pluginId,
+				item.pluginName,
+				item.category,
+				...(item.aliases || []),
+			].join(" ").toLowerCase();
+			return tokens.every((token) => haystack.includes(token));
+		})
+		.slice(0, 60)
+		.map((item) => ({
+			id: `command:${item.command}`,
+			type: "command",
+			group: "commands",
+			title: item.command,
+			subtitle: `${item.owner} · ${item.description}`,
+			badge: item.pluginName || "命令",
+			icon: "terminal",
+			instanceId: getActiveInstanceId(),
+			instanceName: instanceById(getActiveInstanceId())?.name || "",
+			keywords: [...(item.aliases || []), item.owner, item.description],
+			action: { kind: "command", command: item.command, instanceId: getActiveInstanceId() },
+		}));
+}
+
+function renderGlobalSearch() {
+	const results = $("#global-search-results");
+	const hints = $("#global-search-hints");
+	if (!results) return;
+	const input = $("#global-search-input");
+	if (hints) hints.classList.toggle("hidden", Boolean(String(input?.value || "").trim()));
+	const items = globalSearchState.items;
+	if (!items.length) {
+		let message = t("globalSearch.prompt", null, "输入关键词搜索页面、实例、配置、玩家、权限、存档、备份或命令。");
+		if (globalSearchState.loading) message = t("globalSearch.loading", null, "正在搜索...");
+		else if (String(input?.value || "").trim()) {
+			message = globalSearchState.scope
+				? t(
+					"globalSearch.scopeNoResults",
+					{ scope: globalSearchGroupsLabel(globalSearchState.scope) },
+					`在「${globalSearchGroupsLabel(globalSearchState.scope)}」中没有找到匹配结果`,
+				)
+				: t("globalSearch.noResults", null, "没有找到匹配结果");
+		}
+		results.innerHTML = `<div class="command-palette-empty"><i data-lucide="${globalSearchState.loading ? "loader-circle" : "search"}"></i><span>${escapeHtml(message)}</span></div>`;
+		renderIcons();
+		return;
+	}
+	const groups = new Map();
+	items.forEach((item, index) => {
+		const group = item.group || "pages";
+		if (!groups.has(group)) groups.set(group, []);
+		groups.get(group).push({ item, index });
+	});
+	const safeIndex = Math.max(0, Math.min(globalSearchState.selectedIndex, items.length - 1));
+	globalSearchState.selectedIndex = safeIndex;
+	results.innerHTML = [...groups.entries()].map(([group, entries]) => `
+		<section class="command-palette-group" data-global-search-group="${escapeHtml(group)}">
+			<div class="command-palette-group-title">${escapeHtml(t(`globalSearch.group.${group}`, null, globalSearchGroupTitles[group] || group))}</div>
+			${entries.map(({ item, index }) => `
+				<button class="command-palette-item" type="button" role="option"
+					data-global-search-index="${index}"
+					aria-selected="${index === safeIndex ? "true" : "false"}">
+					<span class="command-palette-item-icon"><i data-lucide="${escapeHtml(item.icon || "search")}"></i></span>
+					<span class="command-palette-item-copy">
+						<strong>${escapeHtml(item.title || "")}</strong>
+						<small>${escapeHtml(item.subtitle || "")}</small>
+					</span>
+					${item.badge ? `<span class="command-palette-item-badge">${escapeHtml(item.badge)}</span>` : ""}
+				</button>
+			`).join("")}
+		</section>
+	`).join("");
+	renderIcons();
+	results.querySelector(`[data-global-search-index="${safeIndex}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+function globalSearchGroupsLabel(scope) {
+	return t(`globalSearch.group.${scope}`, null, globalSearchGroupTitles[scope] || scope || "全局");
+}
+
+async function refreshGlobalSearch() {
+	const raw = $("#global-search-input")?.value || "";
+	const parsed = parseGlobalSearchInput(raw);
+	globalSearchState.scope = parsed.scope;
+	const tokens = globalSearchTokens(parsed.query);
+	const requestId = ++globalSearchState.requestId;
+	const features = globalSearchFeatureEntries();
+	const includePages = parsed.scope === "" || parsed.scope === "pages";
+	const includeCommands = parsed.scope === "" || parsed.scope === "commands";
+	const localPages = includePages
+		? features.filter((entry) => matchesGlobalSearchTokens(entry, tokens))
+		: [];
+	let localCommands = includeCommands && commandCatalogState.loaded && (parsed.query || parsed.scope === "commands")
+		? globalSearchCommandEntries(tokens)
+		: [];
+	const backendScopes = new Set(["servers", "config", "players", "permissions", "worlds", "backups", "mods", "plugins"]);
+	const shouldQueryBackend = Boolean(parsed.query) && (
+		backendScopes.has(parsed.scope) || parsed.scope === ""
+	);
+
+	if (includeCommands
+			&& !commandCatalogState.loaded
+			&& !commandCatalogState.loading
+			&& !globalSearchState.commandCatalogRequested
+			&& (parsed.query || parsed.scope === "commands")) {
+		globalSearchState.commandCatalogRequested = true;
+		loadCommandCatalog().then(() => {
+			if (globalSearchState.open) refreshGlobalSearch();
+		});
+	}
+
+	// Show local results immediately, then merge backend search results.
+	let backendItems = [];
+	if (shouldQueryBackend) {
+		globalSearchState.loading = true;
+		globalSearchState.items = [...localPages, ...localCommands];
+		renderGlobalSearch();
+		try {
+			const params = new URLSearchParams({
+				q: parsed.query,
+				scope: parsed.scope || "",
+				limit: "80",
+			});
+			const payload = await api(`/api/v1/search?${params.toString()}`);
+			if (requestId !== globalSearchState.requestId || !globalSearchState.open) return;
+			backendItems = Array.isArray(payload.items) ? payload.items : [];
+		} catch (error) {
+			if (requestId !== globalSearchState.requestId) return;
+			notify(error.message || "全局搜索失败", true);
+		} finally {
+			if (requestId === globalSearchState.requestId) {
+				globalSearchState.loading = false;
+			}
+		}
+	}
+	if (requestId !== globalSearchState.requestId || !globalSearchState.open) return;
+	localCommands = includeCommands && commandCatalogState.loaded && (parsed.query || parsed.scope === "commands")
+		? globalSearchCommandEntries(tokens)
+		: [];
+	globalSearchState.items = [...localPages, ...backendItems, ...localCommands].slice(0, 120);
+	globalSearchState.selectedIndex = 0;
+	renderGlobalSearch();
+}
+
+function openGlobalSearch() {
+	const dialog = $("#global-search-dialog");
+	const input = $("#global-search-input");
+	if (!dialog) return;
+	if (dialog._primeCancelClose) dialog._primeCancelClose();
+	dialog.classList.remove("dialog-closing");
+	delete dialog.dataset.closing;
+	globalSearchState.open = true;
+	globalSearchState.query = "";
+	globalSearchState.scope = "";
+	globalSearchState.items = [];
+	globalSearchState.selectedIndex = 0;
+	globalSearchState.commandCatalogRequested = false;
+	if (input) input.value = "";
+	if (!dialog.open) dialog.showModal();
+	renderGlobalSearch();
+	refreshGlobalSearch();
+	setTimeout(() => input?.focus(), 0);
+}
+
+function closeGlobalSearch() {
+	const dialog = $("#global-search-dialog");
+	globalSearchState.open = false;
+	globalSearchState.loading = false;
+	if (dialog?.open) closeDialog(dialog);
+}
+
+async function executeGlobalSearchItem(index) {
+	const item = globalSearchState.items[index];
+	if (!item) return;
+	const action = item.action || {};
+	closeGlobalSearch();
+	if (action.kind === "command" || item.type === "command") {
+		const command = action.command || item.title || "";
+		const targetInstance = action.instanceId || item.instanceId || "";
+		if (targetInstance && targetInstance !== getActiveInstanceId() && instanceById(targetInstance)) {
+			await switchToInstance(targetInstance, "console");
+		} else {
+			setActiveView("console");
+		}
+		const input = $("#console-command");
+		if (input) {
+			input.value = command;
+			updateConsoleRouteHint();
+			input.focus();
+		}
+		notify(t("globalSearch.commandFilled", { command }, `已填入命令 ${command}，请确认后手动执行`));
+		return;
+	}
+	if (action.kind === "guide") {
+		openGuide();
+		return;
+	}
+	if (action.kind === "settings") {
+		setActiveView("settings");
+		setSettingsTab(action.tab || "updates");
+		return;
+	}
+	const targetView = action.view || "overview";
+	const targetInstance = action.instanceId || item.instanceId || "";
+	if (targetInstance && instanceById(targetInstance) && targetInstance !== getActiveInstanceId()) {
+		await switchToInstance(targetInstance, targetView);
+	} else {
+		setActiveView(targetView);
+	}
+	if ((targetView === "instances" || targetView === "instance-manage") && action.detailTab) {
+		setTimeout(() => {
+			setInstanceDetailTab(action.detailTab);
+			$("#instance-detail-panel")?.scrollIntoView({ behavior: "smooth", block: "start" });
+		}, 60);
+	}
+	if (targetView === "permissions" && action.query && action.query !== "default") {
+		const input = $("#permission-player");
+		if (input && !input.value.trim()) input.value = action.query;
+	}
+	if (targetView === "backups" && action.query) {
+		notify(t("globalSearch.backupOpened", { query: action.query }, `已打开备份页面，查找 ${action.query}`));
+	}
+}
+
+const CONSOLE_MAX_RENDERED_LINES = 2000;
+const CONSOLE_FOLLOW_THRESHOLD = 36;
+
+function resetConsoleRenderState() {
+	consoleRenderState = { mcdr: { lines: [] }, minecraft: { lines: [] } };
+	consoleViewportState = {
+		mcdr: { follow: true, scrollTop: 0, unread: 0 },
+		minecraft: { follow: true, scrollTop: 0, unread: 0 },
+	};
+	consoleRenderedSource = "";
+}
+
+function stripConsoleTerminalSequences(value) {
+	return String(value ?? "")
+		.replace(/\u001B\][^\u0007]*(?:\u0007|\u001B\\)/g, "")
+		.replace(/\u001B\[[0-?]*[ -/]*[@-~]/g, "")
+		.replace(/\u001B[@-Z\\-_]/g, "")
+		.replace(/\r/g, "")
+		.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "");
+}
+
+function createConsoleLineElement(line) {
+	const node = document.createElement("div");
+	node.className = line ? "console-line" : "console-line console-line-empty";
+	if (line) node.textContent = line;
+	return node;
+}
+
+function createConsolePlaceholder(text) {
+	const node = document.createElement("div");
+	node.className = "console-placeholder";
+	node.textContent = text;
+	return node;
+}
+
+function isConsoleNearBottom(output) {
+	return output.scrollHeight - output.scrollTop - output.clientHeight <= CONSOLE_FOLLOW_THRESHOLD;
+}
+
+function consoleSelectionInside(output) {
+	const selection = window.getSelection?.();
+	if (!selection || selection.isCollapsed || !selection.rangeCount) return false;
+	return output.contains(selection.anchorNode) || output.contains(selection.focusNode);
+}
+
+function findConsoleOverlap(previousLines, nextLines) {
+	const maxLength = Math.min(previousLines.length, nextLines.length);
+	if (!maxLength) return { start: previousLines.length, length: 0 };
+	if (previousLines[0] === nextLines[0]) {
+		let length = 0;
+		while (length < maxLength && previousLines[length] === nextLines[length]) {
+			length += 1;
+		}
+		return { start: 0, length };
+	}
+	const firstNextLine = nextLines[0];
+	let attempts = 0;
+	for (let start = 1; start < previousLines.length; start += 1) {
+		if (previousLines[start] !== firstNextLine) continue;
+		attempts += 1;
+		if (attempts > 256) break;
+		const available = Math.min(previousLines.length - start, nextLines.length);
+		if (available <= 0) break;
+		let length = 0;
+		while (length < available && previousLines[start + length] === nextLines[length]) {
+			length += 1;
+		}
+		if (length === available) return { start, length };
+	}
+	return { start: previousLines.length, length: 0 };
+}
+
+function updateConsoleJumpButton() {
+	const button = $("#console-jump-latest");
+	const label = $("#console-jump-label");
+	if (!button || !label) return;
+	const output = $("#console-output");
+	const state = consoleViewportState[consoleSource] || { follow: true, unread: 0 };
+	const nearBottom = output ? isConsoleNearBottom(output) : true;
+	const visible = state.unread > 0 || (!state.follow && !nearBottom);
+	button.classList.toggle("hidden", !visible);
+	if (state.unread > 0) {
+		label.dataset.i18n = "console.newOutput";
+		label.dataset.i18nVars = JSON.stringify({ count: state.unread });
+		label.textContent = t("console.newOutput", { count: state.unread }, `新输出 (${state.unread})`);
+	} else {
+		label.dataset.i18n = "console.jumpLatest";
+		delete label.dataset.i18nVars;
+		label.textContent = t("console.jumpLatest", null, "回到最新");
+	}
+}
+
+function scrollConsoleToBottom(source = consoleSource, smooth = false) {
+	const output = $("#console-output");
+	const state = consoleViewportState[source] || (consoleViewportState[source] = {
+		follow: true,
+		scrollTop: 0,
+		unread: 0,
+	});
+	state.follow = true;
+	state.unread = 0;
+	if (output && output.dataset.source === source) {
+		const reduceMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+		if (smooth && !reduceMotion) {
+			output.scrollTo({ top: output.scrollHeight, behavior: "smooth" });
+		} else {
+			output.scrollTop = output.scrollHeight;
+			state.scrollTop = output.scrollTop;
+		}
+	}
+	updateConsoleJumpButton();
+}
+
+function captureConsoleViewport(source) {
+	const output = $("#console-output");
+	if (!output || consoleRenderedSource !== source) return;
+	const state = consoleViewportState[source] || (consoleViewportState[source] = {
+		follow: true,
+		scrollTop: 0,
+		unread: 0,
+	});
+	state.scrollTop = output.scrollTop;
+	state.follow = isConsoleNearBottom(output);
+	if (state.follow) state.unread = 0;
+}
+
 function renderConsole() {
 	const output = $("#console-output");
-	const lines = consoleLinesBySource[consoleSource] || [];
-	output.textContent = lines.length
-		? lines.slice(-1500).join("\n")
-		: consoleSource === "minecraft"
-			? "Minecraft 服务端暂无控制台输出"
-			: "MCDR 控制台暂无日志";
-	output.dataset.source = consoleSource;
+	if (!output) return;
+	const targetSource = consoleSource;
+	const state = consoleViewportState[targetSource] || (consoleViewportState[targetSource] = {
+		follow: true,
+		scrollTop: 0,
+		unread: 0,
+	});
+	const sourceLines = (consoleLinesBySource[targetSource] || []).slice(-CONSOLE_MAX_RENDERED_LINES);
+	const nextLines = sourceLines.map(stripConsoleTerminalSequences);
+	const switching = consoleRenderedSource !== targetSource;
+	const selectionInside = !switching && consoleSelectionInside(output);
+	if (selectionInside) state.follow = false;
+
 	$$(".console-source-tab").forEach((tab) => {
-		const active = tab.dataset.consoleSource === consoleSource;
+		const active = tab.dataset.consoleSource === targetSource;
 		tab.classList.toggle("active", active);
 		tab.setAttribute("aria-selected", active ? "true" : "false");
 	});
 	updateConsoleCounts();
-	output.scrollTop = output.scrollHeight;
+	output.dataset.source = targetSource;
+
+	if (!nextLines.length) {
+		const placeholder = targetSource === "minecraft"
+			? t("console.minecraftEmpty", null, "Minecraft 服务端暂无控制台输出")
+			: t("console.mcdrEmpty", null, "MCDR 控制台暂无日志");
+		output.replaceChildren(createConsolePlaceholder(placeholder));
+		consoleRenderState[targetSource] = { lines: [] };
+		consoleRenderedSource = targetSource;
+		state.follow = true;
+		state.scrollTop = 0;
+		state.unread = 0;
+		updateConsoleJumpButton();
+		return;
+	}
+
+	const previous = consoleRenderState[targetSource] || { lines: [] };
+	let appendedCount = 0;
+	let removedAbove = 0;
+	const rebuild = () => {
+		const fragment = document.createDocumentFragment();
+		for (const line of nextLines) fragment.appendChild(createConsoleLineElement(line));
+		output.replaceChildren(fragment);
+		appendedCount = nextLines.length;
+	};
+
+	if (switching || !previous.lines.length || output.querySelector(".console-placeholder")) {
+		rebuild();
+	} else {
+		const overlap = findConsoleOverlap(previous.lines, nextLines);
+		if (!overlap.length) {
+			rebuild();
+		} else {
+			const removeBefore = overlap.start;
+			const removeAfter = previous.lines.length - (overlap.start + overlap.length);
+			const previousScrollTop = output.scrollTop;
+			let anchorNode = null;
+			let anchorTopBefore = 0;
+			if (removeBefore > 0) {
+				anchorNode = output.children[removeBefore] || null;
+				anchorTopBefore = anchorNode ? anchorNode.offsetTop : 0;
+				for (let index = 0; index < removeBefore; index += 1) {
+					output.firstElementChild?.remove();
+				}
+			}
+			if (anchorNode) {
+				removedAbove = Math.max(0, anchorTopBefore - anchorNode.offsetTop);
+			}
+			if (removeAfter > 0) {
+				for (let index = 0; index < removeAfter; index += 1) {
+					output.lastElementChild?.remove();
+				}
+			}
+			const tailStart = overlap.length;
+			appendedCount = Math.max(0, nextLines.length - tailStart);
+			if (appendedCount > 0) {
+				const fragment = document.createDocumentFragment();
+				for (const line of nextLines.slice(tailStart)) {
+					fragment.appendChild(createConsoleLineElement(line));
+				}
+				output.appendChild(fragment);
+			}
+			if (!state.follow) {
+				output.scrollTop = Math.max(0, previousScrollTop - removedAbove);
+			}
+		}
+	}
+
+	consoleRenderState[targetSource] = { lines: nextLines };
+	consoleRenderedSource = targetSource;
+
+	if (state.follow) {
+		output.scrollTop = output.scrollHeight;
+		state.scrollTop = output.scrollTop;
+		state.unread = 0;
+	} else {
+		if (switching) {
+			const maxScrollTop = Math.max(0, output.scrollHeight - output.clientHeight);
+			output.scrollTop = Math.min(Math.max(0, state.scrollTop), maxScrollTop);
+		}
+		if (!switching && !selectionInside && appendedCount > 0) {
+			state.unread += appendedCount;
+		}
+	}
+	updateConsoleJumpButton();
 }
 
 function updateConsoleCounts() {
@@ -2854,9 +5664,138 @@ function updateConsoleCounts() {
 
 function setConsoleSource(source) {
 	if (source !== "mcdr" && source !== "minecraft") return;
+	captureConsoleViewport(consoleSource);
 	consoleSource = source;
 	renderConsole();
 	loadLogs();
+}
+
+function clearConsoleOutput() {
+	const lines = consoleLinesBySource[consoleSource] || [];
+	consoleClearMarkers[consoleSource] = lines.at(-1) || null;
+	consoleLinesBySource[consoleSource] = [];
+	consoleRenderState[consoleSource] = { lines: [] };
+	consoleViewportState[consoleSource] = { follow: true, scrollTop: 0, unread: 0 };
+	closeConsoleContextMenu();
+	renderConsole();
+}
+
+function selectedConsoleText(output = $("#console-output")) {
+	if (!output || !consoleSelectionInside(output)) return "";
+	return window.getSelection()?.toString() || "";
+}
+
+function selectAllConsoleOutput() {
+	const output = $("#console-output");
+	if (!output || !output.children.length) return;
+	closeConsoleContextMenu();
+	const range = document.createRange();
+	range.selectNodeContents(output);
+	const selection = window.getSelection();
+	if (!selection) return;
+	selection.removeAllRanges();
+	selection.addRange(range);
+	output.focus({ preventScroll: true });
+}
+
+async function copyConsoleSelection(text = selectedConsoleText()) {
+	if (!text) return false;
+	try {
+		await writeClipboardText(text);
+		notify(t("console.copySelectionSuccess", null, "已复制选中文本"));
+		return true;
+	} catch {
+		notify(t("console.copyFailed", null, "复制失败，请手动选择文本复制"), true);
+		return false;
+	}
+}
+
+async function copyAllConsoleText() {
+	const text = (consoleLinesBySource[consoleSource] || [])
+		.map(stripConsoleTerminalSequences)
+		.join("\n");
+	if (!text) {
+		notify(t("console.nothingToCopy", null, "当前没有可复制的日志"), true);
+		return;
+	}
+	try {
+		await writeClipboardText(text);
+		notify(t("console.copyAllSuccess", null, "已复制全部控制台日志"));
+	} catch {
+		notify(t("console.copyFailed", null, "复制失败，请手动选择文本复制"), true);
+	}
+}
+
+async function pasteClipboardIntoConsoleInput() {
+	const input = $("#console-command");
+	if (!input) return;
+	let text = "";
+	try {
+		text = await readClipboardText();
+	} catch {
+		input.focus();
+		notify(t("console.pasteUnavailable", null, "浏览器未允许读取剪贴板，请在输入框按 Ctrl+V"), true);
+		return;
+	}
+	text = String(text || "").replace(/\r?\n/g, " ");
+	const start = input.selectionStart ?? input.value.length;
+	const end = input.selectionEnd ?? start;
+	input.value = `${input.value.slice(0, start)}${text}${input.value.slice(end)}`;
+	const cursor = start + text.length;
+	input.focus();
+	input.setSelectionRange(cursor, cursor);
+	updateConsoleRouteHint();
+}
+
+function closeConsoleContextMenu() {
+	const menu = $("#console-context-menu");
+	if (!menu) return;
+	menu.classList.add("hidden");
+	consoleContextSelection = "";
+}
+
+function updateConsoleContextMenuState() {
+	const copy = $("#console-menu-copy");
+	const copyAll = $("#console-menu-copy-all");
+	const selectAll = $("#console-menu-select-all");
+	const jump = $("#console-menu-jump");
+	const clear = $("#console-menu-clear");
+	const hasLines = (consoleLinesBySource[consoleSource] || []).length > 0;
+	const state = consoleViewportState[consoleSource] || { follow: true };
+	if (copy) copy.disabled = !consoleContextSelection;
+	if (copyAll) copyAll.disabled = !hasLines;
+	if (selectAll) selectAll.disabled = !hasLines;
+	if (jump) jump.disabled = Boolean(state.follow && !state.unread);
+	if (clear) clear.disabled = !hasLines;
+}
+
+function openConsoleContextMenu(clientX, clientY) {
+	const menu = $("#console-context-menu");
+	if (!menu) return;
+	consoleContextSelection = selectedConsoleText();
+	menu.style.left = "0px";
+	menu.style.top = "0px";
+	menu.classList.remove("hidden");
+	updateConsoleContextMenuState();
+	const rect = menu.getBoundingClientRect();
+	const left = Math.min(Math.max(8, clientX), Math.max(8, window.innerWidth - rect.width - 8));
+	const top = Math.min(Math.max(8, clientY), Math.max(8, window.innerHeight - rect.height - 8));
+	menu.style.left = `${left}px`;
+	menu.style.top = `${top}px`;
+}
+
+function openCommandHelpDialog() {
+	const dialog = $("#command-help-dialog");
+	if (!dialog) return;
+	closeConsoleContextMenu();
+	if (!dialog.open) dialog.showModal();
+	loadCommandCatalog();
+	loadRconStatus();
+	window.setTimeout(() => {
+		if (!dialog.open) return;
+		const search = $("#command-catalog-search");
+		search?.focus();
+	}, 80);
 }
 
 function populateAuditInstanceFilter() {
@@ -2994,6 +5933,12 @@ async function loadAudit() {
 async function loadPlayers() {
 	try {
 		const data = await api("/api/v1/players");
+		const editable = Boolean(data.editable ?? data.mcdrOnline);
+		playerAccessState = {
+			editable,
+			serverOnline: Boolean(data.serverOnline),
+		};
+		renderPlayerAccessMode(data);
 		$("#online-count").textContent = data.online?.length ?? 0;
 		$("#online-mode-state").textContent = data.onlineMode ? "已开启" : "已关闭";
 		$("#whitelist-state").textContent = data.whitelistEnabled ? "已启用" : "已关闭";
@@ -3009,21 +5954,54 @@ async function loadPlayers() {
 					${identityDetails(identity)}
 				</div>
 				<div class="player-actions">
-					<button class="button secondary player-action" data-action="op" data-player="${escapeHtml(identity.name)}">OP</button>
-					<button class="button secondary player-action" data-action="gamemode" data-player="${escapeHtml(identity.name)}">游戏模式</button>
-					<button class="button secondary player-action" data-action="whitelist_add" data-player="${escapeHtml(identity.name)}">加入白名单</button>
-					<button class="button secondary player-action" data-action="kick" data-player="${escapeHtml(identity.name)}">踢出</button>
-					<button class="button danger player-action" data-action="ban" data-player="${escapeHtml(identity.name)}">封禁</button>
+					<button class="button secondary player-action" data-action="op" data-player="${escapeHtml(identity.name)}" ${editable && data.serverOnline ? "" : "disabled"}>OP</button>
+					<button class="button secondary player-action" data-action="gamemode" data-player="${escapeHtml(identity.name)}" ${editable && data.serverOnline ? "" : "disabled"}>游戏模式</button>
+					<button class="button secondary player-action" data-action="whitelist_add" data-player="${escapeHtml(identity.name)}" ${editable ? "" : "disabled"}>加入白名单</button>
+					<button class="button secondary player-action" data-action="kick" data-player="${escapeHtml(identity.name)}" ${editable && data.serverOnline ? "" : "disabled"}>踢出</button>
+					<button class="button danger player-action" data-action="ban" data-player="${escapeHtml(identity.name)}" ${editable && data.serverOnline ? "" : "disabled"}>封禁</button>
 				</div>
 			</div>
 		`).join("") : '<div class="empty">当前没有在线玩家</div>';
 
-		renderEntityList("#whitelist-list", data.whitelist, "whitelist_remove", "白名单为空");
-		renderEntityList("#operator-list", data.operators, "deop", "没有 OP");
-		renderEntityList("#ban-list", data.bannedPlayers, "pardon", "没有封禁玩家");
+		renderEntityList("#whitelist-list", data.whitelist, "whitelist_remove", "白名单为空", editable);
+		renderEntityList("#operator-list", data.operators, "deop", "没有 OP", editable);
+		renderEntityList("#ban-list", data.bannedPlayers, "pardon", "没有封禁玩家", editable);
+		applyPlayerEditability();
 	} catch (error) {
+		playerAccessState.editable = false;
+		renderPlayerAccessMode({ editable: false, offlineSnapshot: true });
+		applyPlayerEditability();
 		notify(error.message, true);
 	}
+}
+
+function renderPlayerAccessMode(data) {
+	const mode = $("#players-access-mode");
+	const note = $("#players-access-note");
+	if (mode) {
+		mode.textContent = data.editable ? "可编辑" : "只读";
+		mode.className = `tag ${data.editable ? "success" : "warning"}`;
+	}
+	if (note) {
+		note.textContent = data.editable
+			? "当前实例已运行，编辑后会立即写入或通过服务器命令生效。"
+			: "当前实例未运行，以下为离线配置快照，仅可查看；启动实例后才能修改。";
+	}
+}
+
+function applyPlayerEditability() {
+	const editable = playerAccessState.editable;
+	const toggleOnline = $("#toggle-online-mode");
+	const toggleWhitelist = $("#toggle-whitelist");
+	if (toggleOnline) toggleOnline.disabled = !editable;
+	if (toggleWhitelist) toggleWhitelist.disabled = !editable;
+	const addForm = $("#whitelist-add-form");
+	addForm?.querySelectorAll("input, button").forEach((control) => {
+		control.disabled = !editable;
+	});
+	$$(".player-action").forEach((button) => {
+		if (!editable) button.disabled = true;
+	});
 }
 
 function identityLabel(identity) {
@@ -3061,7 +6039,7 @@ function identityDetails(identity) {
 		: "";
 }
 
-function renderEntityList(selector, entries, removeAction, emptyText) {
+function renderEntityList(selector, entries, removeAction, emptyText, editable = false) {
 	const target = $(selector);
 	if (!entries?.length) {
 		target.innerHTML = `<div class="empty">${escapeHtml(emptyText)}</div>`;
@@ -3078,7 +6056,7 @@ function renderEntityList(selector, entries, removeAction, emptyText) {
 					${identityDetails(entry.identity)}
 				</div>
 				<div class="player-actions">
-					<button class="button secondary player-action" data-action="${escapeHtml(removeAction)}" data-player="${escapeHtml(name)}">移除</button>
+					<button class="button secondary player-action" data-action="${escapeHtml(removeAction)}" data-player="${escapeHtml(name)}" ${editable ? "" : "disabled"}>移除</button>
 				</div>
 			</div>
 		`;
@@ -3101,6 +6079,10 @@ function renderIdentityResult(payload) {
 }
 
 async function performPlayerAction(action, player, extra = {}) {
+	if (!playerAccessState.editable) {
+		notify("当前实例未运行，玩家配置为只读模式；启动实例后才能修改", true);
+		return;
+	}
 	try {
 		await post("/api/v1/players/action", { action, player, ...extra });
 		notify(`玩家操作已提交：${action} ${player}`);
@@ -3110,49 +6092,134 @@ async function performPlayerAction(action, player, extra = {}) {
 	}
 }
 
-function invalidateAccessSyncPreview() {
-	accessSyncState.preview = null;
-	$("#access-sync-preview")?.classList.add("hidden");
-	$("#access-sync-confirm-row")?.classList.add("hidden");
-	const confirm = $("#access-sync-confirm");
-	if (confirm) confirm.checked = false;
-	const apply = $("#access-sync-apply");
-	if (apply) apply.disabled = true;
-}
+const syncTabs = ["access", "content", "world", "backup"];
 
-function accessSyncSourceItems() {
+function syncSourceItems() {
 	return instanceState.items.filter((item) => item.enabled !== false);
 }
 
-function renderAccessSyncTargets() {
-	const target = $("#access-sync-targets");
+function syncInstanceById(id) {
+	return instanceState.items.find((item) => item.id === id) || null;
+}
+
+function syncTargetStateLabel(item) {
+	const mcOnline = Boolean(item.minecraftOnline || item.minecraftActive || item.minecraftStarting);
+	const mcdrOnline = Boolean(item.mcdrOnline);
+	if (syncState.activeTab === "world") {
+		if (mcOnline) return "Minecraft 运行中，需先停止";
+		return mcdrOnline ? "Minecraft 已停止 · MCDR 在线" : "可同步地图";
+	}
+	if (syncState.activeTab === "backup") {
+		if (!primeBackupEnabledFor(item)) return "未安装或未启用 PrimeBackup";
+		if (mcOnline || mcdrOnline) return "实例运行中，需先停服";
+		return "可导入备份快照";
+	}
+	if (syncState.activeTab === "content") {
+		if (mcOnline || mcdrOnline) return "实例运行中，需先停止";
+		return "可同步 Mod 与插件";
+	}
+	return mcOnline ? "Minecraft 运行中，需先停止" : "可预览同步";
+}
+
+function invalidateSyncPreview() {
+	syncState.preview = null;
+	const preview = $("#sync-preview");
+	if (preview) {
+		preview.classList.add("hidden");
+		preview.innerHTML = "";
+	}
+	$("#sync-confirm-row")?.classList.add("hidden");
+	const confirm = $("#sync-confirm");
+	if (confirm) {
+		confirm.checked = false;
+		confirm.disabled = true;
+	}
+	const apply = $("#sync-apply");
+	if (apply) apply.disabled = true;
+}
+
+function renderSyncSourceSelect() {
+	const select = $("#sync-source-select");
+	if (!select) return;
+	const items = syncSourceItems();
+	const preferred = syncState.sourceId || getActiveInstanceId();
+	if (!items.some((item) => item.id === syncState.sourceId)) {
+		syncState.sourceId = items.some((item) => item.id === preferred)
+			? preferred
+			: (items[0]?.id || "");
+	}
+	select.innerHTML = items.map((item) => `
+		<option value="${escapeHtml(item.id)}">${escapeHtml(item.primary ? "主服 · " : "")}${escapeHtml(item.name)} (${escapeHtml(item.id)})</option>
+	`).join("");
+	select.value = syncState.sourceId;
+	select.disabled = items.length === 0;
+}
+
+function renderSyncSourceMeta() {
+	const target = $("#sync-source-meta");
 	if (!target) return;
-	const targets = accessSyncSourceItems().filter((item) => item.id !== accessSyncState.sourceId);
-	accessSyncState.targetIds = new Set(
-		[...accessSyncState.targetIds].filter((id) => targets.some((item) => item.id === id)),
+	if (!syncState.sourceId) {
+		target.innerHTML = '<div class="empty">请选择来源实例</div>';
+		return;
+	}
+	if (!syncState.sourceData) {
+		target.textContent = "正在读取来源实例...";
+		return;
+	}
+	const data = syncState.sourceData;
+	const world = data.world || {};
+	const backups = data.backupStorage || {};
+	const counts = data.contentCounts || {};
+	const status = world.minecraftOnline
+		? "Minecraft 运行中"
+		: world.mcdrOnline
+			? "Minecraft 已停止 · MCDR 在线"
+			: "离线";
+	target.innerHTML = `
+		<div><strong>${escapeHtml(data.instance?.name || syncState.sourceId)}</strong> · ${escapeHtml(status)}</div>
+		<div>世界：<code>${escapeHtml(world.exists ? world.worldName : "未初始化")}</code> · 玩家 ${escapeHtml((data.players || []).length)} 名</div>
+		<div>${syncSourcePrimeBackupEnabled() ? `备份：${backups.available ? `${escapeHtml(backups.total || 0)} 个` : "数据库未生成"} · ` : ""}Mod ${escapeHtml(counts.fabricMods ?? 0)} 个 · 插件 ${escapeHtml(counts.mcdrPlugins ?? 0)} 个</div>
+	`;
+}
+
+function renderSyncTargets() {
+	const target = $("#sync-target-list");
+	if (!target) return;
+	const source = syncInstanceById(syncState.sourceId);
+	const items = syncSourceItems().filter((item) => item.id !== syncState.sourceId);
+	syncState.targetIds = new Set(
+		[...syncState.targetIds].filter((id) => items.some((item) => item.id === id)),
 	);
-	target.innerHTML = targets.length ? targets.map((item) => {
-		const online = Boolean(item.minecraftOnline || item.minecraftActive || item.mcdrOnline);
+	target.innerHTML = items.length ? items.map((item) => {
+		const online = Boolean(item.minecraftOnline || item.minecraftActive || item.minecraftStarting);
+		const mcdrOnline = Boolean(item.mcdrOnline);
+		const dot = online ? "online" : mcdrOnline || item.agentOnline ? "starting" : "offline";
+		const selected = syncState.targetIds.has(item.id);
 		return `
-			<label class="access-sync-target ${accessSyncState.targetIds.has(item.id) ? "selected" : ""}">
-				<input type="checkbox" data-access-sync-target="${escapeHtml(item.id)}" ${accessSyncState.targetIds.has(item.id) ? "checked" : ""}>
-				<span class="status-dot ${online ? "online" : item.agentOnline ? "starting" : "offline"}"></span>
+			<label class="sync-target-card ${selected ? "selected" : ""}">
+				<input type="checkbox" data-sync-target="${escapeHtml(item.id)}" ${selected ? "checked" : ""}>
+				<span class="status-dot ${dot}"></span>
 				<span>
 					<strong>${escapeHtml(item.name)} ${item.primary ? '<span class="tag success">主服</span>' : ""}</strong>
-					<small>${escapeHtml(item.id)} · ${online ? "运行中，应用前需停服" : "当前离线"}</small>
+					<small>${escapeHtml(item.id)} · ${escapeHtml(syncTargetStateLabel(item))}</small>
 				</span>
 			</label>
 		`;
 	}).join("") : '<div class="empty">没有其他可同步实例</div>';
-	$("#access-sync-target-count").textContent = accessSyncState.targetIds.size
-		? `已选 ${accessSyncState.targetIds.size} 个目标`
-		: "未选择";
+	const summary = $("#sync-route-summary");
+	if (summary) {
+		summary.textContent = source
+			? (syncState.targetIds.size ? `${source.name} → ${syncState.targetIds.size} 个目标` : `${source.name} · 尚未选择目标`)
+			: "尚未选择";
+	}
+	renderSyncWorldTargetPreview();
+	updateSyncBadges();
 }
 
-function filteredAccessSyncPlayers() {
+function filteredSyncPlayers() {
 	const query = ($("#access-sync-player-search")?.value || "").trim().toLowerCase();
 	const level = $("#access-sync-level-filter")?.value || "";
-	return accessSyncState.players.filter((player) => {
+	return syncState.players.filter((player) => {
 		if (query && !String(player.name || "").toLowerCase().includes(query)
 				&& !String(player.uuid || "").toLowerCase().includes(query)) {
 			return false;
@@ -3162,19 +6229,20 @@ function filteredAccessSyncPlayers() {
 	});
 }
 
-function renderAccessSyncPlayers() {
+function renderSyncPlayers() {
 	const target = $("#access-sync-player-list");
 	if (!target) return;
-	const players = filteredAccessSyncPlayers();
-	if (!accessSyncState.sourceId) {
+	const players = filteredSyncPlayers();
+	if (!syncState.sourceId) {
 		target.innerHTML = '<div class="empty">选择来源实例后读取玩家</div>';
-	} else if (!accessSyncState.sourceData) {
+	} else if (!syncState.sourceData) {
 		target.innerHTML = '<div class="empty">正在读取来源实例玩家...</div>';
 	} else if (!players.length) {
 		target.innerHTML = '<div class="empty">没有符合筛选条件的玩家</div>';
 	} else {
 		target.innerHTML = players.map((player) => {
 			const key = String(player.name).toLowerCase();
+			const selected = syncState.selectedPlayers.has(key);
 			const tags = [
 				player.mcdrPermission ? `<span class="tag">MCDR ${escapeHtml(player.mcdrPermission)}</span>` : "",
 				player.operator ? '<span class="tag success">OP</span>' : "",
@@ -3182,8 +6250,8 @@ function renderAccessSyncPlayers() {
 				player.banned ? '<span class="tag warning">封禁</span>' : "",
 			].filter(Boolean).join("");
 			return `
-				<label class="access-sync-player ${accessSyncState.selected.has(key) ? "selected" : ""}">
-					<input type="checkbox" data-access-sync-player="${escapeHtml(player.name)}" ${accessSyncState.selected.has(key) ? "checked" : ""}>
+				<label class="access-sync-player ${selected ? "selected" : ""}">
+					<input type="checkbox" data-access-sync-player="${escapeHtml(player.name)}" ${selected ? "checked" : ""}>
 					<span class="access-sync-player-copy">
 						<strong>${escapeHtml(player.name)}</strong>
 						<small>${player.uuid ? escapeHtml(player.uuid) : "无已保存 UUID"}</small>
@@ -3193,111 +6261,540 @@ function renderAccessSyncPlayers() {
 			`;
 		}).join("");
 	}
-	const summary = $("#access-sync-selected-summary");
-	if (summary) summary.textContent = `已选 ${accessSyncState.selected.size} 名玩家`;
+	updateSyncBadges();
 }
 
-async function loadAccessSyncSource() {
-	const id = accessSyncState.sourceId;
-	if (!id) return;
-	accessSyncState.sourceData = null;
-	accessSyncState.players = [];
-	accessSyncState.selected.clear();
-	invalidateAccessSyncPreview();
-	renderAccessSyncPlayers();
+function filteredSyncBackups() {
+	const query = ($("#sync-backup-search")?.value || "").trim().toLowerCase();
+	if (!query) return syncState.backups;
+	return syncState.backups.filter((backup) => (
+		String(backup.id).includes(query)
+		|| String(backup.date || "").toLowerCase().includes(query)
+		|| String(backup.comment || "").toLowerCase().includes(query)
+	));
+}
+
+function syncBackupTags(backup) {
+	const tags = backup.tags || {};
+	const items = [];
+	if (tags.protected) items.push('<span class="tag success">保护</span>');
+	if (tags.temporary) items.push('<span class="tag warning">临时</span>');
+	if (tags.scheduled) items.push('<span class="tag">计划</span>');
+	if (tags.hidden) items.push('<span class="tag">隐藏</span>');
+	return items.join("");
+}
+
+function renderSyncBackups() {
+	const target = $("#sync-backup-list");
+	if (!target) return;
+	const backups = filteredSyncBackups();
+	if (!syncState.sourceId) {
+		target.innerHTML = '<div class="empty">选择来源实例后读取备份快照</div>';
+	} else if (!syncState.sourceData) {
+		target.innerHTML = '<div class="empty">正在读取来源实例备份...</div>';
+	} else if (!syncState.backups.length) {
+		target.innerHTML = '<div class="empty">来源实例还没有 PrimeBackup 备份快照</div>';
+	} else if (!backups.length) {
+		target.innerHTML = '<div class="empty">没有符合搜索条件的备份快照</div>';
+	} else {
+		target.innerHTML = backups.map((backup) => {
+			const key = String(backup.id);
+			const selected = syncState.selectedBackups.has(key);
+			return `
+				<label class="sync-backup-item ${selected ? "selected" : ""}">
+					<input type="checkbox" data-sync-backup="${escapeHtml(key)}" ${selected ? "checked" : ""}>
+					<span class="sync-backup-copy">
+						<strong>#${escapeHtml(backup.id)} · ${escapeHtml(backup.date || "未知时间")}</strong>
+						<small>${escapeHtml(backup.comment || "无备注")}</small>
+						<span class="sync-backup-meta">
+							<span class="tag">${Number(backup.fileCount || 0).toLocaleString()} 个文件</span>
+							<span class="tag">原始 ${escapeHtml(formatBytes(backup.rawSize || 0))}</span>
+							<span class="tag">占用 ${escapeHtml(formatBytes(backup.storedSize || 0))}</span>
+							${syncBackupTags(backup)}
+						</span>
+					</span>
+				</label>
+			`;
+		}).join("");
+	}
+	updateSyncBadges();
+}
+
+function renderSyncWorldSource() {
+	const target = $("#sync-world-source");
+	if (!target) return;
+	const world = syncState.sourceData?.world;
+	if (!syncState.sourceId) {
+		target.innerHTML = '<div class="empty">请选择来源实例</div>';
+		return;
+	}
+	if (!syncState.sourceData) {
+		target.innerHTML = '<div class="empty">正在读取来源地图...</div>';
+		return;
+	}
+	if (!world?.exists) {
+		target.innerHTML = '<div class="empty">来源实例没有可同步的世界目录</div>';
+		return;
+	}
+	const status = world.minecraftOnline ? "运行中，需先停止" : "Minecraft 已停止";
+	target.innerHTML = `
+		<div class="sync-route-title">
+			<span class="sync-route-icon"><i data-lucide="map"></i></span>
+			<div>
+				<small>来源世界</small>
+				<strong>${escapeHtml(world.worldName)}</strong>
+			</div>
+			<span class="tag ${world.minecraftOnline ? "warning" : "success"}">${escapeHtml(status)}</span>
+		</div>
+		<div class="instance-storage-details">
+			<div><span>相对路径</span><strong><code>${escapeHtml(displayPath(world.relativePath || "-"))}</code></strong></div>
+			<div><span>文件数量</span><strong>${Number(world.fileCount || 0).toLocaleString()}</strong></div>
+			<div><span>地图大小</span><strong>${escapeHtml(formatBytes(world.totalBytes || 0))}</strong></div>
+			<div><span>最后修改</span><strong>${world.lastModifiedMs ? escapeHtml(new Date(world.lastModifiedMs).toLocaleString()) : "-"}</strong></div>
+			<div><span>符号链接</span><strong>${Number(world.symlinkCount || 0)}</strong></div>
+		</div>
+	`;
+	renderIcons();
+}
+
+function renderSyncWorldTargetPreview() {
+	const target = $("#sync-world-target-list");
+	const count = $("#sync-world-target-count");
+	if (!target) return;
+	const selected = [...syncState.targetIds].map(syncInstanceById).filter(Boolean);
+	if (count) count.textContent = selected.length ? `已选 ${selected.length} 个目标` : "未选择目标";
+	if (!selected.length) {
+		target.innerHTML = '<div class="empty">请选择目标实例</div>';
+		return;
+	}
+	target.innerHTML = selected.map((item) => {
+		const mcOnline = Boolean(item.minecraftOnline || item.minecraftActive || item.minecraftStarting);
+		return `
+			<article class="sync-world-target ${mcOnline ? "blocked" : ""}">
+				<div class="sync-world-target-head">
+					<strong>${escapeHtml(item.name)} <code>${escapeHtml(item.id)}</code></strong>
+					<span class="tag ${mcOnline ? "warning" : "success"}">${mcOnline ? "需先停止 Minecraft" : "可预览覆盖"}</span>
+				</div>
+				<small>预览后会显示目标当前地图大小；执行前会自动备份目标原地图，再写入来源地图。</small>
+			</article>
+		`;
+	}).join("");
+}
+
+function updateSyncBadges() {
+	const accessBadge = $("#access-sync-selected-badge");
+	if (accessBadge) accessBadge.textContent = `已选 ${syncState.selectedPlayers.size} 名玩家`;
+	const accessSummary = $("#access-sync-selected-summary");
+	if (accessSummary) accessSummary.textContent = `已选 ${syncState.selectedPlayers.size} 名玩家`;
+	const contentSections = $$('input[name="content-sync-section"]:checked').length;
+	const contentBadge = $("#content-sync-selected-badge");
+	if (contentBadge) contentBadge.textContent = contentSections ? `已选 ${contentSections} 项` : "未选择项目";
+	const backupBadge = $("#sync-backup-selected-badge");
+	if (backupBadge) backupBadge.textContent = `已选 ${syncState.selectedBackups.size} 个快照`;
+	const backupSummary = $("#sync-backup-summary");
+	if (backupSummary) backupSummary.textContent = syncState.selectedBackups.size
+		? `已选 ${syncState.selectedBackups.size} 个快照`
+		: "未选择快照";
+}
+
+function syncScheduleTypeLabel(type) {
+	const fallback = {
+		access: "玩家与权限",
+		content: "Mod 与插件",
+		world: "地图同步",
+		backup: "备份快照",
+	}[type] || type || "同步";
+	return t(`sync.schedule.type.${type || "access"}`, null, fallback);
+}
+
+function syncScheduleTaskDetail(task) {
+	const source = syncInstanceById(task.sourceInstanceId);
+	const targets = (task.targetInstanceIds || [])
+		.map((id) => syncInstanceById(id)?.name || id);
+	const base = `${source?.name || task.sourceInstanceId} → ${targets.join("、") || "-"}`;
+	const type = syncScheduleTypeLabel(task.type);
+	if (task.type === "access") {
+		const sections = (task.sections || []).map(syncSectionLabel).join("、");
+		const selected = (task.selectedPlayers || []).length
+			? ` · 指定 ${task.selectedPlayers.length} 名玩家`
+			: "";
+		return `${base} · ${type} · ${sections || "未选择项目"}${selected}`;
+	}
+	if (task.type === "content") {
+		const sections = (task.sections || []).map(syncSectionLabel).join("、");
+		return `${base} · ${type} · ${sections || "未选择项目"}`;
+	}
+	if (task.type === "world") return `${base} · ${type} · 覆盖前自动备份目标原地图`;
+	if (task.type === "backup") {
+		return task.backupSelection === "selected"
+			? `${base} · ${type} · 指定快照 ${(task.backupIds || []).length} 个`
+			: `${base} · ${type} · 最新 ${Number(task.backupCount || 1)} 个快照`;
+	}
+	return base;
+}
+
+function renderSyncSchedule() {
+	const data = syncScheduleState.data;
+	const stateTag = $("#sync-schedule-state");
+	const operationTag = $("#sync-operation-state");
+	const meta = $("#sync-schedule-meta");
+	const taskList = $("#sync-schedule-task-list");
+	const last = $("#sync-schedule-last");
+	const runButton = $("#sync-schedule-run");
+	const saveButton = $("#sync-schedule-save");
+	const addButton = $("#sync-schedule-add");
+	const operation = data?.operation || instanceState.operation || null;
+	const busy = Boolean(data?.running || operation?.active);
+	if (stateTag) {
+		stateTag.textContent = data?.running
+			? t("sync.schedule.running", null, "正在执行")
+			: data?.enabled
+				? t("sync.schedule.stateEnabled", null, "已启用")
+				: t("sync.schedule.stateDisabled", null, "未启用");
+		stateTag.className = `tag ${data?.running ? "warning" : data?.enabled ? "success" : ""}`;
+	}
+	if (operationTag) {
+		operationTag.textContent = operation?.active
+			? t("sync.schedule.busy", { label: operation.label || "实例操作" }, `占用中 · ${operation.label || "实例操作"}`)
+			: t("sync.schedule.idle", null, "空闲");
+		operationTag.className = `tag ${operation?.active ? "warning" : "success"}`;
+	}
+	if (meta) {
+		if (!data) {
+			meta.textContent = "尚未读取定时同步状态。";
+		} else if (data.running) {
+			const currentTask = data.currentTask || t("sync.schedule.preparing", null, "准备同步");
+			meta.innerHTML = `<strong>${escapeHtml(t("sync.schedule.metaRunning", { task: currentTask }, `正在执行：${currentTask} · 期间所有实例启停、重启与重复同步操作都会被锁定。`))}</strong>`;
+		} else if (data.enabled) {
+			const next = data.nextRunAt ? new Date(Number(data.nextRunAt)).toLocaleString() : "-";
+			const lastRun = data.lastRunAt
+				? new Date(Number(data.lastRunAt)).toLocaleString()
+				: t("sync.schedule.metaNever", null, "尚未执行");
+			meta.innerHTML = `<strong>${escapeHtml(t("sync.schedule.metaEnabled", { interval: data.intervalMinutes }, `已启用 · 每 ${data.intervalMinutes} 分钟执行一次`))}</strong><br>${escapeHtml(t("sync.schedule.metaNext", { next }, `下次执行：${next}`))} · ${escapeHtml(t("sync.schedule.metaLast", { last: lastRun }, `上次执行：${lastRun}`))}${data.lastMessage ? ` · ${escapeHtml(data.lastMessage)}` : ""}`;
+		} else {
+			meta.textContent = data.lastMessage
+				? `定时同步未启用 · ${data.lastMessage}`
+				: t("sync.schedule.metaDisabled", null, "定时同步未启用。添加任务后可开启，控制中心会按周期自动停服、同步并恢复原本运行的实例。");
+		}
+	}
+	if (runButton) runButton.disabled = busy || !(data?.tasks || []).some((task) => task.enabled);
+	if (saveButton) saveButton.disabled = Boolean(data?.running);
+	if (addButton) addButton.disabled = Boolean(data?.running);
+	if (taskList) {
+		const tasks = Array.isArray(syncScheduleState.tasks) ? syncScheduleState.tasks : [];
+		if (!tasks.length) {
+			taskList.innerHTML = '<div class="empty">尚未添加定时同步任务。先在上方选择来源、目标和数据类型，再点击“将当前配置加入计划”。</div>';
+		} else {
+			taskList.innerHTML = tasks.map((task) => `
+				<article class="sync-schedule-task ${task.enabled === false ? "disabled" : ""}">
+					<div class="sync-schedule-task-main">
+						<strong>${escapeHtml(task.name || syncScheduleTypeLabel(task.type))}</strong>
+						<small>${escapeHtml(syncScheduleTaskDetail(task))}</small>
+					</div>
+					<div class="sync-schedule-task-actions">
+						<button class="button secondary compact" type="button" data-sync-schedule-toggle="${escapeHtml(task.id)}">
+							${task.enabled === false ? "启用" : "暂停"}
+						</button>
+						<button class="button secondary compact danger-quiet" type="button" data-sync-schedule-remove="${escapeHtml(task.id)}">
+							删除
+						</button>
+					</div>
+				</article>
+			`).join("");
+		}
+	}
+	if (last) {
+		const results = Array.isArray(data?.lastResults) ? data.lastResults : [];
+		if (!results.length) {
+			last.classList.add("hidden");
+			last.innerHTML = "";
+		} else {
+			last.classList.remove("hidden");
+			last.innerHTML = `<strong>最近一次执行结果 · ${escapeHtml(new Date(Number(data.lastCompletedAt || data.lastRunAt || Date.now())).toLocaleString())}</strong>
+				<div>${results.map((item) => {
+					const status = item.status === "success" ? "完成" : item.status === "skipped" ? "跳过" : "失败";
+					const tone = item.status === "success" ? "success" : item.status === "skipped" ? "" : "danger";
+					return `<div class="sync-schedule-result-row"><span class="tag ${tone}">${status}</span> ${escapeHtml(item.name || item.taskId || "同步任务")}：${escapeHtml(item.message || "")}</div>`;
+				}).join("")}</div>`;
+		}
+	}
+	renderIcons();
+}
+
+function populateSyncScheduleForm(data) {
+	const enabled = $("#sync-schedule-enabled");
+	const interval = $("#sync-schedule-interval");
+	const customField = $("#sync-schedule-custom-field");
+	const customMinutes = $("#sync-schedule-custom-minutes");
+	const stop = $("#sync-schedule-stop");
+	const restore = $("#sync-schedule-restore");
+	if (enabled) enabled.checked = Boolean(data.enabled);
+	if (stop) stop.checked = data.stopRunningInstances !== false;
+	if (restore) restore.checked = data.restoreRunningInstances !== false;
+	const minutes = Number(data.intervalMinutes || 360);
+	if (interval) {
+		const preset = [...interval.options].some((option) => option.value !== "custom" && Number(option.value) === minutes);
+		interval.value = preset ? String(minutes) : "custom";
+	}
+	if (customField) customField.classList.toggle("hidden", interval?.value !== "custom");
+	if (customMinutes) customMinutes.value = String(minutes);
+}
+
+function applySyncSchedulePayload(data) {
+	syncScheduleState.data = data || null;
+	syncScheduleState.tasks = Array.isArray(data?.tasks) ? data.tasks.map((task) => ({ ...task })) : [];
+	syncScheduleState.loaded = true;
+	if (data) populateSyncScheduleForm(data);
+	renderSyncSchedule();
+	if (data?.running) scheduleSyncSchedulePoll();
+}
+
+function scheduleSyncSchedulePoll() {
+	window.clearTimeout(syncScheduleState.pollTimer);
+	if (!syncScheduleState.data?.running) return;
+	syncScheduleState.pollTimer = window.setTimeout(async () => {
+		if (!instanceState.supported) return;
+		try {
+			const data = await api("/api/v1/control/sync/schedule");
+			syncScheduleState.data = data;
+			syncScheduleState.tasks = Array.isArray(data?.tasks) ? data.tasks.map((task) => ({ ...task })) : [];
+			renderSyncSchedule();
+			await loadInstances(true);
+			if (data?.running) scheduleSyncSchedulePoll();
+			else {
+				notify(data?.lastMessage || "定时同步任务已结束");
+				loadSyncView();
+			}
+		} catch {
+			syncScheduleState.pollTimer = window.setTimeout(scheduleSyncSchedulePoll, 3000);
+		}
+	}, 2000);
+}
+
+async function loadSyncSchedule() {
+	if (!instanceState.supported || syncScheduleState.loading) return;
+	syncScheduleState.loading = true;
 	try {
-		const data = await api(`/api/v1/control/access/sync/source?instance=${encodeURIComponent(id)}`);
-		if (accessSyncState.sourceId !== id) return;
-		accessSyncState.sourceData = data;
-		accessSyncState.players = Array.isArray(data.players) ? data.players : [];
-		renderAccessSyncPlayers();
+		const data = await api("/api/v1/control/sync/schedule");
+		applySyncSchedulePayload(data);
 	} catch (error) {
-		const target = $("#access-sync-player-list");
-		if (target) target.innerHTML = `<div class="empty">${escapeHtml(error.message || "读取来源玩家失败")}</div>`;
+		const meta = $("#sync-schedule-meta");
+		if (meta) meta.textContent = error.message || "读取定时同步计划失败";
+	} finally {
+		syncScheduleState.loading = false;
 	}
 }
 
-function resetAccessSyncDialog() {
-	const items = accessSyncSourceItems();
-	const preferred = getActiveInstanceId();
-	accessSyncState.sourceId = items.some((item) => item.id === preferred)
-		? preferred
-		: (items[0]?.id || "");
-	accessSyncState.sourceData = null;
-	accessSyncState.players = [];
-	accessSyncState.selected = new Set();
-	accessSyncState.targetIds = new Set();
-	accessSyncState.preview = null;
-	const sourceSelect = $("#access-sync-source");
-	if (sourceSelect) {
-		sourceSelect.innerHTML = items.map((item) => `
-			<option value="${escapeHtml(item.id)}">${escapeHtml(item.primary ? "主服 · " : "")}${escapeHtml(item.name)} (${escapeHtml(item.id)})</option>
-		`).join("");
-		sourceSelect.value = accessSyncState.sourceId;
-	}
-	$$('input[name="access-sync-section"]').forEach((input) => { input.checked = false; });
-	const addMode = document.querySelector('input[name="access-sync-mode"][value="add_missing"]');
-	if (addMode) addMode.checked = true;
-	const selectedScope = document.querySelector('input[name="access-sync-scope"][value="selected"]');
-	if (selectedScope) selectedScope.checked = true;
-	for (const selector of ["#access-sync-player-search", "#access-sync-level-filter"]) {
-		const input = $(selector);
-		if (input) input.value = "";
-	}
-	invalidateAccessSyncPreview();
-	renderAccessSyncTargets();
-	renderAccessSyncPlayers();
+function buildScheduleTaskFromCurrentForm() {
+	const payload = syncRequestPayload();
+	if (!payload) return null;
+	const type = syncState.activeTab;
+	const source = syncInstanceById(syncState.sourceId);
+	const targets = [...syncState.targetIds].map((id) => syncInstanceById(id)?.name || id);
+	const backupIds = type === "backup" ? (payload.backupIds || []) : [];
+	return {
+		id: (globalThis.crypto?.randomUUID?.() || `task-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`),
+		name: `${source?.name || syncState.sourceId} → ${targets.join("、")} · ${syncScheduleTypeLabel(type)}`,
+		enabled: true,
+		type,
+		sourceInstanceId: syncState.sourceId,
+		targetInstanceIds: [...syncState.targetIds],
+		sections: payload.sections || [],
+		mode: payload.mode || "add_missing",
+		selectedPlayers: payload.selectedPlayers || [],
+		permissionLevels: [],
+		backupSelection: type === "backup" ? "latest" : "latest",
+		backupCount: type === "backup" ? Math.max(1, backupIds.length || 1) : 1,
+		backupIds: type === "backup" ? [...backupIds] : [],
+	};
 }
 
-function openAccessSyncDialog() {
+async function saveSyncSchedule(options = {}) {
+	if (syncScheduleState.saving) return;
+	const intervalSelect = $("#sync-schedule-interval");
+	const customMinutes = Number($("#sync-schedule-custom-minutes")?.value || 360);
+	const intervalMinutes = intervalSelect?.value === "custom" ? customMinutes : Number(intervalSelect?.value || 360);
+	if (!Number.isInteger(intervalMinutes) || intervalMinutes < 1 || intervalMinutes > 10080) {
+		notify(t("sync.schedule.intervalError", null, "执行周期必须在 1 到 10080 分钟之间"), true);
+		return;
+	}
+	const body = {
+		enabled: Boolean($("#sync-schedule-enabled")?.checked),
+		intervalMinutes,
+		stopRunningInstances: Boolean($("#sync-schedule-stop")?.checked),
+		restoreRunningInstances: Boolean($("#sync-schedule-restore")?.checked),
+		tasks: syncScheduleState.tasks,
+	};
+	if (body.enabled && !body.tasks.some((task) => task.enabled !== false)) {
+		notify(t("sync.schedule.needTask", null, "启用定时同步前请先添加至少一个任务"), true);
+		return;
+	}
+	syncScheduleState.saving = true;
+	const button = $("#sync-schedule-save");
+	if (button) button.disabled = true;
+	try {
+		const data = await post("/api/v1/control/sync/schedule", body);
+		applySyncSchedulePayload(data);
+		if (!options.silent) notify(t("sync.schedule.saved", null, "定时同步计划已保存"));
+	} catch (error) {
+		notify(error.message || "保存定时同步计划失败", true);
+	} finally {
+		syncScheduleState.saving = false;
+		if (button) button.disabled = false;
+	}
+}
+
+async function runSyncScheduleNow() {
+	if (syncScheduleState.running) return;
+	if (!confirm(t("sync.schedule.confirmRun", null, "立即执行定时同步计划？控制中心会停止相关实例、等待安全退出后执行同步，并按设置恢复原本运行的实例。"))) return;
+	syncScheduleState.running = true;
+	const button = $("#sync-schedule-run");
+	if (button) button.disabled = true;
+	try {
+		const result = await post("/api/v1/control/sync/schedule/run", {});
+		notify(result.message || t("sync.schedule.runStarted", null, "定时同步任务已开始执行"));
+		applySyncSchedulePayload(result.schedule || syncScheduleState.data);
+		if (!result.schedule?.running) {
+			syncScheduleState.data = { ...(syncScheduleState.data || {}), running: true, currentTask: "准备同步" };
+		}
+		renderSyncSchedule();
+		scheduleSyncSchedulePoll();
+	} catch (error) {
+		notify(error.message || "启动定时同步失败", true);
+		syncScheduleState.running = false;
+		if (button) button.disabled = false;
+	}
+}
+
+function setSyncTab(tab) {
+	let selected = syncTabs.includes(tab) ? tab : "access";
+	if (selected === "backup" && !syncSourcePrimeBackupEnabled()) selected = "access";
+	syncState.activeTab = selected;
+	$$(".sync-tab").forEach((button) => {
+		const active = button.dataset.syncTab === selected;
+		button.classList.toggle("active", active);
+		button.setAttribute("aria-selected", active ? "true" : "false");
+	});
+	$$(".sync-panel").forEach((panel) => {
+		panel.classList.toggle("hidden", panel.dataset.syncPanel !== selected);
+	});
+	invalidateSyncPreview();
+	renderSyncTargets();
+	renderSyncWorldSource();
+	renderSyncWorldTargetPreview();
+	updateAccessScopeState();
+}
+
+function updateAccessScopeState() {
+	const scope = document.querySelector('input[name="access-sync-scope"]:checked')?.value || "selected";
+	const playerPanel = $("#access-sync-player-panel");
+	if (playerPanel) playerPanel.classList.toggle("disabled", scope !== "selected");
+	const serverSwitches = document.querySelector('input[name="access-sync-section"][value="serverSwitches"]');
+	const option = $("#access-sync-server-switch-option");
+	if (serverSwitches) {
+		const disabled = scope === "selected";
+		if (disabled && serverSwitches.checked) serverSwitches.checked = false;
+		serverSwitches.disabled = disabled;
+		option?.classList.toggle("disabled", disabled);
+		option?.classList.toggle("hidden", disabled);
+	}
+}
+
+async function loadSyncSource() {
+	const id = syncState.sourceId;
+	if (!id) return;
+	syncState.loading = true;
+	syncState.sourceData = null;
+	syncState.players = [];
+	syncState.backups = [];
+	syncState.selectedPlayers.clear();
+	syncState.selectedBackups.clear();
+	renderSyncSourceMeta();
+	renderSyncPlayers();
+	renderSyncBackups();
+	renderSyncWorldSource();
+	try {
+		const data = await api(`/api/v1/control/sync/source?instance=${encodeURIComponent(id)}`);
+		if (syncState.sourceId !== id) return;
+		syncState.sourceData = data;
+		syncState.players = Array.isArray(data.players) ? data.players : [];
+		syncState.backups = Array.isArray(data.backups) ? data.backups : [];
+		renderSyncSourceMeta();
+		renderSyncPlayers();
+		renderSyncBackups();
+		renderSyncWorldSource();
+		renderSyncWorldTargetPreview();
+		applyPluginAvailability();
+		if (syncState.activeTab === "backup" && !syncSourcePrimeBackupEnabled()) {
+			setSyncTab("access");
+		}
+		renderIcons();
+	} catch (error) {
+		const playerList = $("#access-sync-player-list");
+		if (playerList) playerList.innerHTML = `<div class="empty">${escapeHtml(error.message || "读取来源实例失败")}</div>`;
+		const backupList = $("#sync-backup-list");
+		if (backupList) backupList.innerHTML = `<div class="empty">${escapeHtml(error.message || "读取来源备份失败")}</div>`;
+		const meta = $("#sync-source-meta");
+		if (meta) meta.innerHTML = `<div class="empty">${escapeHtml(error.message || "读取来源实例失败")}</div>`;
+	} finally {
+		syncState.loading = false;
+	}
+}
+
+function setSyncSource(id) {
+	const nextId = syncInstanceById(id)?.id || "";
+	if (!nextId) return;
+	syncState.sourceId = nextId;
+	syncState.targetIds.delete(nextId);
+	syncState.sourceData = null;
+	syncState.players = [];
+	syncState.backups = [];
+	syncState.selectedPlayers.clear();
+	syncState.selectedBackups.clear();
+	renderSyncSourceSelect();
+	renderSyncTargets();
+	renderSyncSourceMeta();
+	renderSyncPlayers();
+	renderSyncBackups();
+	renderSyncWorldSource();
+	invalidateSyncPreview();
+	applyPluginAvailability();
+	loadSyncSource();
+}
+
+function loadSyncView() {
+	if (!instanceState.supported) return;
+	const items = syncSourceItems();
+	if (!items.some((item) => item.id === syncState.sourceId)) {
+		const preferred = getActiveInstanceId();
+		syncState.sourceId = items.some((item) => item.id === preferred)
+			? preferred
+			: (items[0]?.id || "");
+	}
+	renderSyncSourceSelect();
+	renderSyncTargets();
+	renderSyncSourceMeta();
+	renderSyncPlayers();
+	renderSyncBackups();
+	renderSyncWorldSource();
+	setSyncTab(syncState.activeTab);
+	applyPluginAvailability();
+	loadSyncSource();
+	loadSyncSchedule();
+}
+
+function openSyncView(tab = "access", sourceId = "") {
 	if (!instanceState.supported) {
 		notify("跨实例同步仅在多实例控制中心模式下可用", true);
 		return;
 	}
-	const dialog = $("#access-sync-dialog");
-	if (!dialog) return;
-	resetAccessSyncDialog();
-	dialog.showModal();
-	renderIcons();
-	loadAccessSyncSource();
+	const preferred = sourceId || getActiveInstanceId();
+	if (instanceById(preferred)) syncState.sourceId = preferred;
+	syncState.activeTab = syncTabs.includes(tab) ? tab : "access";
+	setActiveView("sync");
 }
 
-function accessSyncRequestPayload() {
-	const targets = [...accessSyncState.targetIds];
-	if (!targets.length) {
-		notify("请至少选择一个目标实例", true);
-		return null;
-	}
-	const sections = $$('input[name="access-sync-section"]:checked').map((input) => input.value);
-	if (!sections.length) {
-		notify("请至少选择一个同步项目", true);
-		return null;
-	}
-	const scope = document.querySelector('input[name="access-sync-scope"]:checked')?.value || "selected";
-	const payload = {
-		sourceInstanceId: accessSyncState.sourceId,
-		targetInstanceIds: targets,
-		sections,
-		mode: document.querySelector('input[name="access-sync-mode"]:checked')?.value || "add_missing",
-	};
-	if (scope === "selected") {
-		const selected = accessSyncState.players
-			.filter((player) => accessSyncState.selected.has(String(player.name).toLowerCase()))
-			.map((player) => player.name);
-		if (!selected.length) {
-			notify("请先勾选要同步的玩家，或切换到“来源实例全部玩家”", true);
-			return null;
-		}
-		if (sections.some((section) => ["serverSwitches", "fabricMods", "mcdrPlugins"].includes(section))) {
-			notify("按玩家选择性同步时不能同时同步服务器开关、Fabric Mod 或 MCDR 插件", true);
-			return null;
-		}
-		payload.selectedPlayers = selected;
-	}
-	return payload;
-}
-
-function accessSyncSectionLabel(section) {
+function syncSectionLabel(section) {
 	return {
 		whitelist: "白名单列表",
 		operators: "OP 列表",
@@ -3309,118 +6806,270 @@ function accessSyncSectionLabel(section) {
 	}[section] || section;
 }
 
-function renderAccessSyncPreview(preview) {
-	const target = $("#access-sync-preview");
-	const confirmRow = $("#access-sync-confirm-row");
-	const confirm = $("#access-sync-confirm");
-	const apply = $("#access-sync-apply");
-	if (!target) return;
-	target.classList.remove("hidden");
-	target.innerHTML = "";
-	const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
-	const header = document.createElement("div");
-	header.className = "access-sync-preview-head";
-	header.innerHTML = `
-		<strong>预览结果：${escapeHtml(preview.source?.name || preview.sourceInstanceId || "来源")} → ${preview.targets?.length || 0} 个目标</strong>
-		<span>${preview.selective ? `选择性同步 ${escapeHtml((preview.selectedPlayers || []).join("、"))}` : "全部来源玩家"}</span>
-	`;
-	target.appendChild(header);
-	if (warnings.length) {
-		const warning = document.createElement("div");
-		warning.className = "field-note warning";
-		warning.innerHTML = warnings.map((item) => `<div>${escapeHtml(item)}</div>`).join("");
-		target.appendChild(warning);
+function syncRequestPayload() {
+	const targets = [...syncState.targetIds];
+	if (!targets.length) {
+		notify("请至少选择一个目标实例", true);
+		return null;
 	}
-	let anyChanges = false;
-	for (const item of preview.targets || []) {
-		if (item.hasChanges) anyChanges = true;
-		const card = document.createElement("article");
-		card.className = `access-sync-preview-target ${item.blocked ? "blocked" : ""}`;
-		const changeRows = [];
-		for (const [section, change] of Object.entries(item.changes || {})) {
-			if (section === "serverSwitches") {
-				for (const [field, detail] of Object.entries(change || {})) {
-					if (detail?.changed) {
-						changeRows.push(`${field}：${detail.before ? "开启" : "关闭"} → ${detail.after ? "开启" : "关闭"}`);
-					}
-				}
-				continue;
-			}
-			const parts = [];
-			if (section === "mcdrPermissions" && change.defaultChanged) {
-				parts.push(`默认等级 ${change.defaultPermissionBefore} → ${change.defaultPermissionAfter}`);
-			}
-			for (const [field, label] of [
-				["added", "新增"], ["updated", "更新"], ["removed", "移除"],
-				["conflicts", "保留冲突"], ["existing", "已存在"],
-			]) {
-				const value = Number(change?.[field] || 0);
-				if (value > 0) parts.push(`${label} ${value}`);
-			}
-			if (parts.length) changeRows.push(`${accessSyncSectionLabel(section)}：${parts.join(" · ")}`);
+	if (syncState.activeTab === "access") {
+		const sections = $$('input[name="access-sync-section"]:checked').map((input) => input.value);
+		if (!sections.length) {
+			notify("请至少选择一个玩家或权限同步项目", true);
+			return null;
 		}
-		card.innerHTML = `
-			<div class="access-sync-preview-target-head">
-				<strong>${escapeHtml(item.name)} <code>${escapeHtml(item.id)}</code></strong>
-				<span class="tag ${item.blocked ? "danger" : item.hasChanges ? "warning" : "success"}">${
-					item.blocked ? "阻止执行" : item.hasChanges ? "有变更" : "无变更"
-				}</span>
+		const scope = document.querySelector('input[name="access-sync-scope"]:checked')?.value || "selected";
+		const payload = {
+			sourceInstanceId: syncState.sourceId,
+			targetInstanceIds: targets,
+			sections,
+			mode: document.querySelector('input[name="access-sync-mode"]:checked')?.value || "add_missing",
+		};
+		if (scope === "selected") {
+			const selected = syncState.players
+				.filter((player) => syncState.selectedPlayers.has(String(player.name).toLowerCase()))
+				.map((player) => player.name);
+			if (!selected.length) {
+				notify("请先勾选要同步的玩家，或切换到“来源全部玩家”", true);
+				return null;
+			}
+			if (sections.includes("serverSwitches")) {
+				notify("按玩家选择性同步时不能同时同步服务器访问开关", true);
+				return null;
+			}
+			payload.selectedPlayers = selected;
+		}
+		return payload;
+	}
+	if (syncState.activeTab === "content") {
+		const sections = $$('input[name="content-sync-section"]:checked').map((input) => input.value);
+		if (!sections.length) {
+			notify("请至少选择一个 Mod 或插件同步项目", true);
+			return null;
+		}
+		return {
+			sourceInstanceId: syncState.sourceId,
+			targetInstanceIds: targets,
+			sections,
+			mode: document.querySelector('input[name="content-sync-mode"]:checked')?.value || "add_missing",
+		};
+	}
+	if (syncState.activeTab === "backup") {
+		const backupIds = [...syncState.selectedBackups].map((id) => Number(id)).filter(Number.isFinite);
+		if (!backupIds.length) {
+			notify("请至少选择一个要同步的备份快照", true);
+			return null;
+		}
+		return {
+			sourceInstanceId: syncState.sourceId,
+			targetInstanceIds: targets,
+			backupIds,
+		};
+	}
+	return {
+		sourceInstanceId: syncState.sourceId,
+		targetInstanceIds: targets,
+	};
+}
+
+function syncPreviewEndpoint(tab = syncState.activeTab) {
+	if (tab === "world") return "/api/v1/control/world/sync/preview";
+	if (tab === "backup") return "/api/v1/control/backup/sync/preview";
+	return "/api/v1/control/access/sync/preview";
+}
+
+function syncApplyEndpoint(tab = syncState.activeTab) {
+	if (tab === "world") return "/api/v1/control/world/sync/apply";
+	if (tab === "backup") return "/api/v1/control/backup/sync/apply";
+	return "/api/v1/control/access/sync/apply";
+}
+
+function appendAccessChanges(changeRows, item) {
+	for (const [section, change] of Object.entries(item.changes || {})) {
+		if (section === "serverSwitches") {
+			for (const [field, detail] of Object.entries(change || {})) {
+				if (detail?.changed) {
+					changeRows.push(`${field}：${detail.before ? "开启" : "关闭"} → ${detail.after ? "开启" : "关闭"}`);
+				}
+			}
+			continue;
+		}
+		const parts = [];
+		if (section === "mcdrPermissions" && change.defaultChanged) {
+			parts.push(`默认等级 ${change.defaultPermissionBefore} → ${change.defaultPermissionAfter}`);
+		}
+		for (const [field, label] of [
+			["added", "新增"], ["updated", "更新"], ["removed", "移除"],
+			["conflicts", "保留冲突"], ["existing", "已存在"],
+		]) {
+			const value = Number(change?.[field] || 0);
+			if (value > 0) parts.push(`${label} ${value}`);
+		}
+		if (parts.length) changeRows.push(`${syncSectionLabel(section)}：${parts.join(" · ")}`);
+	}
+}
+
+function renderSyncPreviewCard(item, lines, tagText) {
+	const runtimeNote = !item.blocked && item.runtimeNote
+		? `<div class="field-note sync-runtime-note">${escapeHtml(item.runtimeNote)}</div>`
+		: "";
+	return `
+		<article class="sync-preview-card ${item.blocked ? "blocked" : ""}">
+			<div class="sync-preview-card-head">
+				<strong>${escapeHtml(item.name || item.id || "目标")} <code>${escapeHtml(item.id || "")}</code></strong>
+				<span class="tag ${item.blocked ? "danger" : item.hasChanges ? "warning" : "success"}">${escapeHtml(tagText)}</span>
 			</div>
 			${item.blockedReason ? `<div class="field-note error">${escapeHtml(item.blockedReason)}</div>` : ""}
-			${changeRows.length ? `<ul>${changeRows.map((row) => `<li>${escapeHtml(row)}</li>`).join("")}</ul>` : '<div class="field-note">没有需要写入的变更</div>'}
-		`;
-		target.appendChild(card);
+			${runtimeNote}
+			${lines.length ? `<div class="field-note"><ul>${lines.map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul></div>` : '<div class="field-note">没有需要写入的变更</div>'}
+		</article>
+	`;
+}
+
+function renderSyncPreview(preview) {
+	const target = $("#sync-preview");
+	const confirmRow = $("#sync-confirm-row");
+	const confirm = $("#sync-confirm");
+	const confirmText = $("#sync-confirm-text");
+	const apply = $("#sync-apply");
+	if (!target) return;
+	const tab = syncState.activeTab;
+	const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+	const targets = Array.isArray(preview.targets) ? preview.targets : [];
+	const anyChanges = targets.some((item) => item.hasChanges);
+	const allOnlineSafe = targets.some((item) => item.hasChanges)
+		&& targets.every((item) => !item.hasChanges || item.runtimeMode === "hot_reload" || item.runtimeMode === "online_write");
+	const allStopped = targets.every((item) => !item.minecraftOnline);
+	target.classList.remove("hidden");
+	const sourceName = preview.source?.name || preview.sourceInstanceId || syncState.sourceData?.instance?.name || "来源";
+	const summary = tab === "access"
+		? (preview.selective ? `选择性同步 ${(preview.selectedPlayers || []).join("、")}` : "全部来源玩家")
+		: tab === "content"
+			? "Mod 与插件"
+			: tab === "world"
+				? `地图 ${preview.world?.worldName || ""}`
+				: `已选 ${(preview.backups || []).length} 个快照`;
+	let content = `
+		<div class="sync-preview-section">
+			<div class="sync-panel-head">
+				<div>
+					<strong>${escapeHtml(sourceName)} → ${targets.length} 个目标</strong>
+					<span>${escapeHtml(summary)}</span>
+				</div>
+				<span class="tag ${preview.canApply && anyChanges ? "warning" : preview.canApply ? "success" : "danger"}">${
+					!preview.canApply ? "存在阻止项" : anyChanges ? (allOnlineSafe ? "在线热重载" : "可以执行") : "没有变更"
+				}</span>
+			</div>
+			${warnings.length ? `<div class="field-note warning sync-preview-warning">${warnings.map((item) => `<div>${escapeHtml(item)}</div>`).join("")}</div>` : ""}
+		</div>
+		<div class="sync-preview-grid">
+	`;
+	for (const item of targets) {
+		if (tab === "access" || tab === "content") {
+			const rows = [];
+			appendAccessChanges(rows, item);
+			const modeTag = item.blocked
+				? "阻止执行"
+				: item.runtimeMode === "hot_reload"
+					? "在线热重载"
+					: item.hasChanges
+						? item.runtimeMode === "offline" ? "离线写入" : "有变更"
+						: "无变更";
+			content += renderSyncPreviewCard(item, rows, modeTag);
+		} else if (tab === "world") {
+			const changes = item.changes || {};
+			const rows = [
+				`来源地图：${changes.sourceWorldName || preview.world?.worldName || "-"}（${Number(changes.sourceFileCount || 0).toLocaleString()} 个文件，${formatBytes(changes.sourceTotalBytes || 0)}）`,
+				`目标地图：${changes.targetWorldName || item.targetWorld?.worldName || "-"}（${changes.targetExists ? `${Number(changes.targetFileCount || 0).toLocaleString()} 个文件，${formatBytes(changes.targetTotalBytes || 0)}` : "当前不存在"}）`,
+				"覆盖前会先备份目标原地图，目标 server.properties 与权限配置保持不变",
+			];
+			content += renderSyncPreviewCard(item, rows, item.blocked ? "阻止执行" : "覆盖并备份");
+		} else {
+			const willImport = Array.isArray(item.willImport) ? item.willImport : [];
+			const skipped = Array.isArray(item.skippedDuplicates) ? item.skippedDuplicates : [];
+			const rows = [
+				`将导入 ${willImport.length} 个快照${willImport.length ? `：${willImport.map((b) => `#${b.id}`).join("、")}` : ""}`,
+				skipped.length ? `目标已存在并跳过 ${skipped.length} 个快照：${skipped.map((b) => `#${b.id}`).join("、")}` : "没有重复快照",
+				item.databaseBackupWillBeCreated ? "导入前会备份目标 PrimeBackup 数据库" : "目标实例将在导入时初始化 PrimeBackup 数据库",
+			];
+			content += renderSyncPreviewCard(
+				item,
+				rows,
+				item.blocked ? "阻止执行" : item.hasChanges ? "新增导入" : "无需导入",
+			);
+		}
 	}
-	const canApply = Boolean(preview.canApply && anyChanges && preview.previewId);
+	content += "</div>";
+	target.innerHTML = content;
+	const canApply = Boolean(preview.previewId && preview.canApply && anyChanges);
 	if (confirmRow) confirmRow.classList.toggle("hidden", !preview.previewId);
 	if (confirm) {
 		confirm.checked = false;
 		confirm.disabled = !canApply;
 	}
+	if (confirmText) {
+		confirmText.textContent = tab === "world"
+			? "我已核对预览，确认来源与目标的 Minecraft 已停止，并同意先备份目标地图再替换"
+			: tab === "backup"
+				? "我已核对预览，确认来源与目标的 Minecraft、MCDR 已停止，并同意备份目标备份数据库后导入"
+				: allOnlineSafe
+					? "我已核对预览，在线可热重载项目将在写入后自动生效，无需停止实例"
+					: allStopped
+						? "我已核对预览，确认目标实例已停止，并同意写入配置（下次启动 Minecraft 时生效）"
+						: "我已核对预览，确认需要停服的实例已停止，并同意写入目标实例";
+	}
 	if (apply) apply.disabled = true;
+	renderIcons();
 }
 
-async function previewAccessSync() {
-	const payload = accessSyncRequestPayload();
+async function previewSync() {
+	const payload = syncRequestPayload();
 	if (!payload) return;
-	const button = $("#access-sync-preview-button");
+	const button = $("#sync-preview-button");
 	if (button) button.disabled = true;
 	try {
-		const preview = await post("/api/v1/control/access/sync/preview", payload);
-		accessSyncState.preview = preview;
-		renderAccessSyncPreview(preview);
+		const preview = await post(syncPreviewEndpoint(), payload);
+		syncState.preview = preview;
+		renderSyncPreview(preview);
 		const anyChanges = (preview.targets || []).some((item) => item.hasChanges);
-		if (!preview.canApply) notify("预览发现目标实例正在运行或不满足停服要求，请先处理", true);
+		if (!preview.canApply) notify("预览发现阻止项，请查看目标实例的运行时说明", true);
 		else if (!anyChanges) notify("预览完成：没有需要写入的变更");
-		else notify("跨实例同步预览已生成，请核对后勾选确认");
+		else notify("同步预览已生成，请核对后勾选确认");
 	} catch (error) {
-		invalidateAccessSyncPreview();
+		invalidateSyncPreview();
 		notify(error.message || "生成同步预览失败", true);
 	} finally {
 		if (button) button.disabled = false;
 	}
 }
 
-async function applyAccessSync() {
-	const preview = accessSyncState.preview;
-	const confirm = $("#access-sync-confirm");
-	const apply = $("#access-sync-apply");
+async function applySync() {
+	const preview = syncState.preview;
+	const confirm = $("#sync-confirm");
+	const apply = $("#sync-apply");
 	if (!preview?.previewId || !confirm?.checked) {
 		notify("请先完成预览并勾选确认", true);
 		return;
 	}
-	if (!window.confirm("即将修改目标实例的玩家或权限文件。执行前会备份，但配置变更会影响玩家准入和权限。确认执行？")) {
-		return;
-	}
+	const tab = syncState.activeTab;
+	const message = tab === "world"
+		? "即将用来源地图覆盖目标世界目录。覆盖前会备份目标原地图，目标其他配置不会修改。确认执行？"
+		: tab === "backup"
+			? "即将把所选 PrimeBackup 快照导入目标实例。导入前会备份目标数据库，原快照与重复快照不会受影响。确认执行？"
+			: tab === "content"
+				? "即将修改目标实例的 Fabric Mod 或 MCDR 插件文件。执行前会备份，核心组件受保护。确认执行？"
+				: "即将修改目标实例的玩家或权限文件。执行前会备份，但配置变更会影响玩家准入和权限。确认执行？";
+	if (!window.confirm(message)) return;
 	if (apply) apply.disabled = true;
 	try {
-		const result = await post("/api/v1/control/access/sync/apply", {
+		const result = await post(syncApplyEndpoint(), {
 			previewId: preview.previewId,
 			confirm: true,
 		});
 		notify(result.message || "跨实例同步完成");
-		closeDialog($("#access-sync-dialog"));
+		invalidateSyncPreview();
 		await loadInstances(true);
+		loadSyncView();
 		if (activeView === "players") await loadPlayers();
 		if (activeView === "permissions") await loadPermissions();
 	} catch (error) {
@@ -3432,7 +7081,14 @@ async function applyAccessSync() {
 async function loadPermissions() {
 	try {
 		const data = await api("/api/v1/mcdr/permissions");
-		$("#default-permission").value = data.defaultLevel || "user";
+		const editable = Boolean(data.editable ?? data.mcdrOnline);
+		permissionAccessState = {
+			editable,
+			mcdrOnline: Boolean(data.mcdrOnline),
+			defaultLevel: data.defaultLevel || "user",
+		};
+		renderPermissionAccessMode(data);
+		$("#default-permission").value = permissionAccessState.defaultLevel;
 		$("#permission-groups").innerHTML = (data.levels || []).map((level) => `
 			<div class="permission-group">
 				<div class="permission-group-head">
@@ -3442,14 +7098,55 @@ async function loadPermissions() {
 				<div class="permission-players">
 					${level.players.length ? level.players.map((player) => `
 						<span class="entity-tag">${escapeHtml(player)}
-							<button class="permission-remove" data-player="${escapeHtml(player)}" title="移除">×</button>
+							<button class="permission-remove" data-player="${escapeHtml(player)}" title="${editable ? "移除" : "实例未运行，仅可查看"}" ${editable ? "" : "disabled"}>×</button>
 						</span>
 					`).join("") : '<span class="empty">无玩家</span>'}
 				</div>
 			</div>
 		`).join("");
+		applyPermissionEditability();
 	} catch (error) {
+		permissionAccessState.editable = false;
+		renderPermissionAccessMode({ editable: false, offlineSnapshot: true });
+		applyPermissionEditability();
 		$("#permission-groups").innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
+	}
+}
+
+function renderPermissionAccessMode(data) {
+	const mode = $("#permissions-access-mode");
+	const note = $("#permissions-access-note");
+	if (mode) {
+		mode.textContent = data.editable ? "可编辑" : "只读";
+		mode.className = `tag ${data.editable ? "success" : "warning"}`;
+	}
+	if (note) {
+		note.textContent = data.editable
+			? "默认权限、玩家等级和 permission.yml 只作用于当前实例；修改后由 MCDR 热重载。"
+			: "当前实例未运行，以下为 permission.yml 的离线快照，仅可查看；启动实例后才能修改。";
+	}
+}
+
+function applyPermissionEditability() {
+	const editable = permissionAccessState.editable;
+	for (const selector of [
+		"#default-permission",
+		"#permission-player",
+		"#permission-level",
+		"#set-permission",
+		"#reload-permissions",
+	]) {
+		const control = $(selector);
+		if (control) control.disabled = !editable;
+	}
+	$$(".permission-remove").forEach((button) => {
+		button.disabled = !editable;
+	});
+	const playerInput = $("#permission-player");
+	if (playerInput) {
+		playerInput.placeholder = editable
+			? "Minecraft 玩家昵称（或本地 UUID）"
+			: "实例未运行，仅可查看";
 	}
 }
 
@@ -3632,12 +7329,14 @@ async function loadRconStatus() {
 	try {
 		const data = await api("/api/v1/mcdr/status");
 		const panel = $("#rcon-panel");
+		if (!panel) return;
 		panel.classList.toggle("disabled", !data.rconOnline);
 		$("#rcon-state").textContent = data.rconOnline ? "在线，可直接查询" : "未启用或未连接";
 		$("#rcon-command").disabled = !data.rconOnline;
 		$("#rcon-send").disabled = !data.rconOnline;
 	} catch (error) {
-		$("#rcon-state").textContent = error.message;
+		const state = $("#rcon-state");
+		if (state) state.textContent = error.message;
 	}
 }
 
@@ -3888,13 +7587,44 @@ async function uploadSettingsPublicKey() {
 	}
 }
 
+async function writeClipboardText(value) {
+	if (navigator.clipboard?.writeText) {
+		try {
+			await navigator.clipboard.writeText(value);
+			return;
+		} catch {
+			// Fall through to the legacy textarea copy path.
+		}
+	}
+	const textarea = document.createElement("textarea");
+	textarea.value = value;
+	textarea.setAttribute("readonly", "");
+	textarea.style.position = "fixed";
+	textarea.style.opacity = "0";
+	textarea.style.pointerEvents = "none";
+	document.body.appendChild(textarea);
+	textarea.select();
+	let copied = false;
+	try {
+		copied = document.execCommand("copy");
+	} finally {
+		textarea.remove();
+	}
+	if (!copied) throw new Error("clipboard_unavailable");
+}
+
+async function readClipboardText() {
+	if (!navigator.clipboard?.readText) throw new Error("clipboard_unavailable");
+	return navigator.clipboard.readText();
+}
+
 async function copyTextValue(value, successMessage) {
 	if (!value) return;
 	try {
-		await navigator.clipboard.writeText(value);
+		await writeClipboardText(value);
 		notify(successMessage);
 	} catch {
-		notify("复制失败，请手动选择文本复制", true);
+		notify(t("console.copyFailed", null, "复制失败，请手动选择文本复制"), true);
 	}
 }
 
@@ -4086,11 +7816,16 @@ function renderLoadedPlugin(plugin) {
 
 async function loadPlugins() {
 	const list = $("#plugin-list");
+	const runtimeKey = instanceState.supported ? getActiveInstanceId() : "__single__";
 	try {
 		const payload = await api("/api/v1/mcdr/plugins");
 		const loaded = payload.loaded || [];
 		const disabled = payload.disabled || [];
 		const unloaded = payload.unloaded || [];
+		runtimePluginState = {
+			key: runtimeKey,
+			loadedIds: new Set(loaded.map((plugin) => String(plugin.id || "")).filter(Boolean)),
+		};
 		const sections = loaded.map(renderLoadedPlugin);
 		disabled.forEach((plugin) => sections.push(`
 			<article class="plugin-row">
@@ -4119,8 +7854,13 @@ async function loadPlugins() {
 			countLabel.textContent = `已加载 ${loaded.length} · 已禁用 ${disabled.length} · 未加载 ${unloaded.length}`;
 		}
 		list.innerHTML = sections.length ? sections.join("") : '<div class="empty">托管模式启动后会显示插件列表</div>';
+		applyPluginAvailability();
 		renderIcons();
 	} catch (error) {
+		if (runtimePluginState.key === runtimeKey) {
+			runtimePluginState = { key: runtimeKey, loadedIds: null };
+			applyPluginAvailability();
+		}
 		list.innerHTML = `<div class="empty">${escapeHtml(error.message)}</div>`;
 	}
 }
@@ -4358,6 +8098,7 @@ function schedulePluginRefreshAfterInstall() {
 	[1500, 4000, 8000].forEach((delay) => {
 		setTimeout(() => {
 			loadCommandCatalog();
+			loadPluginAvailability(true);
 			if (activeView === "plugins") {
 				loadPlugins();
 				loadPluginCatalogue();
@@ -4633,19 +8374,28 @@ function renderPendingUpdateBanner(pending) {
 		return;
 	}
 	const staged = pending.status === "staged";
+	const awaiting = pending.status === "awaiting_file_release"
+		|| (Boolean(pending.deferredModReplacement) && pending.modReplaced !== true);
+	const sameVersion = String(pending.version || "") === String(appVersion || "");
 	banner.classList.remove("hidden");
 	banner.classList.toggle("staged", staged);
-	$("#pending-update-title").textContent = staged
+	$("#pending-update-title").textContent = awaiting
+		? `更新文件等待替换：v${pending.version}`
+		: staged
 		? `更新已暂存：v${pending.version}`
 		: `更新包已下载：v${pending.version}`;
-	$("#pending-update-text").textContent = staged
+	$("#pending-update-text").textContent = awaiting
+		? (pending.message || "旧模组文件仍被其他进程占用，控制中心正在后台重试替换。")
+		: staged
 		? "新版本已暂存到 mods 目录并准备好新的 Manager Agent，点击“重启管理服务”完成切换。"
 		: `安装包已下载并校验到 ${displayPath(pending.jarPath || "当前实例 updates 目录")}。点击“停止服务并应用更新”后将自动重启管理服务并加载新版本。`;
 	const applyButton = $("#apply-pending-update");
 	if (applyButton) {
-		applyButton.classList.remove("hidden");
-		applyButton.disabled = false;
-		applyButton.innerHTML = staged
+		applyButton.classList.toggle("hidden", awaiting && sameVersion);
+		applyButton.disabled = awaiting && sameVersion;
+		applyButton.innerHTML = awaiting
+			? '<i data-lucide="loader-circle"></i>等待旧模组文件释放'
+			: staged
 			? '<i data-lucide="refresh-cw"></i>重启管理服务并应用更新'
 			: '<i data-lucide="package-check"></i>停止服务并应用更新';
 	}
@@ -4656,6 +8406,149 @@ function renderPendingUpdateBanner(pending) {
 		if (releaseUrl) link.href = releaseUrl;
 	}
 	renderIcons();
+}
+
+function formatReleaseDate(value) {
+	if (!value) return "-";
+	const date = new Date(value);
+	if (Number.isNaN(date.getTime())) return String(value);
+	const locale = document.documentElement.lang || "zh-CN";
+	return date.toLocaleDateString(locale, {
+		year: "numeric",
+		month: "short",
+		day: "numeric",
+	});
+}
+
+function renderReleaseInline(raw) {
+	const tokens = [];
+	const stash = (html) => {
+		const index = tokens.push(html) - 1;
+		return `\u0000${index}\u0000`;
+	};
+	let text = String(raw ?? "");
+	text = text.replace(/`([^`]+)`/g, (_, code) => stash(`<code>${escapeHtml(code)}</code>`));
+	text = text.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+		const safe = safeHttpUrl(url);
+		return stash(safe
+			? `<a href="${escapeHtml(safe)}" target="_blank" rel="noreferrer">${escapeHtml(label)}</a>`
+			: escapeHtml(label));
+	});
+	text = escapeHtml(text);
+	text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+	text = text.replace(/(^|[\s(])\*([^*\n]+)\*/g, "$1<em>$2</em>");
+	return text.replace(/\u0000(\d+)\u0000/g, (_, index) => tokens[Number(index)] || "");
+}
+
+function renderReleaseMarkdown(raw) {
+	const source = String(raw ?? "")
+		.replace(/\r\n?/g, "\n")
+		.replace(/<!--[\s\S]*?-->/g, "")
+		.trim();
+	if (!source) {
+		return `<p class="release-notes-empty">${escapeHtml(t("update.releaseNotesEmpty", null, "此版本没有附带额外发布说明。"))}</p>`;
+	}
+	const lines = source.split("\n");
+	const html = [];
+	let listType = "";
+	let listItems = [];
+	let codeLines = [];
+	let inCode = false;
+	const flushList = () => {
+		if (!listType || !listItems.length) return;
+		html.push(`<${listType}>${listItems.map((item) => `<li>${renderReleaseInline(item)}</li>`).join("")}</${listType}>`);
+		listType = "";
+		listItems = [];
+	};
+	const flushCode = () => {
+		if (!inCode && !codeLines.length) return;
+		html.push(`<pre><code>${escapeHtml(codeLines.join("\n"))}</code></pre>`);
+		codeLines = [];
+		inCode = false;
+	};
+	for (const rawLine of lines) {
+		const line = rawLine.replace(/\s+$/, "");
+		if (/^```/.test(line.trim())) {
+			if (inCode) {
+				flushCode();
+			} else {
+				flushList();
+				inCode = true;
+				codeLines = [];
+			}
+			continue;
+		}
+		if (inCode) {
+			codeLines.push(rawLine);
+			continue;
+		}
+		if (!line.trim()) {
+			flushList();
+			continue;
+		}
+		const heading = line.match(/^(#{1,4})\s+(.+)$/);
+		if (heading) {
+			flushList();
+			const level = Math.min(6, heading[1].length + 2);
+			html.push(`<h${level}>${renderReleaseInline(heading[2].trim())}</h${level}>`);
+			continue;
+		}
+		if (/^([-*_])\1{2,}\s*$/.test(line.trim())) {
+			flushList();
+			html.push("<hr>");
+			continue;
+		}
+		const bullet = line.match(/^\s*[-*+]\s+(.+)$/);
+		if (bullet) {
+			if (listType && listType !== "ul") flushList();
+			listType = "ul";
+			listItems.push(bullet[1].trim());
+			continue;
+		}
+		const numbered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+		if (numbered) {
+			if (listType && listType !== "ol") flushList();
+			listType = "ol";
+			listItems.push(numbered[1].trim());
+			continue;
+		}
+		const quote = line.match(/^\s*>\s?(.*)$/);
+		if (quote) {
+			flushList();
+			html.push(`<blockquote>${renderReleaseInline(quote[1])}</blockquote>`);
+			continue;
+		}
+		flushList();
+		html.push(`<p>${renderReleaseInline(line.trim())}</p>`);
+	}
+	flushList();
+	if (inCode || codeLines.length) flushCode();
+	return html.join("");
+}
+
+function renderReleaseNotes(result) {
+	const latest = result?.latestVersion ? `v${result.latestVersion}` : "";
+	const notes = String(result?.notes || "").trim();
+	const sourceText = t(
+		"update.releaseNotesSource",
+		{ version: latest },
+		latest ? `来源：GitHub Release · ${latest}` : "来源：GitHub Release",
+	);
+	return `
+		<details class="release-notes" open>
+			<summary>
+				<span class="release-notes-title">
+					<span class="release-notes-icon"><i data-lucide="file-text"></i></span>
+					<span>
+						<strong>${escapeHtml(t("update.releaseNotesTitle", null, "版本更新内容"))}</strong>
+						<small>${escapeHtml(sourceText)}</small>
+					</span>
+				</span>
+				<i data-lucide="chevron-down"></i>
+			</summary>
+			<div class="release-notes-body">${renderReleaseMarkdown(notes)}</div>
+		</details>
+	`;
 }
 
 function renderUpdateStatus(result) {
@@ -4678,10 +8571,13 @@ function renderUpdateStatus(result) {
 	if (!result || result.checked === false) {
 		target.className = "update-result";
 		if (pending) {
+			const awaiting = pending.status === "awaiting_file_release"
+				|| (Boolean(pending.deferredModReplacement) && pending.modReplaced !== true);
+			const sameVersion = String(pending.version || "") === String(appVersion || "");
 			target.innerHTML = `
 				<strong><i data-lucide="download"></i>更新包已准备好：v${escapeHtml(pending.version)}</strong>
-				<span>${pending.status === "staged" ? "已暂存到 mods 目录并准备好新 Agent，重启管理服务即可完成切换。" : "已下载并校验，可停止服务、应用更新并自动重启管理服务。"}</span>
-				<button class="button primary apply-update-action" type="button"><i data-lucide="${pending.status === "staged" ? "refresh-cw" : "package-check"}"></i>${pending.status === "staged" ? "重启管理服务并应用更新" : "停止服务并应用更新"}</button>
+				<span>${awaiting ? escapeHtml(pending.message || "等待旧模组文件释放后自动完成替换。") : pending.status === "staged" ? "已暂存到 mods 目录并准备好新 Agent，重启管理服务即可完成切换。" : "已下载并校验，可停止服务、应用更新并自动重启管理服务。"}</span>
+				${awaiting && sameVersion ? "" : `<button class="button primary apply-update-action" type="button"><i data-lucide="${pending.status === "staged" ? "refresh-cw" : "package-check"}"></i>${pending.status === "staged" ? "重启管理服务并应用更新" : "停止服务并应用更新"}</button>`}
 			`;
 		} else {
 			target.textContent = result?.message || "点击“检查更新”访问 GitHub Release 查看新版本；确认后再下载并重启更新。";
@@ -4694,32 +8590,83 @@ function renderUpdateStatus(result) {
 	const hasError = Boolean(result.error) || /无法|不存在|私有|令牌|拒绝|失败|中断/.test(String(result.message || ""));
 	if (result.updateAvailable) {
 		const staged = pending?.status === "staged";
-		const updateAction = staged
+		const awaiting = Boolean(pending) && (pending.status === "awaiting_file_release"
+			|| (Boolean(pending.deferredModReplacement) && pending.modReplaced !== true));
+		const currentVersion = result.currentVersion || appVersion;
+		const sameVersion = Boolean(pending) && String(pending.version || "") === String(currentVersion);
+		const updateAction = awaiting && sameVersion
+			? ""
+			: staged
 			? '<button class="button primary apply-update-action" type="button"><i data-lucide="refresh-cw"></i>重启管理服务并应用更新</button>'
 			: pending
 				? '<button class="button primary apply-update-action" type="button"><i data-lucide="package-check"></i>停止服务并应用更新</button>'
 				: '<button class="button primary download-update-action" type="button"><i data-lucide="download"></i>下载更新</button>';
-		const stateText = staged
-			? `更新已暂存到 ${escapeHtml(displayPath(pending.modPath || "mods 目录"))}，重启管理服务后将加载新版本。`
+		const stateText = awaiting
+			? escapeHtml(pending.message || "旧模组文件仍被占用，控制中心正在后台重试替换。")
+			: staged
+			? t(
+				"update.stateStaged",
+				{ path: escapeHtml(displayPath(pending.modPath || "mods 目录")) },
+				"更新已暂存到 {path}，重启管理服务后将加载新版本。",
+			)
 			: pending
-				? "更新包已下载并校验，应用时会停止 Minecraft 与 MCDR，并自动重启管理服务。"
-				: "检查更新不会自动下载安装包。点击“下载更新”获取并校验更新包，然后在确认后重启更新。";
+				? t(
+					"update.statePending",
+					null,
+					"更新包已下载并校验，应用时会停止 Minecraft 与 MCDR，并自动重启管理服务。",
+				)
+				: t(
+					"update.stateReady",
+					null,
+					"检查更新不会自动下载安装包。点击“下载更新”获取并校验更新包，然后在确认后重启更新。",
+				);
+		const releaseChannelText = result.prerelease
+			? t("update.prerelease", null, "预发布版本")
+			: t("update.stableRelease", null, "正式版本");
+		const authText = result.authenticated
+			? t("update.authenticatedToken", null, "已通过 GitHub 令牌认证")
+			: t("update.authenticatedPublic", null, "公开接口检查");
+		const newVersionText = t("update.newVersion", { version: latest }, `发现新版本 ${latest}`);
+		const releaseLink = releaseUrl
+			? `<a class="button secondary update-release-link" href="${escapeHtml(releaseUrl)}" target="_blank" rel="noreferrer"><i data-lucide="external-link"></i>GitHub Release</a>`
+			: "";
 		target.className = "update-result available";
 		target.innerHTML = `
-			<strong><i data-lucide="sparkles"></i>发现新版本 ${escapeHtml(latest)}</strong>
-			<span>${result.prerelease ? "预发布版本" : "正式版本"} · ${result.authenticated ? "已通过 GitHub 令牌认证" : "公开接口检查"}</span>
-			<span>${stateText}</span>
-			${pending && !staged ? `<span>安装包：<code>${escapeHtml(displayPath(pending.jarPath || ""))}</code></span>` : ""}
-			${updateAction}
-			${releaseUrl ? `<a href="${escapeHtml(releaseUrl)}" target="_blank" rel="noreferrer">打开 GitHub Release 发布页</a>` : ""}
-			${result.notes ? `<pre>${escapeHtml(result.notes)}</pre>` : ""}
+			<div class="update-card-head">
+				<div class="update-card-title">
+					<span class="update-card-icon"><i data-lucide="sparkles"></i></span>
+					<div>
+						<span class="eyebrow">New Release</span>
+						<strong>${escapeHtml(newVersionText)}</strong>
+						<p>${escapeHtml(result.releaseName || "PrimeBackup Porting 新版本")} · ${escapeHtml(releaseChannelText)} · ${escapeHtml(authText)}</p>
+					</div>
+				</div>
+				<div class="update-card-actions">
+					${updateAction}
+					${releaseLink}
+				</div>
+			</div>
+			<div class="update-fact-grid">
+				<div><span>${escapeHtml(t("update.currentVersion", null, "当前版本"))}</span><strong>v${escapeHtml(currentVersion)}</strong></div>
+				<div><span>${escapeHtml(t("update.availableVersion", null, "可选更新"))}</span><strong>${escapeHtml(latest || "-")}</strong></div>
+				<div><span>${escapeHtml(t("update.channel", null, "发布通道"))}</span><strong>${escapeHtml(releaseChannelText)}</strong></div>
+				<div><span>${escapeHtml(t("update.publishedAt", null, "发布时间"))}</span><strong>${escapeHtml(formatReleaseDate(result.publishedAt))}</strong></div>
+			</div>
+			<div class="update-state-note">
+				<i data-lucide="${awaiting ? "loader-circle" : staged ? "refresh-cw" : pending ? "package-check" : "download"}"></i>
+				<div>
+					<span>${stateText}</span>
+					${pending && !staged ? `<small>安装包：<code>${escapeHtml(displayPath(pending.jarPath || ""))}</code></small>` : ""}
+				</div>
+			</div>
+			${renderReleaseNotes(result)}
 		`;
 	} else if (hasError) {
 		target.className = "update-result warning";
 		target.innerHTML = `
 			<strong><i data-lucide="triangle-alert"></i>更新检查未完成</strong>
 			<span>${escapeHtml(result.message || "无法访问 GitHub")}</span>
-			<span>私有仓库需要设置环境变量 <code>GITHUB_TOKEN</code> 或 <code>PRIMEBACKUP_GITHUB_TOKEN</code>；公开仓库无需令牌。</span>
+			<span>公开仓库无需令牌：GitHub API 限流或环境里的旧令牌失效时，会自动改用匿名 API 与公开 Release 订阅源。只有私有仓库才需要设置只读的 <code>PRIMEBACKUP_GITHUB_TOKEN</code>；持续失败请检查网络后稍后重试。</span>
 		`;
 	} else {
 		target.className = "update-result current";
@@ -4755,13 +8702,10 @@ async function checkForUpdate() {
 	try {
 		const result = await post("/api/v1/update/check");
 		renderUpdateStatus(result);
-		if (result.updateAvailable && result.pendingUpdate) {
-			notify(`发现新版本 v${result.latestVersion}，更新包已准备好`);
-		} else if (result.updateAvailable) {
-			notify(`发现新版本 v${result.latestVersion}，请点击“下载更新”`);
-		} else if (result.error || /无法|私有|不存在|拒绝|令牌/.test(String(result.message || ""))) {
+		if (!result.updateAvailable
+				&& (result.error || /无法|私有|不存在|拒绝|令牌/.test(String(result.message || "")))) {
 			notify(result.message || "更新检查未完成", true);
-		} else {
+		} else if (!result.updateAvailable) {
 			notify(result.message || "当前已是最新版本");
 		}
 	} catch (error) {
@@ -4799,6 +8743,7 @@ async function applyPendingUpdate() {
 	if (actionButtons.some((item) => item.disabled)) return;
 	if (!confirm("将停止 Minecraft 与 MCDR，应用已下载的更新包并自动重启管理服务。确认继续？")) return;
 	updateRestartRequested = true;
+	scheduleUpdateRestartTimeout();
 	showManagerShutdownOverlay(
 		"正在应用更新",
 		"正在安全停止 Minecraft 与 MCDR，随后重启管理服务并加载新版本...",
@@ -4820,6 +8765,7 @@ async function applyPendingUpdate() {
 			return;
 		}
 		updateRestartRequested = false;
+		clearUpdateRestartTimeout();
 		hideManagerShutdownOverlay();
 		renderPendingUpdateBanner(result.pendingUpdate);
 		notify(result.message || "更新已暂存，请重启管理服务");
@@ -4834,10 +8780,11 @@ async function applyPendingUpdate() {
 			// The Manager may already be restarting and temporarily unreachable.
 		}
 		if (!managerReachable) {
-			notify("管理服务正在重启，请等待页面自动恢复");
+			notify("管理服务正在重启，请等待页面自动恢复；若长时间未恢复将提示重新运行启动脚本");
 			return;
 		}
 		updateRestartRequested = false;
+		clearUpdateRestartTimeout();
 		hideManagerShutdownOverlay();
 		notify(error.message, true);
 		await loadUpdateStatus();
@@ -4937,6 +8884,7 @@ function renderMessages() {
 						<span class="message-item-tags">
 							<span class="tag severity-${severity}">${escapeHtml(messageSeverityLabel(severity))}</span>
 							<span class="tag">${escapeHtml(messageCategoryLabel(item.category))}</span>
+							${item.instanceName ? `<span class="tag message-instance-tag">${escapeHtml(item.instanceName)}</span>` : ""}
 						</span>
 					</span>
 					<span class="message-item-summary">${escapeHtml(item.summary || "点击查看消息详情")}</span>
@@ -4970,7 +8918,7 @@ async function loadMessages() {
 function renderMessageDialog(detail) {
 	const severity = ["info", "warning", "error"].includes(detail.severity) ? detail.severity : "info";
 	$("#message-dialog-meta").textContent =
-		`${messageSeverityLabel(severity)} · ${messageCategoryLabel(detail.category)} · ${formatMessageTime(detail.createdAt)}`;
+		`${messageSeverityLabel(severity)} · ${messageCategoryLabel(detail.category)} · ${formatMessageTime(detail.createdAt)}${detail.instanceName ? ` · ${detail.instanceName}` : ""}`;
 	$("#message-dialog-title").textContent = detail.title || "消息详情";
 	$("#message-dialog-summary").textContent = detail.summary || "";
 	$("#message-dialog-summary").classList.toggle("hidden", !detail.summary);
@@ -5228,6 +9176,16 @@ document.addEventListener("click", async (event) => {
 		await runInstanceAction(id, action);
 		return;
 	}
+	if (event.target.closest("#instance-workbench-delete")) {
+		const button = event.target.closest("#instance-workbench-delete");
+		const id = button?.dataset.instanceDelete || "";
+		openInstanceDeleteDialog(id);
+		return;
+	}
+	if (event.target.closest("#instance-delete-close, #instance-delete-cancel")) {
+		closeDialog($("#instance-delete-dialog"));
+		return;
+	}
 	const instanceFilter = event.target.closest("[data-instance-filter]");
 	if (instanceFilter) {
 		instanceState.filter = instanceFilter.dataset.instanceFilter || "all";
@@ -5255,8 +9213,39 @@ document.addEventListener("click", async (event) => {
 		openInstanceMigrateDialog();
 		return;
 	}
+	if (event.target.closest("#migration-browse-directory")) {
+		openDirectoryPicker($("#migration-source-directory")?.value.trim() || "");
+		return;
+	}
 	if (event.target.closest("#instance-migrate-close, #instance-migrate-cancel")) {
 		closeDialog($("#instance-migrate-dialog"));
+		return;
+	}
+	if (event.target.closest("#directory-picker-close, #directory-picker-cancel")) {
+		closeDialog($("#directory-picker-dialog"));
+		return;
+	}
+	if (event.target.closest("#directory-picker-up")) {
+		const parent = directoryPickerState.data?.parent;
+		if (parent) await loadDirectoryBrowser(parent);
+		return;
+	}
+	if (event.target.closest("#directory-picker-refresh")) {
+		await loadDirectoryBrowser(directoryPickerState.data?.path || $("#directory-picker-path")?.value || "");
+		return;
+	}
+	if (event.target.closest("#directory-picker-select")) {
+		chooseServerDirectory(directoryPickerState.data?.path || "");
+		return;
+	}
+	const directoryEnter = event.target.closest("[data-directory-enter]");
+	if (directoryEnter) {
+		await loadDirectoryBrowser(directoryEnter.dataset.directoryEnter || "");
+		return;
+	}
+	const directoryPick = event.target.closest("[data-directory-pick]");
+	if (directoryPick) {
+		chooseServerDirectory(directoryPick.dataset.directoryPick || "");
 		return;
 	}
 	if (event.target.closest("#migration-scan")) {
@@ -5269,12 +9258,25 @@ document.addEventListener("click", async (event) => {
 	}
 	const instanceSelect = event.target.closest("[data-instance-select]");
 	if (instanceSelect) {
-		await switchToInstance(instanceSelect.dataset.instanceSelect || "");
+		await switchToInstance(instanceSelect.dataset.instanceSelect || "", "instance-manage");
 		return;
 	}
 	const instanceEnter = event.target.closest("[data-instance-enter]");
 	if (instanceEnter) {
-		switchToInstance(instanceEnter.dataset.instanceEnter || "", "console");
+		const id = instanceEnter.dataset.instanceEnter || "";
+		if (instanceById(id)?.deleted) {
+			notify(
+				t(
+					"instance.toast.consoleBlocked",
+					null,
+					"实例文件已删除或不完整，控制台操作已屏蔽；请直接清理实例登记",
+				),
+				true,
+			);
+			await switchToInstance(id, "instance-manage");
+		} else {
+			switchToInstance(id, "console");
+		}
 		return;
 	}
 	const instanceSwitch = event.target.closest("[data-instance-switch]");
@@ -5292,6 +9294,10 @@ document.addEventListener("click", async (event) => {
 	}
 	if (event.target.closest("#instances-refresh")) {
 		await loadInstances(true);
+		return;
+	}
+	if (event.target.closest("#instance-back-overview")) {
+		setActiveView("instances");
 		return;
 	}
 	if (event.target.closest("#instances-start-all")) {
@@ -5409,7 +9415,13 @@ document.addEventListener("click", async (event) => {
 			$("#command-player").hidden = true;
 		}
 		updateConsoleRouteHint();
-		$("#console-command").focus();
+		const helpDialog = $("#command-help-dialog");
+		if (helpDialog?.open) {
+			closeDialog(helpDialog);
+			window.setTimeout(() => $("#console-command")?.focus(), 260);
+		} else {
+			$("#console-command").focus();
+		}
 		return;
 	}
 	const playerAction = event.target.closest(".player-action");
@@ -5432,6 +9444,10 @@ document.addEventListener("click", async (event) => {
 	}
 	const permissionRemove = event.target.closest(".permission-remove");
 	if (permissionRemove) {
+		if (!permissionAccessState.editable) {
+			notify("当前实例未运行，权限配置为只读模式；启动实例后才能修改", true);
+			return;
+		}
 		try {
 			await post("/api/v1/mcdr/permissions/action", {
 				action: "remove",
@@ -5456,6 +9472,7 @@ document.addEventListener("click", async (event) => {
 			setTimeout(() => {
 				loadPlugins();
 				loadCommandCatalog();
+				loadPluginAvailability(true);
 			}, 1000);
 			setTimeout(loadCommandCatalog, 3500);
 		} catch (error) {
@@ -5525,6 +9542,15 @@ $("#toggle-temporary-backups").addEventListener("click", () => {
 	loadBackups();
 });
 
+$$("[data-backup-tab]").forEach((button) => {
+	button.addEventListener("click", () => setBackupTab(button.dataset.backupTab));
+});
+
+$("#pb-schedule-reload")?.addEventListener("click", loadBackupSchedule);
+$("#pb-schedule-form")?.addEventListener("submit", saveBackupSchedule);
+$("#pb-schedule-form")?.addEventListener("input", updateBackupScheduleFormState);
+$("#pb-schedule-form")?.addEventListener("change", updateBackupScheduleFormState);
+
 $("#pb-command").addEventListener("click", async () => {
 	const command = prompt("输入 !!pb 之后的命令，例如：diff 1 2 或 tag 3 protected true");
 	if (!command) return;
@@ -5556,21 +9582,49 @@ $("#confirm-restore").addEventListener("click", async (event) => {
 	}
 });
 
-function showManagerShutdownOverlay(title, text) {
+function showManagerShutdownOverlay(title, text, action = null) {
 	const overlay = $("#manager-shutdown-overlay");
 	if (!overlay) return;
-	const restarting = /重启/.test(String(title || ""));
+	const restarting = /重启/.test(String(title || "")) && !action;
 	overlay.classList.toggle("restarting", restarting);
 	const icon = $("#manager-shutdown-icon");
-	if (icon) icon.setAttribute("data-lucide", restarting ? "rotate-cw" : "power-off");
+	if (icon) icon.setAttribute("data-lucide", action ? "unplug" : restarting ? "rotate-cw" : "power-off");
 	$("#manager-shutdown-title").textContent = title;
 	$("#manager-shutdown-text").textContent = text;
+	const actionButton = $("#manager-shutdown-action");
+	if (actionButton) {
+		actionButton.classList.toggle("hidden", !action);
+		actionButton.textContent = action?.label || "重新加载页面";
+	}
 	overlay.classList.remove("hidden");
 	renderIcons();
 }
 
 function hideManagerShutdownOverlay() {
 	$("#manager-shutdown-overlay")?.classList.add("hidden");
+	$("#manager-shutdown-action")?.classList.add("hidden");
+}
+
+function clearUpdateRestartTimeout() {
+	if (updateRestartTimer) {
+		clearTimeout(updateRestartTimer);
+		updateRestartTimer = null;
+	}
+}
+
+function scheduleUpdateRestartTimeout() {
+	clearUpdateRestartTimeout();
+	updateRestartTimer = setTimeout(() => {
+		if (!updateRestartRequested) return;
+		updateRestartRequested = false;
+		updateRestartTimer = null;
+		showManagerShutdownOverlay(
+			"管理服务未在预期时间内恢复",
+			"更新文件已暂存，不会丢失。请重新运行服务端目录中的 PrimeBackup 启动脚本（Start-PrimeBackup.bat / start-primebackup.sh），然后重新加载本页面。",
+			{ label: "重新加载页面" },
+		);
+		notify("等待管理服务恢复超时，请重新运行 PrimeBackup 启动脚本", true);
+	}, 120000);
 }
 
 async function restartManagerService() {
@@ -5610,7 +9664,11 @@ async function restartManagerService() {
 			managerRestartDisconnected = false;
 			managerRestartPreviousInstanceId = "";
 			managerRestartTimer = null;
-			hideManagerShutdownOverlay();
+			showManagerShutdownOverlay(
+				"控制中心重启未完成",
+				"请检查控制中心日志，或重新运行服务端目录中的 PrimeBackup 启动脚本，然后重新加载页面。",
+				{ label: "重新加载页面" },
+			);
 			notify("等待控制中心重启超时，请检查控制中心日志或重新运行启动脚本", true);
 		}, 90000);
 	} catch (error) {
@@ -5660,14 +9718,51 @@ function closeServiceMenu() {
 	if (toggle) toggle.setAttribute("aria-expanded", "false");
 }
 
-async function submitServiceAction(action, message) {
+async function submitServiceAction(action, message, target = "") {
+	const statusId = instanceState.supported ? getActiveInstanceId() : "";
+	const pendingId = instanceState.supported ? statusId : "__single__";
+	const currentItem = instanceState.supported ? instanceById(statusId) : null;
+	const currentName = currentItem?.name || status?.config?.instanceName || t("instance.status.current", null, "当前实例");
+	const stopping = Boolean(status?.mcdrOnline || status?.minecraftOnline || status?.minecraftActive);
+	let pendingAction = "";
+	if (action === "restart_all" || action === "restart_minecraft") {
+		pendingAction = action === "restart_minecraft" ? "restart_mc" : "restart";
+	} else if (action === "toggle_minecraft") {
+		pendingAction = stopping ? "mc_stop" : "mc_start";
+	} else if (action.includes("stop")
+			|| (action === "toggle_all" && stopping)
+			|| (action === "toggle_mcdr" && stopping)) {
+		pendingAction = "stop";
+	} else if (action.includes("start") || action === "toggle_all" || action === "toggle_mcdr") {
+		pendingAction = "start";
+	}
+	const pending = Boolean(
+		pendingId
+		&& pendingAction
+		&& beginLifecycleAction(pendingId, pendingAction)
+	);
 	try {
 		await post("/api/v1/services/action", { action });
 		notify(message);
 		closeServiceMenu();
-		setTimeout(loadStatus, 500);
+		if (instanceState.supported) await loadInstances(true);
+		await refreshLifecycleStatus(statusId, target || "restart");
 	} catch (error) {
-		notify(error.message, true);
+		if (pending) clearLifecyclePending(pendingId);
+		const failureTitle = pendingAction === "restart" || pendingAction === "restart_mc"
+			? t("instance.toast.restartFailed", null, "重启失败")
+			: pendingAction === "stop" || pendingAction === "mc_stop"
+				? t("instance.toast.stopFailed", null, "停止失败")
+				: pendingAction === "start" || pendingAction === "mc_start"
+					? t("instance.toast.startFailed", null, "启动失败")
+					: t("instance.toast.operationFailed", null, "操作失败");
+		pushLifecycleToast(
+			currentName,
+			failureTitle,
+			friendlyErrorText(error),
+			"error",
+		);
+		notify(error, true);
 	}
 }
 
@@ -5677,11 +9772,12 @@ $("#service-toggle").addEventListener("click", async () => {
 	await submitServiceAction(
 		action,
 		stopping ? "已请求停止 Minecraft 与 MCDR" : "已请求启动 MCDR 与 Minecraft",
+		stopping ? "stopped" : "running",
 	);
 });
 
 $("#service-restart").addEventListener("click", async () => {
-	await submitServiceAction("restart_all", "已请求一键重启 MCDR 与 Minecraft");
+	await submitServiceAction("restart_all", "已请求一键重启 MCDR 与 Minecraft", "restart");
 });
 
 $("#service-menu-toggle").addEventListener("click", () => {
@@ -5696,11 +9792,12 @@ $("#service-toggle-minecraft").addEventListener("click", async () => {
 	await submitServiceAction(
 		"toggle_minecraft",
 		stopping ? "已请求仅停止 Minecraft" : "已请求仅启动 Minecraft",
+		stopping ? "mc_stopped" : "mc_running",
 	);
 });
 
 $("#service-restart-minecraft").addEventListener("click", async () => {
-	await submitServiceAction("restart_minecraft", "已请求仅重启 Minecraft");
+	await submitServiceAction("restart_minecraft", "已请求仅重启 Minecraft", "mc_running");
 });
 
 $("#service-toggle-mcdr").addEventListener("click", async () => {
@@ -5713,6 +9810,7 @@ $("#service-toggle-mcdr").addEventListener("click", async () => {
 	await submitServiceAction(
 		action,
 		action === "stop_mcdr" ? "已请求关闭 MCDR 与 Minecraft" : "已请求启动 MCDR 与 Minecraft",
+		action === "stop_mcdr" ? "stopped" : "running",
 	);
 });
 
@@ -5823,13 +9921,15 @@ $$(".console-source-tab").forEach((tab) => {
 });
 
 $("#clear-console").addEventListener("click", () => {
-	const lines = consoleLinesBySource[consoleSource] || [];
-	consoleClearMarkers[consoleSource] = lines.at(-1) || null;
-	consoleLinesBySource[consoleSource] = [];
-	renderConsole();
+	clearConsoleOutput();
 });
 $("#refresh-console").addEventListener("click", () => {
 	Promise.all([loadLogs(), loadCommandCatalog()]);
+});
+$("#open-command-help").addEventListener("click", openCommandHelpDialog);
+$("#close-command-help").addEventListener("click", () => closeDialog($("#command-help-dialog")));
+$("#command-help-dialog").addEventListener("click", (event) => {
+	if (event.target === $("#command-help-dialog")) closeDialog($("#command-help-dialog"));
 });
 $("#refresh-command-catalog").addEventListener("click", loadCommandCatalog);
 $("#command-catalog-search").addEventListener("input", (event) => {
@@ -5840,7 +9940,170 @@ $("#command-catalog-filter").addEventListener("change", (event) => {
 	commandCatalogState.filter = event.target.value;
 	renderCommandCatalog();
 });
+
+const consoleOutput = $("#console-output");
+consoleOutput.addEventListener("scroll", () => {
+	closeConsoleContextMenu();
+	const source = consoleOutput.dataset.source || consoleSource;
+	const state = consoleViewportState[source] || (consoleViewportState[source] = {
+		follow: true,
+		scrollTop: 0,
+		unread: 0,
+	});
+	state.scrollTop = consoleOutput.scrollTop;
+	const nearBottom = isConsoleNearBottom(consoleOutput);
+	state.follow = nearBottom;
+	if (nearBottom) state.unread = 0;
+	updateConsoleJumpButton();
+}, { passive: true });
+
+$("#console-jump-latest").addEventListener("click", () => {
+	scrollConsoleToBottom(consoleSource);
+});
+
+consoleOutput.addEventListener("contextmenu", (event) => {
+	event.preventDefault();
+	openConsoleContextMenu(event.clientX, event.clientY);
+});
+consoleOutput.addEventListener("mousedown", (event) => {
+	if (event.button === 1) event.preventDefault();
+});
+consoleOutput.addEventListener("auxclick", async (event) => {
+	if (event.button !== 1) return;
+	event.preventDefault();
+	const selection = selectedConsoleText(consoleOutput);
+	if (selection) {
+		await copyConsoleSelection(selection);
+		closeConsoleContextMenu();
+	} else {
+		await pasteClipboardIntoConsoleInput();
+	}
+});
+
+const consoleCommandInput = $("#console-command");
+consoleCommandInput.addEventListener("mousedown", (event) => {
+	if (event.button === 1) event.preventDefault();
+});
+consoleCommandInput.addEventListener("auxclick", async (event) => {
+	if (event.button !== 1) return;
+	event.preventDefault();
+	await pasteClipboardIntoConsoleInput();
+});
+
+$("#console-menu-copy").addEventListener("click", async () => {
+	const text = consoleContextSelection;
+	await copyConsoleSelection(text);
+	closeConsoleContextMenu();
+});
+$("#console-menu-copy-all").addEventListener("click", async () => {
+	await copyAllConsoleText();
+	closeConsoleContextMenu();
+});
+$("#console-menu-select-all").addEventListener("click", () => {
+	const wasOpen = !$("#console-context-menu").classList.contains("hidden");
+	if (wasOpen) {
+		$("#console-context-menu").classList.add("hidden");
+	}
+	selectAllConsoleOutput();
+});
+$("#console-menu-paste").addEventListener("click", async () => {
+	closeConsoleContextMenu();
+	await pasteClipboardIntoConsoleInput();
+});
+$("#console-menu-jump").addEventListener("click", () => {
+	closeConsoleContextMenu();
+	scrollConsoleToBottom(consoleSource);
+});
+$("#console-menu-clear").addEventListener("click", () => {
+	clearConsoleOutput();
+});
+
+document.addEventListener("pointerdown", (event) => {
+	const menu = $("#console-context-menu");
+	if (menu && !menu.classList.contains("hidden") && !menu.contains(event.target)) {
+		closeConsoleContextMenu();
+	}
+}, true);
+document.addEventListener("selectionchange", () => {
+	const menu = $("#console-context-menu");
+	if (menu && !menu.classList.contains("hidden")) updateConsoleContextMenuState();
+});
+window.addEventListener("resize", closeConsoleContextMenu);
+window.addEventListener("blur", closeConsoleContextMenu);
+document.addEventListener("keydown", (event) => {
+	if (!document.hasFocus()) return;
+	if (event.key === "Escape") {
+		closeConsoleContextMenu();
+		return;
+	}
+	if (activeView !== "console") return;
+	const modifier = event.ctrlKey || event.metaKey;
+	if (!modifier || event.altKey) return;
+	const key = event.key.toLowerCase();
+	if (key === "l" && event.target?.closest?.('[data-panel="console"]')) {
+		event.preventDefault();
+		clearConsoleOutput();
+		return;
+	}
+	if (key === "a" && event.target === consoleOutput) {
+		event.preventDefault();
+		selectAllConsoleOutput();
+	}
+});
+
 $("#open-guide").addEventListener("click", openGuide);
+$("#open-global-search")?.addEventListener("click", openGlobalSearch);
+$("#global-search-input")?.addEventListener("input", () => {
+	window.clearTimeout(globalSearchState.timer);
+	globalSearchState.timer = window.setTimeout(refreshGlobalSearch, 140);
+});
+$("#global-search-input")?.addEventListener("keydown", (event) => {
+	if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+		event.preventDefault();
+		const count = globalSearchState.items.length;
+		if (!count) return;
+		const delta = event.key === "ArrowDown" ? 1 : -1;
+		globalSearchState.selectedIndex = (globalSearchState.selectedIndex + delta + count) % count;
+		renderGlobalSearch();
+		return;
+	}
+	if (event.key === "Enter") {
+		event.preventDefault();
+		executeGlobalSearchItem(globalSearchState.selectedIndex);
+		return;
+	}
+	if (event.key === "Escape") {
+		event.preventDefault();
+		closeGlobalSearch();
+	}
+});
+$("#global-search-results")?.addEventListener("click", (event) => {
+	const item = event.target.closest("[data-global-search-index]");
+	if (!item) return;
+	executeGlobalSearchItem(Number(item.dataset.globalSearchIndex));
+});
+$("#global-search-dialog")?.addEventListener("click", (event) => {
+	if (event.target === $("#global-search-dialog")) closeGlobalSearch();
+});
+$("#global-search-dialog")?.addEventListener("close", () => {
+	globalSearchState.open = false;
+	globalSearchState.loading = false;
+});
+document.addEventListener("keydown", (event) => {
+	if (!document.hasFocus()) return;
+	const modifier = event.ctrlKey || event.metaKey;
+	if (!modifier || event.altKey || event.shiftKey) return;
+	const key = event.key.toLowerCase();
+	if (key === "f") {
+		event.preventDefault();
+		if (globalSearchState.open) {
+			$("#global-search-input")?.focus();
+			$("#global-search-input")?.select();
+		} else {
+			openGlobalSearch();
+		}
+	}
+});
 $("#close-guide").addEventListener("click", () => closeDialog($("#guide-dialog")));
 $("#accept-guide").addEventListener("click", () => closeDialog($("#guide-dialog")));
 $("#guide-dialog").addEventListener("close", markGuideSeen);
@@ -5873,6 +10136,7 @@ $("#message-dialog").addEventListener("close", () => {
 
 $("#refresh-plugins").addEventListener("click", async () => {
 	await loadPlugins();
+	await loadPluginAvailability(true);
 	await loadPluginCatalogue();
 	await loadCommandCatalog();
 });
@@ -5967,6 +10231,7 @@ $("#reload-all-plugins").addEventListener("click", async () => {
 		await post("/api/v1/mcdr/plugins/action", { action: "reloadall" });
 		await new Promise((resolve) => setTimeout(resolve, 1200));
 		await loadPlugins();
+		await loadPluginAvailability(true);
 		await loadCommandCatalog();
 		const message = "MCDR 已重载全部插件，插件列表已刷新。";
 		setPluginActionFeedback(message);
@@ -6023,6 +10288,10 @@ document.addEventListener("click", (event) => {
 $("#refresh-players").addEventListener("click", loadPlayers);
 $("#whitelist-add-form").addEventListener("submit", async (event) => {
 	event.preventDefault();
+	if (!playerAccessState.editable) {
+		notify("当前实例未运行，玩家配置为只读模式；启动实例后才能修改", true);
+		return;
+	}
 	const player = $("#whitelist-player").value.trim();
 	const playerUuid = $("#whitelist-uuid").value.trim();
 	if (!player) {
@@ -6065,6 +10334,10 @@ async function verifyIdentity(event) {
 $("#identity-verify-form").addEventListener("submit", verifyIdentity);
 $("#verify-identity").addEventListener("click", verifyIdentity);
 $("#toggle-online-mode").addEventListener("click", async () => {
+	if (!playerAccessState.editable) {
+		notify("当前实例未运行，玩家配置为只读模式；启动实例后才能修改", true);
+		return;
+	}
 	try {
 		const data = await api("/api/v1/players");
 		const enabled = !data.onlineMode;
@@ -6082,6 +10355,10 @@ $("#toggle-online-mode").addEventListener("click", async () => {
 });
 $("#refresh-mods").addEventListener("click", loadMods);
 $("#toggle-whitelist").addEventListener("click", async () => {
+	if (!playerAccessState.editable) {
+		notify("当前实例未运行，玩家配置为只读模式；启动实例后才能修改", true);
+		return;
+	}
 	try {
 		const data = await api("/api/v1/players");
 		await post("/api/v1/whitelist/toggle", { enabled: !data.whitelistEnabled });
@@ -6092,6 +10369,10 @@ $("#toggle-whitelist").addEventListener("click", async () => {
 	}
 });
 $("#set-permission").addEventListener("click", async () => {
+	if (!permissionAccessState.editable) {
+		notify("当前实例未运行，权限配置为只读模式；启动实例后才能修改", true);
+		return;
+	}
 	const player = $("#permission-player").value.trim();
 	const level = $("#permission-level").value;
 	if (!player) {
@@ -6099,8 +10380,8 @@ $("#set-permission").addEventListener("click", async () => {
 		return;
 	}
 	try {
-		await post("/api/v1/mcdr/permissions/action", { action: "set", player, level });
-		notify(`已将 ${player} 设置为 ${level}`);
+		const result = await post("/api/v1/mcdr/permissions/action", { action: "set", player, level });
+		notify(`已将 ${result.player || player} 设置为 ${result.level || level}`);
 		$("#permission-player").value = "";
 		loadPermissions();
 	} catch (error) {
@@ -6108,6 +10389,10 @@ $("#set-permission").addEventListener("click", async () => {
 	}
 });
 $("#reload-permissions").addEventListener("click", async () => {
+	if (!permissionAccessState.editable) {
+		notify("当前实例未运行，权限配置为只读模式；启动实例后才能重新加载", true);
+		return;
+	}
 	try {
 		await post("/api/v1/mcdr/permissions/action", { action: "reload" });
 		notify("permission.yml 已重新加载");
@@ -6117,13 +10402,20 @@ $("#reload-permissions").addEventListener("click", async () => {
 	}
 });
 $("#default-permission").addEventListener("change", async (event) => {
+	if (!permissionAccessState.editable) {
+		event.target.value = permissionAccessState.defaultLevel;
+		notify("当前实例未运行，权限配置为只读模式；启动实例后才能修改", true);
+		return;
+	}
 	try {
 		await post("/api/v1/mcdr/permissions/action", {
 			action: "setdefault",
 			level: event.target.value,
 		});
+		permissionAccessState.defaultLevel = event.target.value;
 		notify("默认权限已更新");
 	} catch (error) {
+		event.target.value = permissionAccessState.defaultLevel;
 		notify(error.message, true);
 	}
 });
@@ -6381,6 +10673,7 @@ $("#mcdr-reload-plugins").addEventListener("click", async (event) => {
 		complete: async (result) => {
 			await new Promise((resolve) => setTimeout(resolve, 800));
 			await loadPlugins();
+			await loadPluginAvailability(true);
 			await loadCommandCatalog();
 			await loadMcdrStatus();
 			return {
@@ -6437,7 +10730,7 @@ $("#mcdr-exit").addEventListener("click", async () => {
 		notify(error.message, true);
 	}
 });
-$("#rcon-send").addEventListener("click", async () => {
+async function sendRconCommand() {
 	const command = $("#rcon-command").value.trim();
 	if (!command) return;
 	try {
@@ -6446,6 +10739,12 @@ $("#rcon-send").addEventListener("click", async () => {
 	} catch (error) {
 		$("#rcon-response").textContent = error.message;
 	}
+}
+$("#rcon-send").addEventListener("click", sendRconCommand);
+$("#rcon-command").addEventListener("keydown", (event) => {
+	if (event.key !== "Enter") return;
+	event.preventDefault();
+	sendRconCommand();
 });
 $("#save-console-preference").addEventListener("click", async () => {
 	try {
@@ -6514,6 +10813,36 @@ $("#settings-confirm-dialog").addEventListener("close", () => {
 	}
 });
 
+$("#instance-transfer-address")?.addEventListener("input", () => {
+	instanceTransferDirty = true;
+});
+
+$("#instance-transfer-form")?.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	if (!instanceState.supported) return;
+	const input = $("#instance-transfer-address");
+	const button = $("#save-instance-transfer-address");
+	if (!input) return;
+	if (button) button.disabled = true;
+	try {
+		const result = await post("/api/v1/instances/update", {
+			id: getActiveInstanceId(),
+			transferAddress: input.value.trim(),
+		});
+		instanceTransferDirty = false;
+		await loadInstances(true);
+		syncInstanceTransferAddress(true);
+		const effective = result?.instance?.transferTarget || "-";
+		showPanelSaveStatus("#instance-transfer-status", `切服地址已保存（当前生效：${effective}）`, false);
+		notify(`切服地址已保存：${effective}`);
+	} catch (error) {
+		showPanelSaveStatus("#instance-transfer-status", `保存切服地址失败：${error.message}`, true);
+		notify(error.message, true);
+	} finally {
+		if (button) button.disabled = false;
+	}
+});
+
 $("#settings-form").addEventListener("submit", async (event) => {
 	event.preventDefault();
 	const saveButtons = $$("#save-settings, #save-settings-network");
@@ -6540,6 +10869,18 @@ $("#settings-form").addEventListener("submit", async (event) => {
 			}
 		}
 		await api("/api/v1/config", { method: "POST", body: JSON.stringify(data) });
+		if (instanceState.supported) {
+			const registryChanges = { id: getActiveInstanceId() };
+			if (Object.prototype.hasOwnProperty.call(data, "autoStartServer")) {
+				registryChanges.autoStart = Boolean(data.autoStartServer);
+			}
+			if (typeof data.instanceName === "string" && data.instanceName.trim()) {
+				registryChanges.name = data.instanceName.trim();
+			}
+			await post("/api/v1/instances/update", registryChanges);
+			await loadInstances(true);
+			applyInstanceAutoStartOverride();
+		}
 		settingsDirty = false;
 		const restartNotes = [];
 		if (validation.requiresRestart) restartNotes.push("需重启 Manager");
@@ -6943,6 +11284,9 @@ $("#install-runtime").addEventListener("click", async () => {
 $("#instance-switcher")?.addEventListener("change", (event) => {
 	switchToInstance(event.target.value);
 });
+$("#manage-instance-select")?.addEventListener("change", (event) => {
+	switchToInstance(event.target.value, "instance-manage");
+});
 
 $("#velocity-config-form")?.addEventListener("input", () => {
 	velocityFormDirty = true;
@@ -7015,6 +11359,42 @@ $("#instance-create-form")?.addEventListener("submit", async (event) => {
 	}
 });
 
+$("#instance-delete-dialog")?.addEventListener("input", syncInstanceDeleteDialogState);
+$("#instance-delete-dialog")?.addEventListener("change", syncInstanceDeleteDialogState);
+$("#instance-delete-form")?.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	await submitInstanceDelete();
+});
+$("#instance-delete-dialog")?.addEventListener("close", () => {
+	if (!instanceDeleteState.busy) {
+		instanceDeleteState = { id: "", name: "", busy: false };
+	}
+});
+
+$("#directory-picker-path-form")?.addEventListener("submit", async (event) => {
+	event.preventDefault();
+	const path = $("#directory-picker-path")?.value.trim() || "";
+	await loadDirectoryBrowser(path);
+});
+
+$("#instance-migrate-form")?.addEventListener("input", (event) => {
+	if (event.target?.closest?.("#instance-migrate-form")) {
+		invalidateMigrationScan();
+	}
+});
+
+$("#instance-migrate-form")?.addEventListener("change", (event) => {
+	if (event.target?.closest?.("#instance-migrate-form")) {
+		invalidateMigrationScan();
+	}
+});
+$("#instance-migrate-dialog")?.addEventListener("cancel", (event) => {
+	if (!migrationState.importing) return;
+	event.preventDefault();
+	event.stopImmediatePropagation();
+	notify("正在导入平行服务器，请等待复制完成");
+}, true);
+
 $$("[data-settings-tab]").forEach((button) => {
 	button.addEventListener("click", () => setSettingsTab(button.dataset.settingsTab));
 });
@@ -7023,73 +11403,162 @@ $$("[data-instance-detail-tab]").forEach((button) => {
 	button.addEventListener("click", () => setInstanceDetailTab(button.dataset.instanceDetailTab));
 });
 
-$("#open-access-sync-from-players")?.addEventListener("click", openAccessSyncDialog);
-$("#open-access-sync-from-permissions")?.addEventListener("click", openAccessSyncDialog);
-$("#access-sync-close")?.addEventListener("click", () => closeDialog($("#access-sync-dialog")));
-$("#access-sync-cancel")?.addEventListener("click", () => closeDialog($("#access-sync-dialog")));
-$("#access-sync-source")?.addEventListener("change", (event) => {
-	accessSyncState.sourceId = event.target.value;
-	accessSyncState.targetIds = new Set();
-	renderAccessSyncTargets();
-	loadAccessSyncSource();
+$("#open-access-sync-from-players")?.addEventListener("click", () => openSyncView("access"));
+$("#open-access-sync-from-permissions")?.addEventListener("click", () => openSyncView("access"));
+$("#open-backup-sync")?.addEventListener("click", () => openSyncView("backup"));
+$("#sync-refresh")?.addEventListener("click", async () => {
+	await loadInstances(true);
+	loadSyncView();
+	notify("已刷新跨实例同步数据");
 });
-$("#access-sync-targets")?.addEventListener("change", (event) => {
-	const checkbox = event.target.closest("[data-access-sync-target]");
+$("#sync-source-select")?.addEventListener("change", (event) => {
+	setSyncSource(event.target.value);
+});
+$("#sync-target-list")?.addEventListener("change", (event) => {
+	const checkbox = event.target.closest("[data-sync-target]");
 	if (!checkbox) return;
-	if (checkbox.checked) accessSyncState.targetIds.add(checkbox.dataset.accessSyncTarget);
-	else accessSyncState.targetIds.delete(checkbox.dataset.accessSyncTarget);
-	checkbox.closest(".access-sync-target")?.classList.toggle("selected", checkbox.checked);
-	$("#access-sync-target-count").textContent = accessSyncState.targetIds.size
-		? `已选 ${accessSyncState.targetIds.size} 个目标`
-		: "未选择";
-	invalidateAccessSyncPreview();
+	if (checkbox.checked) syncState.targetIds.add(checkbox.dataset.syncTarget);
+	else syncState.targetIds.delete(checkbox.dataset.syncTarget);
+	renderSyncTargets();
+	invalidateSyncPreview();
+});
+$("#sync-target-clear")?.addEventListener("click", () => {
+	syncState.targetIds.clear();
+	renderSyncTargets();
+	invalidateSyncPreview();
+});
+$$(".sync-tab").forEach((button) => {
+	button.addEventListener("click", () => setSyncTab(button.dataset.syncTab));
 });
 $("#access-sync-player-list")?.addEventListener("change", (event) => {
 	const checkbox = event.target.closest("[data-access-sync-player]");
 	if (!checkbox) return;
 	const key = String(checkbox.dataset.accessSyncPlayer || "").toLowerCase();
-	if (checkbox.checked) accessSyncState.selected.add(key);
-	else accessSyncState.selected.delete(key);
+	if (checkbox.checked) syncState.selectedPlayers.add(key);
+	else syncState.selectedPlayers.delete(key);
 	checkbox.closest(".access-sync-player")?.classList.toggle("selected", checkbox.checked);
-	$("#access-sync-selected-summary").textContent = `已选 ${accessSyncState.selected.size} 名玩家`;
-	invalidateAccessSyncPreview();
+	updateSyncBadges();
+	invalidateSyncPreview();
 });
 for (const selector of ["#access-sync-player-search", "#access-sync-level-filter"]) {
 	$(selector)?.addEventListener("input", () => {
-		renderAccessSyncPlayers();
-		invalidateAccessSyncPreview();
+		renderSyncPlayers();
+		invalidateSyncPreview();
 	});
 }
+$("#access-sync-level-filter")?.addEventListener("change", () => {
+	renderSyncPlayers();
+	invalidateSyncPreview();
+});
 $("#access-sync-select-visible")?.addEventListener("click", () => {
-	for (const player of filteredAccessSyncPlayers()) {
-		accessSyncState.selected.add(String(player.name).toLowerCase());
+	for (const player of filteredSyncPlayers()) {
+		syncState.selectedPlayers.add(String(player.name).toLowerCase());
 	}
-	renderAccessSyncPlayers();
-	invalidateAccessSyncPreview();
+	renderSyncPlayers();
+	invalidateSyncPreview();
 });
 $("#access-sync-clear-players")?.addEventListener("click", () => {
-	accessSyncState.selected.clear();
-	renderAccessSyncPlayers();
-	invalidateAccessSyncPreview();
+	syncState.selectedPlayers.clear();
+	renderSyncPlayers();
+	invalidateSyncPreview();
 });
 $$('input[name="access-sync-scope"]').forEach((input) => {
 	input.addEventListener("change", () => {
-		const selected = document.querySelector('input[name="access-sync-scope"]:checked')?.value === "selected";
-		$("#access-sync-player-panel")?.classList.toggle("disabled", !selected);
-		invalidateAccessSyncPreview();
+		updateAccessScopeState();
+		invalidateSyncPreview();
 	});
 });
-$$('input[name="access-sync-section"], input[name="access-sync-mode"]').forEach((input) => {
-	input.addEventListener("change", invalidateAccessSyncPreview);
+$$('input[name="access-sync-section"], input[name="access-sync-mode"], input[name="content-sync-section"], input[name="content-sync-mode"]').forEach((input) => {
+	input.addEventListener("change", () => {
+		updateSyncBadges();
+		invalidateSyncPreview();
+	});
 });
-$("#access-sync-preview-button")?.addEventListener("click", previewAccessSync);
-$("#access-sync-apply")?.addEventListener("click", applyAccessSync);
-$("#access-sync-confirm")?.addEventListener("change", (event) => {
-	const preview = accessSyncState.preview;
+$("#sync-backup-search")?.addEventListener("input", () => {
+	renderSyncBackups();
+	invalidateSyncPreview();
+});
+$("#sync-backup-list")?.addEventListener("change", (event) => {
+	const checkbox = event.target.closest("[data-sync-backup]");
+	if (!checkbox) return;
+	const key = String(checkbox.dataset.syncBackup || "");
+	if (checkbox.checked) syncState.selectedBackups.add(key);
+	else syncState.selectedBackups.delete(key);
+	checkbox.closest(".sync-backup-item")?.classList.toggle("selected", checkbox.checked);
+	updateSyncBadges();
+	invalidateSyncPreview();
+});
+$("#sync-backup-select-visible")?.addEventListener("click", () => {
+	for (const backup of filteredSyncBackups()) {
+		syncState.selectedBackups.add(String(backup.id));
+	}
+	renderSyncBackups();
+	invalidateSyncPreview();
+});
+$("#sync-backup-clear")?.addEventListener("click", () => {
+	syncState.selectedBackups.clear();
+	renderSyncBackups();
+	invalidateSyncPreview();
+});
+$("#sync-preview-button")?.addEventListener("click", previewSync);
+$("#sync-apply")?.addEventListener("click", applySync);
+$("#sync-confirm")?.addEventListener("change", (event) => {
+	const preview = syncState.preview;
 	const anyChanges = (preview?.targets || []).some((item) => item.hasChanges);
-	const apply = $("#access-sync-apply");
+	const apply = $("#sync-apply");
 	if (apply) apply.disabled = !(preview?.canApply && preview?.previewId && anyChanges && event.target.checked);
 });
+$("#sync-schedule-interval")?.addEventListener("change", (event) => {
+	const customField = $("#sync-schedule-custom-field");
+	customField?.classList.toggle("hidden", event.target.value !== "custom");
+	if (event.target.value !== "custom") {
+		const custom = $("#sync-schedule-custom-minutes");
+		if (custom) custom.value = event.target.value;
+	}
+});
+$("#sync-schedule-add")?.addEventListener("click", async () => {
+	const task = buildScheduleTaskFromCurrentForm();
+	if (!task) return;
+	const existing = syncScheduleState.tasks.find((item) =>
+		item.type === task.type
+		&& item.sourceInstanceId === task.sourceInstanceId
+		&& JSON.stringify(item.targetInstanceIds) === JSON.stringify(task.targetInstanceIds)
+		&& JSON.stringify(item.sections || []) === JSON.stringify(task.sections || [])
+		&& JSON.stringify(item.selectedPlayers || []) === JSON.stringify(task.selectedPlayers || [])
+	);
+	if (existing) {
+		notify("相同的同步配置已经在定时计划中", true);
+		return;
+	}
+	syncScheduleState.tasks.push(task);
+	renderSyncSchedule();
+	notify(t("sync.schedule.added", null, "已加入定时同步计划，请点击“保存定时同步计划”后生效"));
+});
+$("#sync-schedule-save")?.addEventListener("click", () => saveSyncSchedule());
+$("#sync-schedule-run")?.addEventListener("click", runSyncScheduleNow);
+$("#sync-schedule-task-list")?.addEventListener("click", (event) => {
+	const toggle = event.target.closest("[data-sync-schedule-toggle]");
+	if (toggle) {
+		const task = syncScheduleState.tasks.find((item) => item.id === toggle.dataset.syncScheduleToggle);
+		if (!task) return;
+		task.enabled = task.enabled === false;
+		renderSyncSchedule();
+		notify("任务状态已修改，请点击“保存定时同步计划”后生效");
+		return;
+	}
+	const remove = event.target.closest("[data-sync-schedule-remove]");
+	if (remove) {
+		const index = syncScheduleState.tasks.findIndex((item) => item.id === remove.dataset.syncScheduleRemove);
+		if (index < 0) return;
+		syncScheduleState.tasks.splice(index, 1);
+		renderSyncSchedule();
+		notify("任务已从计划中移除，请点击“保存定时同步计划”后生效");
+	}
+});
+$("#instance-storage-refresh")?.addEventListener("click", loadInstanceStorage);
+$("#instance-storage-sync-world")?.addEventListener("click", () => openSyncView("world", getActiveInstanceId()));
+$("#instance-storage-sync-backup")?.addEventListener("click", () => openSyncView("backup", getActiveInstanceId()));
+$("#instance-storage-open-backups")?.addEventListener("click", () => setActiveView("backups"));
 
 $("#theme-toggle")?.addEventListener("click", () => {
 	toggleLightDarkTheme();
@@ -7106,8 +11575,31 @@ $("#theme-mode-select")?.addEventListener("change", (event) => {
 });
 
 $("#reset-theme-system")?.addEventListener("click", () => {
-	setTheme("system");
+	if (appearanceCore) {
+		appearanceCore.writeHolidayDismissed(window, "");
+		appearanceCore.writeHolidayScheme(window, null);
+		appearanceCore.writeMode(window, "system");
+		applyTheme("system");
+	} else {
+		setTheme("system");
+	}
 	notify(t("theme.reset", null, "主题已恢复为跟随系统"));
+});
+
+$("#save-appearance-settings")?.addEventListener("click", () => {
+	const statusNode = $("#appearance-save-status");
+	const saved = persistAppearanceVisuals();
+	applyAppearanceVisuals();
+	applyTheme(savedThemeMode());
+	scheduleModuleContrastRefresh(0, true);
+	if (statusNode) {
+		statusNode.classList.remove("hidden");
+		statusNode.classList.toggle("error", !saved);
+		statusNode.textContent = saved
+			? `外观设置已保存到当前浏览器（${new Date().toLocaleTimeString()}）`
+			: "外观设置保存失败：浏览器本地存储不可用或空间不足";
+	}
+	notify(saved ? "外观设置已保存到当前浏览器" : "外观设置保存失败", !saved);
 });
 
 $("#appearance-animation-level")?.addEventListener("change", (event) => {
@@ -7115,7 +11607,7 @@ $("#appearance-animation-level")?.addEventListener("change", (event) => {
 });
 
 $("#appearance-card-style")?.addEventListener("change", (event) => {
-	if (!["liquid-glass", "soft-glass", "classic"].includes(event.target.value)) return;
+	if (!["crystal-glass", "mist-glass", "classic"].includes(event.target.value)) return;
 	appearanceVisualState.cardStyle = event.target.value;
 	persistAppearanceVisuals();
 	applyAppearanceVisuals();
@@ -7214,9 +11706,18 @@ $("#reload-locale-packs")?.addEventListener("click", async () => {
 });
 
 $("#overview-open-console")?.addEventListener("click", () => setActiveView("console"));
-$("#overview-open-settings")?.addEventListener("click", () => setActiveView("settings"));
+$("#overview-open-settings")?.addEventListener("click", () => {
+	if (instanceState.supported) {
+		setActiveView("instance-manage");
+		setInstanceDetailTab("general");
+		window.scrollTo({ top: 0, behavior: "smooth" });
+	} else {
+		setActiveView("settings");
+	}
+});
 $("#overview-open-messages")?.addEventListener("click", () => setActiveView("messages"));
 $("#overview-create-backup")?.addEventListener("click", () => $("#create-backup")?.click());
+$("#manager-shutdown-action")?.addEventListener("click", () => location.reload());
 
 $("#settings-key-file")?.addEventListener("change", async (event) => {
 	const file = event.target.files?.[0];
@@ -7252,11 +11753,16 @@ try {
 	activeSettingsTab = "appearance";
 }
 initAppearancePreferences();
+initGlassPointerTracking();
 const controlCenterAvailable = await initInstances();
+await loadPluginAvailability();
 
 const requestedView = location.hash.replace(/^#/, "");
 if (requestedView && viewTitles[requestedView]
-		&& (controlCenterAvailable || requestedView !== "instances")) {
+		&& (controlCenterAvailable
+			|| (requestedView !== "instances"
+				&& requestedView !== "instance-manage"
+				&& requestedView !== "sync"))) {
 	setActiveView(requestedView);
 } else if (controlCenterAvailable && !requestedView) {
 	loadInstances();
@@ -7268,7 +11774,7 @@ updateConsoleRouteHint();
 if (!controlCenterAvailable) connectEvents();
 loadStatus();
 if (!controlCenterAvailable) loadPortStatus();
-loadBackups();
+if (activePrimeBackupEnabled()) loadBackups();
 loadMessages();
 if (controlCenterAvailable) loadVelocityStatus();
 loadUpdateStatus();
@@ -7286,6 +11792,12 @@ setInterval(() => {
 setInterval(() => {
 	if (!document.hidden) loadUpdateStatus();
 }, 15000);
+setInterval(() => {
+	if (!document.hidden && instanceState.supported) loadMessages();
+}, 8000);
+setInterval(() => {
+	if (!document.hidden && instanceState.supported) loadInstances(true);
+}, 3000);
 
 document.addEventListener("visibilitychange", () => {
 	if (!document.hidden) {

@@ -43,7 +43,12 @@ final class PortRegistry implements AutoCloseable {
 					)
 			).substring(0, 20);
 		} catch (Exception e) {
-			throw new IOException("Failed to create instance fingerprint", e);
+			throw ErrorCatalog.coded(
+					ErrorCatalog.E_OPERATION_FAILED,
+					500,
+					ErrorCatalog.params("detail", "无法创建实例锁标识"),
+					e
+			);
 		}
 		Path path = lockDirectory.resolve("instance-" + id + ".lock");
 		instanceChannel = FileChannel.open(
@@ -71,15 +76,15 @@ final class PortRegistry implements AutoCloseable {
 
 	void reserveConfigured(int port, String bindHost) throws IOException {
 		if (port < 1 || port > 65535) {
-			throw new IOException("Configured TCP port is outside 1-65535: " + port);
+			throw ErrorCatalog.invalidPort(port);
 		}
 		HeldLock held = reservePort(port);
 		if (held == null) {
-			throw new IOException("Configured TCP port " + port + " is already reserved by another PrimeBackup instance");
+			throw ErrorCatalog.networkPortReserved(port);
 		}
 		if (!canBind(port, bindHost)) {
 			held.close();
-			throw new IOException("Configured TCP port " + port + " is already in use");
+			throw ErrorCatalog.networkPortInUse(port);
 		}
 		heldLocks.add(held);
 	}

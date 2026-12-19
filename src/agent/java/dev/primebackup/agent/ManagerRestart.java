@@ -43,14 +43,20 @@ final class ManagerRestart {
 		Path target = managerHome.resolve("primebackup-agent.jar");
 		Path logs = managerHome.resolve("logs");
 		Files.createDirectories(logs);
-		ProcessBuilder helper = new ProcessBuilder(helperCommand(
+		Path workingDirectory = Path.of(System.getProperty("user.dir", "."))
+				.toAbsolutePath()
+				.normalize();
+		List<String> command = new ArrayList<>(helperCommand(
 				javaExecutable(),
 				next,
 				target,
 				normalizedConfig,
 				ProcessHandle.current().pid()
 		));
-		helper.directory(managerHome.toFile());
+		command.add("--working-dir");
+		command.add(workingDirectory.toString());
+		ProcessBuilder helper = new ProcessBuilder(command);
+		helper.directory(workingDirectory.toFile());
 		helper.redirectErrorStream(true);
 		helper.redirectOutput(ProcessBuilder.Redirect.appendTo(
 				logs.resolve("update-restart.log").toFile()
@@ -82,18 +88,61 @@ final class ManagerRestart {
 			}
 			Path nextAgent = Path.of(requiredOption(options, "next-agent")).toAbsolutePath().normalize();
 			Path targetAgent = Path.of(requiredOption(options, "agent")).toAbsolutePath().normalize();
+			Path workingDirectory = resolveWorkingDirectory(options, configPath, managerHome);
 			System.out.println("[update-helper] Waiting for Manager PID " + waitPid + " to exit");
 			if (!waitForExit(waitPid, OLD_MANAGER_EXIT_TIMEOUT)) {
 				throw new IOException("等待旧 Manager 退出超时");
 			}
 			replaceAgent(nextAgent, targetAgent);
-			Process manager = launchManager(managerHome, targetAgent, configPath);
+			completeDeferredModUpdate(configPath);
+			Process manager = launchManager(
+					workingDirectory,
+					managerHome.resolve("logs"),
+					targetAgent,
+					configPath,
+					false,
+					managerHome.resolve("manager.pid")
+			);
 			System.out.println("[update-helper] Started updated Manager PID " + manager.pid());
 			return 0;
 		} catch (Exception e) {
 			System.out.println("[update-helper] Restart failed: " + e);
 			e.printStackTrace(System.out);
 			return 1;
+		}
+	}
+
+	static Path resolveWorkingDirectory(
+			Map<String, String> options,
+			Path configPath,
+			Path managerHome
+	) {
+		String configured = options.get("working-dir");
+		if (configured != null && !configured.isBlank()) {
+			Path candidate = Path.of(configured).toAbsolutePath().normalize();
+			if (Files.isDirectory(candidate)) return candidate;
+		}
+		try {
+			ManagerConfig config = ManagerConfig.loadInspection(configPath);
+			Path serverDirectory = config.serverDirectory().toAbsolutePath().normalize();
+			if (Files.isDirectory(serverDirectory)) return serverDirectory;
+		} catch (Exception ignored) {
+		}
+		return managerHome.toAbsolutePath().normalize();
+	}
+
+	private static void completeDeferredModUpdate(Path configPath) {
+		try {
+			ManagerConfig config = ManagerConfig.loadInspection(configPath);
+			UpdateInstaller installer = new UpdateInstaller(config, new RuntimeManager(config));
+			if (!installer.hasDeferredReplacement()) {
+				return;
+			}
+			Map<String, Object> result = installer.finishDeferredReplacement(35);
+			System.out.println("[update-helper] Deferred mod replacement completed: "
+					+ result.getOrDefault("modReplaced", false));
+		} catch (Exception e) {
+			System.out.println("[update-helper] Deferred mod replacement will retry after startup: " + e);
 		}
 	}
 

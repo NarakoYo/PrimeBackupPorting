@@ -55,9 +55,14 @@ final class ManagerService implements AutoCloseable {
 	private volatile String activeJobId;
 	private volatile String lastAttachedResult;
 	private volatile String lastStartupError;
+	private volatile String lastStopCode = "";
+	private volatile Map<String, String> lastStopParams = Map.of();
 	private volatile long lastStopMessageAt;
 	private volatile boolean shuttingDown;
 	private volatile String shutdownError;
+	private final Object minecraftObservationLock = new Object();
+	private long observedProcessStartedAt;
+	private boolean observedMinecraftActive;
 
 	ManagerService(ManagerConfig config, EventHub events) throws IOException {
 		this(config, events, ManagerRestart::schedule);
@@ -99,8 +104,12 @@ final class ManagerService implements AutoCloseable {
 		Thread.ofPlatform().name("primebackup-service-startup").daemon(true).start(() -> {
 			try {
 				lastStartupError = null;
+				if (updateInstaller.hasDeferredReplacement()) {
+					updateInstaller.finishDeferredReplacement(20);
+				}
 				updateInstaller.markAppliedIfCurrent();
-				if (config.controlChild() && !config.autoStartServer()) {
+				startDeferredUpdateRecovery();
+				if (config.controlMode() || config.controlChild()) {
 					return;
 				}
 				runtime.prepare();
@@ -109,18 +118,26 @@ final class ManagerService implements AutoCloseable {
 					process.start();
 				}
 			} catch (Exception e) {
-				lastStartupError = rootMessage(e);
-				events.broadcast("{\"type\":\"manager-error\",\"message\":" + Json.write(rootMessage(e)) + "}");
+				ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+				lastStartupError = problem.display();
+				lastStopCode = problem.code();
+				lastStopParams = problem.params();
+				events.broadcast(
+						"{\"type\":\"manager-error\",\"message\":" + Json.write(problem.message())
+								+ ",\"code\":" + Json.write(problem.code())
+								+ ",\"params\":" + Json.write(problem.params()) + "}"
+				);
+				List<Map<String, String>> details = new java.util.ArrayList<>();
+				addDetail(details, "错误码", problem.code());
+				addDetail(details, "错误详情", problem.message());
+				addDetail(details, "工作区", "当前实例工作区");
 				publishMessage(
 						"server",
 						"error",
 						"隔离管理服务启动失败",
-						rootMessage(e),
+						problem.display(),
 						"Manager 在准备运行时或启动服务时失败，管理后台仍可继续访问。请根据下方错误信息检查配置、运行时文件或端口占用。",
-						List.of(
-								Map.of("label", "错误详情", "value", rootMessage(e)),
-								Map.of("label", "工作区", "value", runtime.workspace().toString())
-						),
+						details,
 						null
 				);
 			}
@@ -234,7 +251,14 @@ final class ManagerService implements AutoCloseable {
 			output.put("restarting", true);
 			output.put("restartRequired", true);
 			output.put("pendingUpdate", staged);
-			output.put("message", "更新已暂存，管理服务正在自动重启并加载新版本");
+			boolean deferred = Boolean.TRUE.equals(staged.get("deferredModReplacement"));
+			output.put("deferredModReplacement", deferred);
+			output.put(
+					"message",
+					deferred
+							? "更新包已暂存；旧模组文件仍被占用，管理服务重启时将自动完成替换"
+							: "更新已暂存，管理服务正在自动重启并加载新版本"
+			);
 			return output;
 		} catch (IllegalStateException e) {
 			return error("lifecycle_busy", rootMessage(e));
@@ -245,6 +269,35 @@ final class ManagerService implements AutoCloseable {
 
 	private void runScheduledUpdateCheck() {
 		requestBackgroundUpdateCheck(true);
+	}
+
+	private void startDeferredUpdateRecovery() {
+		if (!updateInstaller.hasDeferredReplacement()) {
+			return;
+		}
+		Thread.ofPlatform()
+				.name("primebackup-update-recovery")
+				.daemon(true)
+				.start(() -> {
+					for (int attempt = 0; attempt < 60 && !shuttingDown; attempt++) {
+						if (!updateInstaller.hasDeferredReplacement()) {
+							updateInstaller.markAppliedIfCurrent();
+							return;
+						}
+						try {
+							updateInstaller.finishDeferredReplacement(3);
+							if (!updateInstaller.hasDeferredReplacement()) {
+								updateInstaller.markAppliedIfCurrent();
+								return;
+							}
+							TimeUnit.SECONDS.sleep(4);
+						} catch (InterruptedException e) {
+							Thread.currentThread().interrupt();
+							return;
+						} catch (RuntimeException ignored) {
+						}
+					}
+				});
 	}
 
 	void requestBackgroundUpdateCheck() {
@@ -387,8 +440,10 @@ final class ManagerService implements AutoCloseable {
 				|| (minecraftState == MinecraftRuntimeState.UNKNOWN
 				&& process.state() == ProcessSupervisor.State.RUNNING);
 		boolean mcdrOnline = process.state() == ProcessSupervisor.State.RUNNING;
-		if (mcdrOnline) {
+		if (minecraftOnline || minecraftStarting) {
 			lastStartupError = null;
+			lastStopCode = "";
+			lastStopParams = Map.of();
 		}
 		Map<String, Object> output = new LinkedHashMap<>();
 		output.put("version", ManagerMain.VERSION);
@@ -414,10 +469,34 @@ final class ManagerService implements AutoCloseable {
 		output.put("autoSaveSuspended", autoSaveSuspended);
 		output.put("lastAttachedResult", lastAttachedResult);
 		output.put("lastStartupError", lastStartupError);
+		output.put("lastStopCode", lastStopCode);
+		output.put("lastStopParams", lastStopParams);
 		output.put("managerShuttingDown", shuttingDown);
 		output.put("shutdownError", shutdownError);
 		output.put("unreadMessages", messages.unreadCount());
+		observeMinecraftRuntime(mcdrOnline, minecraftActive, minecraftStarting);
 		return output;
+	}
+
+	Map<String, Object> globalSearch(String query, String scope, int limit) {
+		Path serverDirectory = config.serverDirectory().toAbsolutePath().normalize();
+		GlobalSearch.InstanceDescriptor descriptor = new GlobalSearch.InstanceDescriptor();
+		descriptor.id = config.instanceId().isBlank() ? "server" : config.instanceId();
+		descriptor.name = config.instanceName();
+		descriptor.role = "survival";
+		descriptor.description = "单实例模式 Minecraft 服务器";
+		descriptor.primary = true;
+		descriptor.serverDirectory = serverDirectory;
+		descriptor.workspaceDirectory = config.workspaceDirectory().toAbsolutePath().normalize();
+		descriptor.relativeServerDirectory = ".";
+		descriptor.managerPort = config.port();
+		descriptor.bridgePort = config.bridgePort();
+		descriptor.minecraftOnline = isMinecraftOnline();
+		descriptor.mcdrOnline = process.state() == ProcessSupervisor.State.RUNNING;
+		descriptor.state = descriptor.minecraftOnline
+				? "running"
+				: isMinecraftStarting() ? "starting" : descriptor.mcdrOnline ? "idle" : "stopped";
+		return GlobalSearch.search(serverDirectory, List.of(descriptor), query, scope, limit);
 	}
 
 	Map<String, Object> publishMessage(
@@ -531,6 +610,9 @@ final class ManagerService implements AutoCloseable {
 			String state = payload.has("state") ? payload.get("state").getAsString() : "";
 			boolean attached = !config.usesManagedRuntime();
 			if (state.equals("RUNNING")) {
+				lastStartupError = null;
+				lastStopCode = "";
+				lastStopParams = Map.of();
 				publishMessage(
 						"server",
 						"info",
@@ -543,14 +625,34 @@ final class ManagerService implements AutoCloseable {
 								: "MCDR 进程已由隔离管理服务启动。Minecraft 会按 MCDR 配置中的 start_command 启动，管理后台独立于游戏服务端运行。",
 						List.of(
 								Map.of("label", "运行模式", "value", config.mode().name()),
-								Map.of("label", "MCDR 配置", "value",
-										runtime.mcdrDirectory().resolve("config.yml").toString())
+								Map.of("label", "MCDR 配置", "value", "workspace/mcdr/config.yml")
 						),
 						null
 				);
 				return;
 			}
 			if (!state.equals("STOPPED")) {
+				return;
+			}
+			long startedAt = longValue(process.status().get("startedAt"));
+			if (payload.has("error") && !payload.get("error").isJsonNull()) {
+				ErrorCatalog.Problem problem = problemFromPayload(payload);
+				lastStartupError = problem.display();
+				lastStopCode = problem.code();
+				lastStopParams = problem.params();
+				List<Map<String, String>> details = new java.util.ArrayList<>();
+				addDetail(details, "错误码", problem.code());
+				addDetail(details, "错误详情", problem.message());
+				addDetail(details, "运行模式", config.mode().name());
+				publishMessage(
+						"server",
+						"error",
+						"隔离服务启动失败",
+						problem.display(),
+						"隔离管理服务未能启动 MCDR/桥接服务。管理后台仍在运行，可继续查看日志、修改配置后重试。",
+						details,
+						null
+				);
 				return;
 			}
 			long now = System.currentTimeMillis();
@@ -560,48 +662,138 @@ final class ManagerService implements AutoCloseable {
 				}
 				lastStopMessageAt = now;
 			}
-			if (payload.has("error") && !payload.get("error").isJsonNull()) {
-				String error = payload.get("error").getAsString();
-				publishMessage(
-						"server",
-						"error",
-						"隔离服务启动失败",
-						error,
-						"隔离管理服务未能启动 MCDR/桥接服务。管理后台仍在运行，可继续查看日志、修改配置并重试。",
-						List.of(
-								Map.of("label", "错误详情", "value", error),
-								Map.of("label", "运行模式", "value", config.mode().name())
-						),
-						null
-				);
-				return;
-			}
 			Integer exitCode = payload.has("exitCode") && !payload.get("exitCode").isJsonNull()
 					? payload.get("exitCode").getAsInt()
 					: null;
-			boolean abnormal = exitCode != null && exitCode != 0;
+			boolean expected = payload.has("expected")
+					&& !payload.get("expected").isJsonNull()
+					&& payload.get("expected").getAsBoolean();
+			String stopReason = payload.has("stopReason") && !payload.get("stopReason").isJsonNull()
+					? payload.get("stopReason").getAsString()
+					: "";
+			ServerStopDiagnostics.Diagnosis diagnosis = expected
+					? ServerStopDiagnostics.expectedStop(attached, exitCode, stopReason)
+					: ServerStopDiagnostics.unexpectedProcessStop(
+							attached,
+							config.serverDirectory(),
+							runtime.minecraftServerPort(),
+							process.logs(),
+							exitCode,
+							startedAt
+					);
+			if (expected) {
+				lastStartupError = null;
+				lastStopCode = "";
+				lastStopParams = Map.of();
+			} else {
+				lastStartupError = diagnosis.display();
+				lastStopCode = diagnosis.code();
+				lastStopParams = diagnosis.params();
+			}
+			List<Map<String, String>> details = new java.util.ArrayList<>(diagnosis.details());
+			addDetail(details, "运行模式", config.mode().name());
 			publishMessage(
 					"server",
-					abnormal ? "error" : "info",
-					attached
-							? (abnormal ? "旁挂 Bridge 异常退出" : "旁挂 Bridge 已停止")
-							: (abnormal ? "MCDR 异常退出" : "MCDR 已停止"),
-					abnormal
-							? "进程退出码：" + exitCode
-							: "隔离服务进程已停止，管理后台继续运行",
-					abnormal
-							? "MCDR/桥接进程以非零退出码结束。请检查服务器日志和配置后重新启动。"
-							: "MCDR/桥接进程已正常退出。管理后台保持在线，可继续管理配置、备份与日志。",
-					exitCode == null
-							? List.of(Map.of("label", "运行模式", "value", config.mode().name()))
-							: List.of(
-									Map.of("label", "退出码", "value", Integer.toString(exitCode)),
-									Map.of("label", "运行模式", "value", config.mode().name())
-							),
-					null
+					diagnosis.severity(),
+					diagnosis.title(),
+					expected ? diagnosis.message() : diagnosis.display(),
+					diagnosis.body(),
+					details,
+					expected ? null : "server-stop:" + startedAt + ":" + diagnosis.code()
 			);
 		} catch (RuntimeException ignored) {
 		}
+	}
+
+	private ErrorCatalog.Problem problemFromPayload(com.google.gson.JsonObject payload) {
+		String message = String.valueOf(payload.get("error").getAsString());
+		String code = payload.has("errorCode") && !payload.get("errorCode").isJsonNull()
+				? payload.get("errorCode").getAsString()
+				: "";
+		if (code.isBlank()) {
+			return ErrorCatalog.classify(new IllegalStateException(message));
+		}
+		java.util.LinkedHashMap<String, String> params = new java.util.LinkedHashMap<>();
+		if (payload.has("errorParams")
+				&& payload.get("errorParams").isJsonObject()) {
+			for (Map.Entry<String, com.google.gson.JsonElement> entry
+					: payload.getAsJsonObject("errorParams").entrySet()) {
+				if (entry.getValue() != null && entry.getValue().isJsonPrimitive()) {
+					params.put(entry.getKey(), entry.getValue().getAsString());
+				}
+			}
+		}
+		String localized = message == null || message.isBlank()
+				? ErrorCatalog.message(code, params)
+				: message;
+		return new ErrorCatalog.Problem(code, localized, params, 409);
+	}
+
+	private void observeMinecraftRuntime(
+			boolean mcdrOnline,
+			boolean minecraftActive,
+			boolean minecraftStarting
+	) {
+		long processStartedAt = process.startedAt();
+		boolean diagnose = false;
+		synchronized (minecraftObservationLock) {
+			if (processStartedAt != observedProcessStartedAt) {
+				observedProcessStartedAt = processStartedAt;
+				observedMinecraftActive = false;
+			}
+			if (minecraftActive || minecraftStarting) {
+				observedMinecraftActive = true;
+				return;
+			}
+			if (!mcdrOnline) {
+				observedMinecraftActive = false;
+				return;
+			}
+			if (!observedMinecraftActive) {
+				return;
+			}
+			observedMinecraftActive = false;
+			if (process.consumeExpectedMinecraftStop()) {
+				return;
+			}
+			diagnose = true;
+		}
+		if (!diagnose) {
+			return;
+		}
+		long startedAt = processStartedAt;
+		Thread.ofVirtual().name("primebackup-minecraft-stop-diagnosis").start(() -> {
+			try {
+				Thread.sleep(650L);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				return;
+			}
+			if (process.state() != ProcessSupervisor.State.RUNNING) {
+				return;
+			}
+			ServerStopDiagnostics.Diagnosis diagnosis =
+					ServerStopDiagnostics.unexpectedMinecraftStop(
+							config.serverDirectory(),
+							runtime.minecraftServerPort(),
+							process.logs(),
+							startedAt
+					);
+			lastStartupError = diagnosis.display();
+			lastStopCode = diagnosis.code();
+			lastStopParams = diagnosis.params();
+			List<Map<String, String>> details = new java.util.ArrayList<>(diagnosis.details());
+			addDetail(details, "运行模式", config.mode().name());
+			publishMessage(
+					"server",
+					diagnosis.severity(),
+					diagnosis.title(),
+					diagnosis.display(),
+					diagnosis.body(),
+					details,
+					"server-stop:" + startedAt + ":" + diagnosis.code()
+			);
+		});
 	}
 
 	private static void addDetail(List<Map<String, String>> details, String label, String value) {
@@ -861,6 +1053,17 @@ final class ManagerService implements AutoCloseable {
 			current = current.getCause();
 		}
 		return current.getMessage() == null ? current.getClass().getSimpleName() : current.getMessage();
+	}
+
+	private static long longValue(Object value) {
+		if (value instanceof Number number) {
+			return number.longValue();
+		}
+		try {
+			return Long.parseLong(String.valueOf(value));
+		} catch (NumberFormatException ignored) {
+			return 0L;
+		}
 	}
 
 	@Override

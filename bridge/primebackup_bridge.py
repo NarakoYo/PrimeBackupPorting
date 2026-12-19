@@ -806,6 +806,9 @@ def _players_snapshot():
         online_identities = []
     return {
         "serverOnline": _server_online(),
+        "mcdrOnline": _server is not None,
+        "editable": _server is not None,
+        "readOnly": _server is None,
         "online": sorted(_online_players),
         "onlineIdentities": online_identities,
         "onlineMode": online_mode,
@@ -1015,7 +1018,13 @@ def _toggle_whitelist(enabled):
 
 def _permission_snapshot():
     if _server is None:
-        return {"defaultLevel": "user", "levels": []}
+        return {
+            "defaultLevel": "user",
+            "levels": [],
+            "editable": False,
+            "readOnly": True,
+            "mcdrOnline": False,
+        }
     manager = _server._mcdr_server.permission_manager
     from mcdreforged.permission.permission_level import PermissionLevel
 
@@ -1029,6 +1038,9 @@ def _permission_snapshot():
     return {
         "defaultLevel": manager.get_default_permission_level(),
         "levels": levels,
+        "editable": True,
+        "readOnly": False,
+        "mcdrOnline": True,
     }
 
 
@@ -1052,13 +1064,13 @@ def _permission_action(body):
         return 400, {"error": "invalid_player"}
     if action == "remove":
         _server._mcdr_server.permission_manager.remove_player(player)
-        return 200, {"accepted": True}
+        return 200, {"accepted": True, "player": player}
     if action == "set":
         level = PermissionLevel.get_level(str(body.get("level", "")))
         if level is None:
             return 400, {"error": "invalid_permission_level"}
         _server.set_permission_level(player, level.name)
-        return 200, {"accepted": True, "level": level.name}
+        return 200, {"accepted": True, "level": level.name, "player": player}
     return 400, {"error": "invalid_action"}
 
 

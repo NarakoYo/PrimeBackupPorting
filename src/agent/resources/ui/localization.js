@@ -17,10 +17,27 @@
 		observer: null,
 		applying: false,
 		scheduled: 0,
+		pendingRecords: [],
 	};
 	const textOriginals = new WeakMap();
 	const attributeOriginals = new WeakMap();
 	const translatableAttributes = ["placeholder", "title", "aria-label", "alt"];
+	const idBindingAttributes = [
+		"data-i18n",
+		"data-i18n-placeholder",
+		"data-i18n-title",
+		"data-i18n-aria-label",
+		"data-i18n-alt",
+	];
+	const idAttributeMap = [
+		["data-i18n-placeholder", "placeholder"],
+		["data-i18n-title", "title"],
+		["data-i18n-aria-label", "aria-label"],
+		["data-i18n-alt", "alt"],
+	];
+	const idSelector = idBindingAttributes
+		.map((attribute) => `[${attribute}]`)
+		.join(", ");
 	const skippedSelector = "script, style, code, pre, textarea, [data-no-localize], .notranslate";
 
 	function normalizeBundle(bundle) {
@@ -85,8 +102,53 @@
 		return interpolate(template, variables);
 	}
 
+	function has(key) {
+		return state.messages.has(String(key));
+	}
+
 	function shouldSkip(parent) {
 		return Boolean(parent?.closest?.(skippedSelector));
+	}
+
+	function elementVariables(element) {
+		const raw = element?.dataset?.i18nVars;
+		if (!raw) return null;
+		try {
+			const parsed = JSON.parse(raw);
+			return parsed && typeof parsed === "object" ? parsed : null;
+		} catch {
+			return null;
+		}
+	}
+
+	function applyIdToElement(element) {
+		if (!element?.matches) return;
+		const variables = elementVariables(element);
+		if (element.matches("[data-i18n]")) {
+			const key = element.getAttribute("data-i18n");
+			if (key) {
+				const translated = t(key, variables, element.textContent);
+				if (element.textContent !== translated) element.textContent = translated;
+			}
+		}
+		for (const [selectorAttribute, targetAttribute] of idAttributeMap) {
+			const key = element.getAttribute(selectorAttribute);
+			if (!key) continue;
+			const translated = t(key, variables, element.getAttribute(targetAttribute) || "");
+			if (element.getAttribute(targetAttribute) !== translated) {
+				element.setAttribute(targetAttribute, translated);
+			}
+		}
+	}
+
+	function applyIdTranslations(root) {
+		if (!root) return;
+		if (root.nodeType === Node.ELEMENT_NODE) applyIdToElement(root);
+		root.querySelectorAll?.(idSelector).forEach(applyIdToElement);
+	}
+
+	function legacyEnabled() {
+		return state.text.size > 0 || state.patterns.length > 0;
 	}
 
 	function translateTextNode(node) {
@@ -124,12 +186,52 @@
 		try {
 			document.documentElement.lang = state.bundle?.htmlLang
 				|| String(state.bundle?.locale || "zh_cn").replace(/_/g, "-");
-			translateAttributes(document.body);
-			const elements = document.body.querySelectorAll("*");
-			for (const element of elements) translateAttributes(element);
-			const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-			let node;
-			while ((node = walker.nextNode())) translateTextNode(node);
+			applyIdTranslations(document.body);
+			if (legacyEnabled()) {
+				translateAttributes(document.body);
+				const elements = document.body.querySelectorAll("*");
+				for (const element of elements) translateAttributes(element);
+				const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+				let node;
+				while ((node = walker.nextNode())) translateTextNode(node);
+			}
+			observer?.takeRecords();
+		} finally {
+			state.applying = false;
+		}
+	}
+
+	function processNode(node) {
+		if (!node || !node.isConnected) return;
+		if (node.nodeType === Node.TEXT_NODE) {
+			if (legacyEnabled()) translateTextNode(node);
+			return;
+		}
+		if (node.nodeType !== Node.ELEMENT_NODE) return;
+		applyIdTranslations(node);
+		if (!legacyEnabled() || shouldSkip(node)) return;
+		translateAttributes(node);
+		node.querySelectorAll?.("*").forEach(translateAttributes);
+		const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+		let textNode;
+		while ((textNode = walker.nextNode())) translateTextNode(textNode);
+	}
+
+	function flushMutations() {
+		const records = state.pendingRecords.splice(0);
+		if (!records.length || !document.body) return;
+		const observer = state.observer;
+		state.applying = true;
+		try {
+			for (const record of records) {
+				if (record.type === "childList") {
+					for (const node of record.addedNodes) processNode(node);
+				} else if (record.type === "characterData") {
+					if (legacyEnabled()) translateTextNode(record.target);
+				} else if (record.type === "attributes") {
+					processNode(record.target);
+				}
+			}
 			observer?.takeRecords();
 		} finally {
 			state.applying = false;
@@ -140,21 +242,23 @@
 		if (state.applying || state.scheduled) return;
 		state.scheduled = window.setTimeout(() => {
 			state.scheduled = 0;
-			applyLocalization();
+			flushMutations();
 		}, 20);
 	}
 
 	function observeDom() {
 		if (state.observer || !document.documentElement || !("MutationObserver" in window)) return;
-		state.observer = new MutationObserver(() => {
-			if (!state.applying) scheduleApply();
+		state.observer = new MutationObserver((records) => {
+			if (state.applying) return;
+			state.pendingRecords.push(...records);
+			scheduleApply();
 		});
 		state.observer.observe(document.documentElement, {
 			subtree: true,
 			childList: true,
 			characterData: true,
 			attributes: true,
-			attributeFilter: translatableAttributes,
+			attributeFilter: [...translatableAttributes, ...idBindingAttributes],
 		});
 	}
 
@@ -204,6 +308,7 @@
 		reload,
 		apply: applyLocalization,
 		t,
+		has,
 		translateText,
 		getBundle: () => state.bundle,
 		getLocale: () => state.bundle?.locale || "zh_cn",

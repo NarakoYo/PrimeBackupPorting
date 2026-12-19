@@ -124,9 +124,9 @@ final class ManagerHttpApi implements AutoCloseable {
 				Map<String, Object> health = new LinkedHashMap<>();
 				health.put("ok", true);
 				health.put("version", ManagerMain.VERSION);
-				if (controlCenter != null) {
-					health.put("controlCenter", true);
-				}
+				health.put("controlCenter", controlCenter != null);
+				health.put("instanceId", service.config().instanceId());
+				health.put("instanceName", service.config().instanceName());
 				sendJson(exchange, 200, health);
 				return;
 			}
@@ -229,6 +229,13 @@ final class ManagerHttpApi implements AutoCloseable {
 				sendJson(exchange, 401, Map.of("error", "unauthorized"));
 				return;
 			}
+			if (isPrimeBackupApiPath(path) && !primeBackupAvailable(exchange)) {
+				sendJson(exchange, 409, Map.of(
+						"error", "plugin_unavailable",
+						"message", "当前实例未安装或未启用 PrimeBackup 插件，相关功能已隐藏"
+				));
+				return;
+			}
 			if (controlCenter != null && handleControlRoutes(exchange, path)) {
 				return;
 			}
@@ -242,14 +249,23 @@ final class ManagerHttpApi implements AutoCloseable {
 			}
 			route(exchange, path, query(exchange));
 		} catch (RequestBodyTooLargeException e) {
-			sendJson(exchange, 413, Map.of(
-					"error", "payload_too_large",
-					"message", "request body exceeds 1 MiB"
-			));
+			Map<String, Object> output = new LinkedHashMap<>();
+			output.put("error", "payload_too_large");
+			output.put("code", ErrorCatalog.E_REQUEST_TOO_LARGE);
+			output.put("message", ErrorCatalog.message(ErrorCatalog.E_REQUEST_TOO_LARGE, Map.of()));
+			sendJson(exchange, 413, output);
+		} catch (ErrorCatalog.CodedException e) {
+			ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+			sendJson(exchange, problem.status(), ErrorCatalog.payload(problem, problem.code()));
+		} catch (ErrorCatalog.IoCodedException e) {
+			ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+			sendJson(exchange, problem.status(), ErrorCatalog.payload(problem, problem.code()));
 		} catch (IllegalArgumentException e) {
-			sendJson(exchange, 400, Map.of("error", "bad_request", "message", e.getMessage()));
+			ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+			sendJson(exchange, 400, ErrorCatalog.payload(problem, "bad_request"));
 		} catch (Exception e) {
-			sendJson(exchange, 500, Map.of("error", "internal_error", "message", rootMessage(e)));
+			ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+			sendJson(exchange, 500, ErrorCatalog.payload(problem, "internal_error"));
 		} finally {
 			if (exchange.getResponseCode() != -1) {
 				exchange.close();
@@ -259,6 +275,28 @@ final class ManagerHttpApi implements AutoCloseable {
 
 	private boolean handleControlRoutes(HttpExchange exchange, String path) throws IOException {
 		String method = exchange.getRequestMethod();
+		if (path.equals("/api/v1/plugins/availability")) {
+			if (!requireGet(exchange, method)) return true;
+			try {
+				String instanceId = query(exchange).getOrDefault("instance", "");
+				sendJson(exchange, 200, controlCenter.pluginsAvailability(instanceId));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_instance", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/fs/directories")) {
+			if (!requireGet(exchange, method)) return true;
+			try {
+				String requested = query(exchange).getOrDefault("path", "");
+				sendHostPathJson(exchange, 200, controlCenter.browseDirectories(requested));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_directory", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "directory_browse_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
 		if (path.equals("/api/v1/instances")) {
 			if (method.equals("GET")) {
 				sendJson(exchange, 200, controlCenter.listInstances());
@@ -273,17 +311,61 @@ final class ManagerHttpApi implements AutoCloseable {
 			}
 			return true;
 		}
+		if (path.equals("/api/v1/instances/update")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				sendJson(exchange, 200, controlCenter.updateInstance(readBody(exchange)));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_instance", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "instance_update_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
 		if (path.equals("/api/v1/instances/action")) {
 			if (!requirePost(exchange, method)) return true;
 			try {
 				sendJson(exchange, 202, controlCenter.action(readBody(exchange)));
 			} catch (IllegalArgumentException e) {
-				sendJson(exchange, 400, Map.of("error", "invalid_instance_action", "message", e.getMessage()));
+				ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+				sendJson(exchange, 400, ErrorCatalog.payload(problem, "invalid_instance_action"));
 			} catch (InterruptedException e) {
 				Thread.currentThread().interrupt();
 				sendJson(exchange, 503, Map.of("error", "interrupted", "message", "实例操作被中断"));
 			} catch (IllegalStateException e) {
-				sendJson(exchange, 409, Map.of("error", "instance_action_failed", "message", e.getMessage()));
+				ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+				sendJson(
+						exchange,
+						problem.status() == 500 ? 409 : problem.status(),
+						ErrorCatalog.payload(problem, "instance_action_failed")
+				);
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/instances/delete")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				sendJson(exchange, 200, controlCenter.deleteInstance(readBody(exchange)));
+			} catch (ErrorCatalog.CodedException e) {
+				ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+				sendJson(
+						exchange,
+						problem.status(),
+						ErrorCatalog.payload(problem, problem.code())
+				);
+			} catch (IllegalArgumentException e) {
+				ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+				sendJson(exchange, 400, ErrorCatalog.payload(problem, "invalid_instance_delete"));
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+				sendJson(exchange, 503, Map.of("error", "interrupted", "message", "实例删除被中断"));
+			} catch (Exception e) {
+				ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+				sendJson(
+						exchange,
+						problem.status() >= 400 && problem.status() < 500 ? problem.status() : 500,
+						ErrorCatalog.payload(problem, "instance_delete_failed")
+				);
 			}
 			return true;
 		}
@@ -409,12 +491,218 @@ final class ManagerHttpApi implements AutoCloseable {
 			}
 			return true;
 		}
+		if (path.equals("/api/v1/control/sync/source")) {
+			if (!requireGet(exchange, method)) return true;
+			try {
+				String instanceId = query(exchange).getOrDefault("instance", "");
+				sendJson(exchange, 200, controlCenter.syncSource(instanceId));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_instance", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "sync_source_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/instances/storage")) {
+			if (!requireGet(exchange, method)) return true;
+			try {
+				String instanceId = query(exchange).getOrDefault("instance", "");
+				sendJson(exchange, 200, controlCenter.instanceStorage(instanceId));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_instance", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "instance_storage_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/world/sync/preview")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				sendJson(exchange, 200, controlCenter.previewWorldSync(readBody(exchange)));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_world_sync", "message", e.getMessage()));
+			} catch (IllegalStateException e) {
+				sendJson(exchange, 409, Map.of("error", "world_sync_blocked", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "world_sync_preview_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/world/sync/apply")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				sendJson(exchange, 200, controlCenter.applyWorldSync(readBody(exchange)));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_world_sync", "message", e.getMessage()));
+			} catch (IllegalStateException e) {
+				sendJson(exchange, 409, Map.of("error", "world_sync_blocked", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "world_sync_apply_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/backup/sync/preview")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				sendJson(exchange, 200, controlCenter.previewBackupSync(readBody(exchange)));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_backup_sync", "message", e.getMessage()));
+			} catch (IllegalStateException e) {
+				sendJson(exchange, 409, Map.of("error", "backup_sync_blocked", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "backup_sync_preview_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/backup/sync/apply")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				sendJson(exchange, 200, controlCenter.applyBackupSync(readBody(exchange)));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_backup_sync", "message", e.getMessage()));
+			} catch (IllegalStateException e) {
+				sendJson(exchange, 409, Map.of("error", "backup_sync_blocked", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "backup_sync_apply_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/backup/schedule")) {
+			if (method.equals("GET")) {
+				try {
+					String instanceId = query(exchange).getOrDefault("instance", "");
+					sendJson(exchange, 200, controlCenter.backupSchedule(instanceId));
+				} catch (IllegalArgumentException e) {
+					sendJson(exchange, 400, Map.of("error", "invalid_instance", "message", e.getMessage()));
+				} catch (IllegalStateException e) {
+					sendJson(exchange, 409, Map.of("error", "plugin_unavailable", "message", e.getMessage()));
+				} catch (IOException e) {
+					sendJson(exchange, 500, Map.of("error", "backup_schedule_read_failed", "message", e.getMessage()));
+				}
+			} else if (method.equals("POST")) {
+				try {
+					sendJson(exchange, 200, controlCenter.updateBackupSchedule(readBody(exchange)));
+				} catch (IllegalArgumentException e) {
+					sendJson(exchange, 400, Map.of("error", "invalid_backup_schedule", "message", e.getMessage()));
+				} catch (IllegalStateException e) {
+					sendJson(exchange, 409, Map.of("error", "plugin_unavailable", "message", e.getMessage()));
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					sendJson(exchange, 503, Map.of("error", "interrupted", "message", "保存定时备份配置被中断"));
+				} catch (IOException e) {
+					sendJson(exchange, 500, Map.of("error", "backup_schedule_save_failed", "message", e.getMessage()));
+				}
+			} else {
+				methodNotAllowed(exchange);
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/sync/schedule")) {
+			if (method.equals("GET")) {
+				sendJson(exchange, 200, controlCenter.syncScheduleStatus());
+			} else if (method.equals("POST")) {
+				try {
+					sendJson(exchange, 200, controlCenter.updateSyncSchedule(readBody(exchange)));
+				} catch (IllegalArgumentException e) {
+					sendJson(exchange, 400, Map.of("error", "invalid_sync_schedule", "message", e.getMessage()));
+				} catch (IllegalStateException e) {
+					sendJson(exchange, 409, Map.of("error", "sync_schedule_busy", "message", e.getMessage()));
+				} catch (IOException e) {
+					sendJson(exchange, 500, Map.of("error", "sync_schedule_save_failed", "message", e.getMessage()));
+				}
+			} else {
+				methodNotAllowed(exchange);
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/control/sync/schedule/run")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				sendJson(exchange, 202, controlCenter.runSyncScheduleNow());
+			} catch (IllegalStateException e) {
+				sendJson(exchange, 409, Map.of("error", "sync_schedule_busy", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/search")) {
+			if (!requireGet(exchange, method)) return true;
+			try {
+				Map<String, String> params = query(exchange);
+				String q = params.getOrDefault("q", "");
+				String scope = params.getOrDefault("scope", "");
+				int limit = Math.max(1, Math.min(200, parseInt(params.getOrDefault("limit", "80"), 80)));
+				sendJson(exchange, 200, controlCenter.globalSearch(q, scope, limit));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_search", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/messages")) {
+			if (!requireGet(exchange, method)) return true;
+			try {
+				sendJson(exchange, 200, controlCenter.listMessages(messageLimit(query(exchange))));
+			} catch (IllegalStateException e) {
+				sendJson(exchange, 500, Map.of("error", "messages_read_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/messages/detail")) {
+			if (!requireGet(exchange, method)) return true;
+			Map<String, Object> detail = controlCenter.messageDetail(query(exchange).get("id"));
+			if (detail == null) {
+				sendJson(exchange, 404, Map.of("error", "message_not_found"));
+			} else {
+				sendJson(exchange, 200, detail);
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/messages/read")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				String id = stringValue(readBody(exchange).get("id"));
+				Map<String, Object> result = controlCenter.markMessageRead(id);
+				if (result == null) {
+					sendJson(exchange, 404, Map.of("error", "message_not_found"));
+				} else {
+					sendJson(exchange, 200, result);
+				}
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "message_update_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/messages/read-all")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				sendJson(exchange, 200, controlCenter.markAllMessagesRead());
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "message_update_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
+		if (path.equals("/api/v1/messages/delete")) {
+			if (!requirePost(exchange, method)) return true;
+			try {
+				String id = stringValue(readBody(exchange).get("id"));
+				Map<String, Object> result = controlCenter.deleteMessage(id);
+				if (result == null) {
+					sendJson(exchange, 404, Map.of("error", "message_not_found"));
+				} else {
+					sendJson(exchange, 200, result);
+				}
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "message_delete_failed", "message", e.getMessage()));
+			}
+			return true;
+		}
 		if (path.equals("/api/v1/manager/info")) {
 			if (!requireGet(exchange, method)) return true;
 			Map<String, Object> info = new LinkedHashMap<>();
 			info.put("ok", true);
 			info.put("version", ManagerMain.VERSION);
 			info.put("controlCenter", true);
+			info.put("instanceId", service.config().instanceId());
+			info.put("instanceName", service.config().instanceName());
 			info.put("managerInstanceId", ManagerMain.PROCESS_INSTANCE_ID);
 			info.put("pid", ProcessHandle.current().pid());
 			sendJson(exchange, 200, info);
@@ -432,6 +720,11 @@ final class ManagerHttpApi implements AutoCloseable {
 			}
 			try {
 				sendJson(exchange, 202, controlCenter.restartControlCenterAsync());
+			} catch (IllegalStateException e) {
+				sendJson(exchange, 409, Map.of(
+						"error", "operation_busy",
+						"message", e.getMessage() == null ? "控制中心正在执行其他操作" : e.getMessage()
+				));
 			} catch (IOException e) {
 				sendJson(exchange, 500, Map.of(
 						"error", "restart_failed",
@@ -450,16 +743,50 @@ final class ManagerHttpApi implements AutoCloseable {
 				));
 				return true;
 			}
-			sendJson(exchange, 202, controlCenter.shutdownAllAsync());
+			try {
+				sendJson(exchange, 202, controlCenter.shutdownAllAsync());
+			} catch (IllegalStateException e) {
+				sendJson(exchange, 409, Map.of(
+						"error", "operation_busy",
+						"message", e.getMessage() == null ? "控制中心正在执行其他操作" : e.getMessage()
+				));
+			}
 			return true;
 		}
 		return false;
+	}
+
+	private boolean isPrimeBackupApiPath(String path) {
+		return path.equals("/api/v1/backups")
+				|| path.startsWith("/api/v1/backups/")
+				|| path.startsWith("/api/v1/pb/")
+				|| path.startsWith("/api/v1/database/");
+	}
+
+	private boolean primeBackupAvailable(HttpExchange exchange) {
+		if (controlCenter == null) {
+			return PluginAvailability.primeBackupEnabled(service.config().workspaceDirectory());
+		}
+		String requestedInstance = exchange.getRequestHeaders().getFirst("X-PrimeBackup-Instance");
+		if (requestedInstance == null || requestedInstance.isBlank()) {
+			requestedInstance = query(exchange).get("instance");
+		}
+		return controlCenter.primeBackupEnabled(controlCenter.resolveInstanceId(requestedInstance));
 	}
 
 	private void route(HttpExchange exchange, String path, Map<String, String> query) throws Exception {
 		String method = exchange.getRequestMethod();
 		switch (path) {
 			case "/api/v1/status" -> get(exchange, method, () -> service.status());
+			case "/api/v1/search" -> {
+				if (!requireGet(exchange, method)) {
+					return;
+				}
+				String q = query.getOrDefault("q", "");
+				String scope = query.getOrDefault("scope", "");
+				int limit = Math.max(1, Math.min(200, parseInt(query.getOrDefault("limit", "80"), 80)));
+				sendJson(exchange, 200, service.globalSearch(q, scope, limit));
+			}
 			case "/api/v1/localization" -> {
 				if (!requirePost(exchange, method)) {
 					return;
@@ -534,6 +861,8 @@ final class ManagerHttpApi implements AutoCloseable {
 				info.put("ok", true);
 				info.put("version", ManagerMain.VERSION);
 				info.put("controlCenter", false);
+				info.put("instanceId", service.config().instanceId());
+				info.put("instanceName", service.config().instanceName());
 				info.put("managerInstanceId", ManagerMain.PROCESS_INSTANCE_ID);
 				info.put("pid", ProcessHandle.current().pid());
 				sendJson(exchange, 200, info);
@@ -861,24 +1190,26 @@ final class ManagerHttpApi implements AutoCloseable {
 						} else if (mcdrOnline) {
 							service.process().start();
 						} else {
-							sendJson(exchange, 409, Map.of(
-									"error", "mcdr_offline",
-									"message", "请先启动 MCDR"
-							));
+							ErrorCatalog.Problem problem = ErrorCatalog.problem(
+									ErrorCatalog.E_MCDR_OFFLINE,
+									Map.of()
+							);
+							sendJson(exchange, 409, ErrorCatalog.payload(problem, "mcdr_offline"));
 							return;
 						}
 					}
 					case "restart_minecraft" -> {
 						if (!mcdrOnline) {
-							sendJson(exchange, 409, Map.of(
-									"error", "mcdr_offline",
-									"message", "MCDR 未运行，无法单独重启 Minecraft"
-							));
+							ErrorCatalog.Problem problem = ErrorCatalog.problem(
+									ErrorCatalog.E_MCDR_OFFLINE,
+									Map.of()
+							);
+							sendJson(exchange, 409, ErrorCatalog.payload(problem, "mcdr_offline"));
 							return;
 						}
 						service.process().restart();
 					}
-					default -> throw new IllegalArgumentException("invalid service action");
+					default -> throw ErrorCatalog.serviceActionInvalid(action);
 				}
 				String actionLabel = switch (action) {
 					case "start_all" -> "启动全部服务";
@@ -1066,10 +1397,17 @@ final class ManagerHttpApi implements AutoCloseable {
 			case "/api/v1/backups/restore" -> proxyPost(exchange, method, "/api/v1/backups/restore");
 			case "/api/v1/backups/delete" -> proxyPost(exchange, method, "/api/v1/backups/delete");
 			case "/api/v1/pb/command" -> proxyPost(exchange, method, "/api/v1/pb/command");
+			case "/api/v1/pb/scheduled" -> backupScheduleRoute(exchange, method);
 			case "/api/v1/database/overview" -> proxyGet(exchange, method, "/api/v1/database/overview");
 			case "/api/v1/database/validate/status" -> proxyGet(exchange, method, "/api/v1/database/validate/status");
 			case "/api/v1/database/validate" -> proxyPostDirect(exchange, method, "/api/v1/database/validate");
 			case "/api/v1/plugins" -> proxyGet(exchange, method, "/api/v1/plugins");
+			case "/api/v1/plugins/availability" -> {
+				if (!requireGet(exchange, method)) {
+					return;
+				}
+				sendJson(exchange, 200, PluginAvailability.scan(service.config().workspaceDirectory()));
+			}
 			case "/api/v1/plugins/reload" -> proxyPostDirect(exchange, method, "/api/v1/plugins/reload");
 			case "/api/v1/players" -> playersSnapshotWithFallback(exchange, method);
 			case "/api/v1/players/client-metadata" ->
@@ -1077,11 +1415,13 @@ final class ManagerHttpApi implements AutoCloseable {
 			case "/api/v1/players/verify" ->
 					proxyPostDirect(exchange, method, "/api/v1/players/verify");
 			case "/api/v1/players/online-mode" ->
-					proxyPostDirect(exchange, method, "/api/v1/players/online-mode");
-			case "/api/v1/players/action" -> proxyPostDirect(exchange, method, "/api/v1/players/action");
+					playerWriteWithReadOnlyGuard(exchange, method, "/api/v1/players/online-mode");
+			case "/api/v1/players/action" ->
+					playerWriteWithReadOnlyGuard(exchange, method, "/api/v1/players/action");
 			case "/api/v1/players/local-admin" ->
-					proxyPostDirect(exchange, method, "/api/v1/players/local-admin");
-			case "/api/v1/whitelist/toggle" -> proxyPostDirect(exchange, method, "/api/v1/whitelist/toggle");
+					playerWriteWithReadOnlyGuard(exchange, method, "/api/v1/players/local-admin");
+			case "/api/v1/whitelist/toggle" ->
+					playerWriteWithReadOnlyGuard(exchange, method, "/api/v1/whitelist/toggle");
 			case "/api/v1/mcdr/permissions" -> permissionsSnapshotWithFallback(exchange, method);
 			case "/api/v1/mcdr/permissions/action" -> permissionActionWithFallback(exchange, method);
 			case "/api/v1/mcdr/config" -> {
@@ -1644,6 +1984,14 @@ final class ManagerHttpApi implements AutoCloseable {
 		}
 	}
 
+	private static int parseInt(String value, int fallback) {
+		try {
+			return Integer.parseInt(String.valueOf(value).trim());
+		} catch (Exception ignored) {
+			return fallback;
+		}
+	}
+
 	@SuppressWarnings("unchecked")
 	private Map<String, Object> validateConfigChanges(Map<String, String> changes) {
 		Map<String, Object> validation = service.config().validateChanges(changes);
@@ -1737,12 +2085,28 @@ final class ManagerHttpApi implements AutoCloseable {
 	private void permissionActionWithFallback(HttpExchange exchange, String method) throws IOException {
 		if (!requirePost(exchange, method)) return;
 		Map<String, Object> body = readBody(exchange);
+		String action = String.valueOf(body.getOrDefault("action", "")).trim().toLowerCase(java.util.Locale.ROOT);
+		if (action.equals("set") || action.equals("remove")) {
+			try {
+				body.put("player", OfflineAccessStore.resolvePermissionPlayer(service.config(), body.get("player")));
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of(
+						"error", "invalid_player",
+						"message", e.getMessage()
+				));
+				return;
+			}
+		}
 		try {
 			PythonBridgeClient.Response response = service.bridge().post(
 					"/api/v1/mcdr/permissions/action",
 					body
 			);
-			if (response.status() < 500) {
+			if (response.status() < 400) {
+				sendRawJson(exchange, response.status(), response.body());
+				return;
+			}
+			if (response.status() < 500 && response.status() != 409) {
 				sendRawJson(exchange, response.status(), response.body());
 				return;
 			}
@@ -1750,13 +2114,10 @@ final class ManagerHttpApi implements AutoCloseable {
 			Thread.currentThread().interrupt();
 		} catch (Exception ignored) {
 		}
-		try {
-			sendJson(exchange, 200, OfflineAccessStore.permissionAction(service.config(), body));
-		} catch (IllegalArgumentException e) {
-			sendJson(exchange, 400, Map.of("error", "invalid_permission_action", "message", e.getMessage()));
-		} catch (IOException e) {
-			sendJson(exchange, 500, Map.of("error", "offline_permission_write_failed", "message", e.getMessage()));
-		}
+		sendJson(exchange, 409, Map.of(
+				"error", "instance_offline",
+				"message", "实例未运行，玩家与权限配置当前为只读模式；启动实例后才能修改"
+		));
 	}
 
 	private void proxyGet(HttpExchange exchange, String method, String bridgePath) throws Exception {
@@ -1795,6 +2156,22 @@ final class ManagerHttpApi implements AutoCloseable {
 		sendJson(exchange, status, response);
 	}
 
+	private void playerWriteWithReadOnlyGuard(
+			HttpExchange exchange,
+			String method,
+			String bridgePath
+	) throws Exception {
+		if (!requirePost(exchange, method)) return;
+		if (!service.bridge().healthy()) {
+			sendJson(exchange, 409, Map.of(
+					"error", "instance_offline",
+					"message", "实例未运行，玩家配置当前为只读模式；启动实例后才能修改"
+			));
+			return;
+		}
+		proxyPostDirect(exchange, method, bridgePath);
+	}
+
 	private void proxyPostDirect(HttpExchange exchange, String method, String bridgePath) throws Exception {
 		if (!requirePost(exchange, method)) {
 			return;
@@ -1811,6 +2188,76 @@ final class ManagerHttpApi implements AutoCloseable {
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 			sendJson(exchange, 503, Map.of("error", "interrupted", "message", "MCDR Bridge 请求被中断"));
+		}
+	}
+
+	private void backupScheduleRoute(HttpExchange exchange, String method) throws IOException {
+		Path configFile = service.runtime().bridgeConfigPath();
+		Path pbFiles = service.config().serverDirectory().resolve("pb_files");
+		if (!PluginAvailability.primeBackupEnabled(service.config().workspaceDirectory())) {
+			sendJson(exchange, 409, Map.of(
+					"error", "plugin_unavailable",
+					"message", "PrimeBackup 插件未安装或已禁用，无法配置定时备份"
+			));
+			return;
+		}
+		if (method.equals("GET")) {
+			try {
+				Map<String, Object> output = new LinkedHashMap<>(BackupScheduleStore.read(configFile));
+				output.put("mcdrOnline", Boolean.TRUE.equals(service.status().get("mcdrOnline")));
+				output.put("runtimeAvailable", service.bridge().healthy());
+				output.put("reloadRequired", false);
+				sendJson(exchange, 200, output);
+			} catch (IllegalArgumentException e) {
+				sendJson(exchange, 400, Map.of("error", "invalid_backup_schedule", "message", e.getMessage()));
+			} catch (IOException e) {
+				sendJson(exchange, 500, Map.of("error", "backup_schedule_read_failed", "message", e.getMessage()));
+			}
+			return;
+		}
+		if (!method.equals("POST")) {
+			methodNotAllowed(exchange);
+			return;
+		}
+		try {
+			Map<String, Object> body = readBody(exchange);
+			Map<String, Object> output = new LinkedHashMap<>(
+					BackupScheduleStore.write(configFile, body, pbFiles)
+			);
+			boolean bridgeOnline = service.bridge().healthy();
+			boolean reloadRequested = false;
+			String reloadMessage = "";
+			if (bridgeOnline) {
+				try {
+					PythonBridgeClient.Response response = service.bridge().post(
+							"/api/v1/plugins/reload",
+							Map.of("id", "prime_backup")
+					);
+					reloadRequested = response.status() >= 200 && response.status() < 300;
+					if (!reloadRequested) {
+						reloadMessage = "定时备份配置已保存，但请求重载 PrimeBackup 插件失败";
+					}
+				} catch (IOException e) {
+					reloadMessage = "定时备份配置已保存，但请求重载 PrimeBackup 插件失败";
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+				}
+			} else {
+				reloadMessage = "定时备份配置已保存；MCDR 当前未运行，下次启动时自动生效";
+			}
+			output.put("saved", true);
+			output.put("mcdrOnline", bridgeOnline);
+			output.put("runtimeAvailable", bridgeOnline);
+			output.put("reloadRequested", reloadRequested);
+			output.put("reloadRequired", !reloadRequested);
+			output.put("message", reloadRequested
+					? "定时备份配置已保存，已请求重载 PrimeBackup 插件"
+					: reloadMessage);
+			sendJson(exchange, 200, output);
+		} catch (IllegalArgumentException e) {
+			sendJson(exchange, 400, Map.of("error", "invalid_backup_schedule", "message", e.getMessage()));
+		} catch (IOException e) {
+			sendJson(exchange, 500, Map.of("error", "backup_schedule_save_failed", "message", e.getMessage()));
 		}
 	}
 
@@ -1962,6 +2409,21 @@ final class ManagerHttpApi implements AutoCloseable {
 	private void sendRawJson(HttpExchange exchange, int status, String json) throws IOException {
 		String sanitized = PathPrivacy.sanitizeJson(json, service.config());
 		byte[] bytes = sanitized.getBytes(StandardCharsets.UTF_8);
+		exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+		exchange.getResponseHeaders().set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
+		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+		exchange.getResponseHeaders().set("X-Frame-Options", "DENY");
+		exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+		exchange.getResponseHeaders().set("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+		exchange.getResponseHeaders().set("X-Permitted-Cross-Domain-Policies", "none");
+		exchange.sendResponseHeaders(status, bytes.length);
+		try (OutputStream output = exchange.getResponseBody()) {
+			output.write(bytes);
+		}
+	}
+
+	private void sendHostPathJson(HttpExchange exchange, int status, Object payload) throws IOException {
+		byte[] bytes = GSON.toJson(payload).getBytes(StandardCharsets.UTF_8);
 		exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
 		exchange.getResponseHeaders().set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0");
 		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");

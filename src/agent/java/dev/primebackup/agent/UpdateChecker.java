@@ -10,9 +10,16 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NodeList;
 
+import javax.xml.parsers.DocumentBuilderFactory;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -68,30 +75,83 @@ final class UpdateChecker {
 		output.put("checked", true);
 		output.put("authenticated", !token.isBlank());
 		output.put("checkedAt", Instant.now().toString());
+		int apiStatus = -1;
+		String apiError = "";
 		try {
-			HttpRequest.Builder request = HttpRequest.newBuilder()
-					.uri(URI.create(
-							"https://api.github.com/repos/" + repository + "/releases?per_page=30"
-					))
-					.timeout(Duration.ofSeconds(15))
-					.header("Accept", "application/vnd.github+json")
-					.header("User-Agent", "PrimeBackupPorting/" + ManagerMain.VERSION)
-					.GET();
-			if (!token.isBlank()) {
-				request.header("Authorization", "Bearer " + token);
+			HttpResponse<String> response = fetchReleasesApi(token);
+			apiStatus = response.statusCode();
+			if (apiStatus == 200) {
+				return applyApiSuccess(output, response.body(), !token.isBlank());
 			}
-			HttpResponse<String> response = HTTP.send(
-					request.build(),
-					HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
-			);
-			if (response.statusCode() != 200) {
-				output.put("updateAvailable", false);
-				output.put("error", "http_" + response.statusCode());
-				output.put("message", errorMessage(response.statusCode(), !token.isBlank()));
-				cached = output;
-				return output;
+			// A stale/ambient token must never break public repository checks.
+			if (!token.isBlank() && isCredentialFailure(apiStatus)) {
+				output.put("tokenRejected", true);
+				output.put("authenticated", false);
+				response = fetchReleasesApi("");
+				apiStatus = response.statusCode();
+				if (apiStatus == 200) {
+					return applyApiSuccess(output, response.body(), false);
+				}
 			}
-			JsonElement parsed = JsonParser.parseString(response.body());
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			output.put("updateAvailable", false);
+			output.put("message", "更新检查被中断");
+			return output;
+		} catch (IOException | RuntimeException e) {
+			apiError = rootMessage(e);
+		}
+		try {
+			AtomRelease atom = fetchAtomRelease();
+			if (atom != null) {
+				return applyAtomSuccess(output, atom);
+			}
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+			output.put("updateAvailable", false);
+			output.put("message", "更新检查被中断");
+			return output;
+		} catch (Exception ignored) {
+		}
+		output.put("updateAvailable", false);
+		if (apiStatus > 0) {
+			output.put("error", "http_" + apiStatus);
+			boolean tokenMayApply = !token.isBlank() && !Boolean.TRUE.equals(output.get("tokenRejected"));
+			output.put("message", errorMessage(apiStatus, tokenMayApply)
+					+ "；公开 Release 订阅源也不可用，请检查网络或稍后重试");
+		} else {
+			output.put("error", "network_error");
+			output.put("message", "无法连接 GitHub 检查更新：" + apiError);
+		}
+		cached = output;
+		return output;
+	}
+
+	private HttpResponse<String> fetchReleasesApi(String token)
+			throws IOException, InterruptedException {
+		HttpRequest.Builder request = HttpRequest.newBuilder()
+				.uri(URI.create(
+						"https://api.github.com/repos/" + repository + "/releases?per_page=30"
+				))
+				.timeout(Duration.ofSeconds(15))
+				.header("Accept", "application/vnd.github+json")
+				.header("User-Agent", "PrimeBackupPorting/" + ManagerMain.VERSION)
+				.GET();
+		if (token != null && !token.isBlank()) {
+			request.header("Authorization", "Bearer " + token);
+		}
+		return HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+	}
+
+	private Map<String, Object> applyApiSuccess(
+			Map<String, Object> output,
+			String body,
+			boolean authenticated
+	) {
+		output.put("authenticated", authenticated);
+		output.put("source", "github-api");
+		try {
+			JsonElement parsed = JsonParser.parseString(body);
 			if (!parsed.isJsonArray()) {
 				output.put("updateAvailable", false);
 				output.put("message", "GitHub 返回了无法识别的发布信息");
@@ -134,18 +194,197 @@ final class UpdateChecker {
 			output.put("message", updateAvailable
 					? "发现新版本 " + latestVersion + "，下载后请重启更新"
 					: "当前已是最新版本");
-			cached = output;
-			return output;
-		} catch (InterruptedException e) {
-			Thread.currentThread().interrupt();
+		} catch (RuntimeException e) {
 			output.put("updateAvailable", false);
-			output.put("message", "更新检查被中断");
-			return output;
-		} catch (IOException | RuntimeException e) {
-			output.put("updateAvailable", false);
-			output.put("message", "无法连接 GitHub 检查更新：" + rootMessage(e));
-			return output;
+			output.put("message", "无法解析 GitHub Release 响应：" + rootMessage(e));
 		}
+		cached = output;
+		return output;
+	}
+
+	private static boolean isCredentialFailure(int status) {
+		return status == 401 || status == 403 || status == 404;
+	}
+
+	private AtomRelease fetchAtomRelease() throws IOException, InterruptedException {
+		HttpRequest request = HttpRequest.newBuilder()
+				.uri(URI.create("https://github.com/" + repository + "/releases.atom"))
+				.timeout(Duration.ofSeconds(15))
+				.header("Accept", "application/atom+xml")
+				.header("User-Agent", "PrimeBackupPorting/" + ManagerMain.VERSION)
+				.GET()
+				.build();
+		HttpResponse<String> response = HTTP.send(
+				request,
+				HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+		);
+		if (response.statusCode() != 200) {
+			return null;
+		}
+		return parseAtomRelease(response.body());
+	}
+
+	static AtomRelease parseAtomRelease(String xml) {
+		try {
+			DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+			factory.setNamespaceAware(false);
+			factory.setXIncludeAware(false);
+			factory.setExpandEntityReferences(false);
+			try {
+				factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+			} catch (Exception ignored) {
+			}
+			Document document = factory.newDocumentBuilder().parse(
+					new ByteArrayInputStream(xml.getBytes(StandardCharsets.UTF_8))
+			);
+			NodeList entries = document.getElementsByTagName("entry");
+			AtomRelease best = null;
+			for (int i = 0; i < entries.getLength(); i++) {
+				if (!(entries.item(i) instanceof Element entry)) continue;
+				String htmlUrl = "";
+				NodeList links = entry.getElementsByTagName("link");
+				for (int linkIndex = 0; linkIndex < links.getLength(); linkIndex++) {
+					if (!(links.item(linkIndex) instanceof Element link)) continue;
+					String href = link.getAttribute("href").trim();
+					if (href.isBlank()) continue;
+					if (htmlUrl.isBlank() || href.contains("/releases/tag/")) {
+						htmlUrl = href;
+					}
+					if (href.contains("/releases/tag/")) break;
+				}
+				String tag = tagFromReleaseLink(htmlUrl);
+				String version = normalizeVersion(tag);
+				if (version.isBlank()) continue;
+				String title = firstText(entry, "title");
+				String updated = firstText(entry, "updated");
+				if (updated.isBlank()) updated = firstText(entry, "published");
+				String content = firstText(entry, "content");
+				if (content.isBlank()) content = firstText(entry, "summary");
+				AtomRelease candidate = new AtomRelease(
+						tag,
+						version,
+						title,
+						htmlUrl,
+						updated,
+						content,
+						looksLikePrerelease(version, title, content)
+				);
+				if (best == null || compareVersions(candidate.version(), best.version()) > 0) {
+					best = candidate;
+				}
+			}
+			return best;
+		} catch (Exception ignored) {
+			return null;
+		}
+	}
+
+	private Map<String, Object> applyAtomSuccess(Map<String, Object> output, AtomRelease atom) {
+		String version = atom.version();
+		boolean updateAvailable = compareVersions(version, ManagerMain.VERSION) > 0;
+		String assetName = "primebackup-server-porting-" + version + ".jar";
+		String base = "https://github.com/" + repository + "/releases/download/"
+				+ encodePathSegment(atom.tag()) + "/";
+		output.put("authenticated", false);
+		output.put("source", "github-release-feed");
+		output.put("latestVersion", version);
+		output.put("tagName", atom.tag());
+		output.put("releaseName", atom.title());
+		output.put("prerelease", atom.prerelease());
+		output.put("htmlUrl", atom.htmlUrl());
+		output.put("publishedAt", atom.publishedAt());
+		output.put("notes", abbreviate(htmlToText(atom.content()), 4000));
+		output.put("assetName", assetName);
+		output.put("assetUrl", base + assetName);
+		output.put("assetSize", 0L);
+		output.put("assetDigest", "");
+		output.put("checksumName", assetName + ".sha256");
+		output.put("checksumUrl", base + assetName + ".sha256");
+		output.put("updateAvailable", updateAvailable);
+		output.put("message", updateAvailable
+				? "发现新版本 " + version + "，下载后请重启更新"
+				: "当前已是最新版本");
+		cached = output;
+		return output;
+	}
+
+	private static String tagFromReleaseLink(String link) {
+		if (link == null) return "";
+		String marker = "/releases/tag/";
+		int index = link.indexOf(marker);
+		if (index < 0) return "";
+		String tag = link.substring(index + marker.length());
+		int query = tag.indexOf('?');
+		if (query >= 0) tag = tag.substring(0, query);
+		int hash = tag.indexOf('#');
+		if (hash >= 0) tag = tag.substring(0, hash);
+		try {
+			return URLDecoder.decode(tag.replace("+", "%2B"), StandardCharsets.UTF_8);
+		} catch (Exception ignored) {
+			return tag;
+		}
+	}
+
+	private static String encodePathSegment(String value) {
+		return URLEncoder.encode(value == null ? "" : value, StandardCharsets.UTF_8)
+				.replace("+", "%20");
+	}
+
+	private static String firstText(Element parent, String tagName) {
+		NodeList nodes = parent.getElementsByTagName(tagName);
+		if (nodes.getLength() == 0) return "";
+		String text = nodes.item(0).getTextContent();
+		return text == null ? "" : text.trim();
+	}
+
+	private static boolean looksLikePrerelease(String version, String title, String content) {
+		String lower = (version + " " + title).toLowerCase(Locale.ROOT);
+		return lower.contains("-alpha")
+				|| lower.contains("-beta")
+				|| lower.contains("-rc")
+				|| lower.contains("-pre")
+				|| lower.contains("prerelease")
+				|| (content != null && content.toLowerCase(Locale.ROOT).contains("prerelease"));
+	}
+
+	static String htmlToText(String html) {
+		if (html == null || html.isBlank()) return "";
+		String text = html.replaceAll("(?is)<(script|style)[^>]*>.*?</\\1>", "");
+		text = text.replaceAll("(?i)<br\\s*/?>", "\n");
+		text = text.replaceAll("(?i)</(p|div|li|tr|h[1-6])>", "\n");
+		text = text.replaceAll("(?s)<[^>]+>", "");
+		text = decodeHtmlEntities(text);
+		return text
+				.replace('\u00a0', ' ')
+				.replaceAll("[ \\t]+", " ")
+				.replaceAll(" *\\n *", "\n")
+				.replaceAll("\\n{3,}", "\n\n")
+				.trim();
+	}
+
+	private static String decodeHtmlEntities(String input) {
+		String value = input
+				.replace("&nbsp;", " ")
+				.replace("&lt;", "<")
+				.replace("&gt;", ">")
+				.replace("&quot;", "\"")
+				.replace("&#39;", "'")
+				.replace("&#x27;", "'")
+				.replace("&amp;", "&");
+		Matcher matcher = Pattern.compile("&#(x?)([0-9A-Fa-f]+);").matcher(value);
+		StringBuilder output = new StringBuilder();
+		while (matcher.find()) {
+			try {
+				int code = Integer.parseInt(matcher.group(2), matcher.group(1).isEmpty() ? 10 : 16);
+				matcher.appendReplacement(output, Matcher.quoteReplacement(
+						new String(Character.toChars(code))
+				));
+			} catch (Exception ignored) {
+				matcher.appendReplacement(output, Matcher.quoteReplacement(matcher.group()));
+			}
+		}
+		matcher.appendTail(output);
+		return output.toString();
 	}
 
 	private Map<String, Object> baseResult() {
@@ -171,14 +410,14 @@ final class UpdateChecker {
 	private static String errorMessage(int status, boolean authenticated) {
 		if (status == 404) {
 			return authenticated
-					? "GitHub 仓库或 Release 不存在，或当前令牌没有访问权限"
-					: "仓库为私有或不可访问。请在服务器环境变量 GITHUB_TOKEN 或 PRIMEBACKUP_GITHUB_TOKEN 中提供具有只读权限的 GitHub 令牌";
+					? "GitHub Release 地址不存在，或环境中的令牌无权访问；公开仓库可匿名访问"
+					: "GitHub Release 地址不存在或仓库不可访问";
 		}
 		if (status == 401) {
-			return "GitHub 令牌无效或已过期";
+			return "环境中的 GitHub 令牌无效或已过期；公开仓库无需令牌";
 		}
-		if (status == 403) {
-			return "GitHub API 拒绝访问，可能是速率限制或令牌权限不足";
+		if (status == 403 || status == 429) {
+			return "GitHub API 当前限流或拒绝访问；公开仓库会自动尝试匿名 Release 订阅源";
 		}
 		return "GitHub API 返回 HTTP " + status;
 	}
@@ -384,5 +623,16 @@ final class UpdateChecker {
 	}
 
 	private record ParsedVersion(java.util.List<Integer> core, java.util.List<String> prerelease) {
+	}
+
+	record AtomRelease(
+			String tag,
+			String version,
+			String title,
+			String htmlUrl,
+			String publishedAt,
+			String content,
+			boolean prerelease
+	) {
 	}
 }

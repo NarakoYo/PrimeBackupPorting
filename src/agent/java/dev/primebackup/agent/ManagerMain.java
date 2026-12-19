@@ -15,7 +15,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 
 public final class ManagerMain {
-	public static final String VERSION = "0.9.0-alpha";
+	public static final String VERSION = "0.9.3-alpha";
 	public static final String GITHUB_REPOSITORY = "NarakoYo/PrimeBackupPorting";
 	public static final String GITHUB_URL = "https://github.com/NarakoYo/PrimeBackupPorting";
 	static final String PROCESS_INSTANCE_ID = UUID.randomUUID().toString();
@@ -133,8 +133,8 @@ public final class ManagerMain {
 			);
 		}
 		EventHub events = new EventHub(config);
-		ControlCenter control = new ControlCenter(config);
 		ManagerService service = new ManagerService(config, events);
+		ControlCenter control = new ControlCenter(config, service.messages());
 		ManagerHttpApi api = new ManagerHttpApi(service, events, config.host(), config.port(), control);
 		Runtime.getRuntime().addShutdownHook(new Thread(() -> {
 			api.close();

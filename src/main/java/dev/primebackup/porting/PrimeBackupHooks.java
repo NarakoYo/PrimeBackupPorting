@@ -14,11 +14,20 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.permissions.Permissions;
 import net.minecraft.server.level.ServerPlayer;
+
+import java.net.http.HttpResponse;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
@@ -27,6 +36,9 @@ import static com.mojang.brigadier.arguments.StringArgumentType.greedyString;
 import static com.mojang.brigadier.arguments.StringArgumentType.word;
 
 final class PrimeBackupHooks {
+	private static final long SWITCH_COOLDOWN_MS = 1800L;
+	private static final Map<UUID, Long> LAST_SWITCH_REQUEST = new ConcurrentHashMap<>();
+
 	private PrimeBackupHooks() {
 	}
 
@@ -56,14 +68,34 @@ final class PrimeBackupHooks {
 				.then(argument("instance", word()).executes(context -> {
 					ServerPlayer player = context.getSource().getPlayer();
 					if (player == null) {
-						message(context.getSource(), "该命令只能由游戏内玩家执行");
+						error(context.getSource(), "该命令只能由游戏内玩家执行");
 						return 0;
 					}
 					String targetId = getString(context, "instance");
-					message(context.getSource(), "正在请求切换到实例 " + targetId + "...");
-					AgentRuntime.switchServer(player.getGameProfile().name(), targetId)
-							.thenAccept(response -> context.getSource().getServer().execute(() ->
-									handleSwitchResponse(context.getSource(), player, response)));
+					long now = System.currentTimeMillis();
+					Long previous = LAST_SWITCH_REQUEST.put(player.getUUID(), now);
+					if (previous != null && now - previous < SWITCH_COOLDOWN_MS) {
+						error(context.getSource(), "切服请求过于频繁，请稍候再试");
+						return 0;
+					}
+					message(context.getSource(), "正在请求切换到实例 " + targetId + "，请稍候...");
+					CompletableFuture<HttpResponse<String>> request =
+							AgentRuntime.switchServer(
+									player.getGameProfile().name(),
+									player.getUUID().toString(),
+									targetId
+							);
+					AtomicBoolean completed = new AtomicBoolean(false);
+					request.whenComplete((response, ignored) -> {
+						completed.set(true);
+						context.getSource().getServer().execute(() ->
+								handleSwitchResponse(context.getSource(), player, response));
+					});
+					CompletableFuture.delayedExecutor(4, TimeUnit.SECONDS).execute(() -> {
+						if (completed.get()) return;
+						context.getSource().getServer().execute(() ->
+								message(context.getSource(), "目标实例尚未就绪，仍在启动或检测中，请稍候..."));
+					});
 					return 1;
 				})));
 		dispatcher.register(literal("primebackup")
@@ -123,11 +155,11 @@ final class PrimeBackupHooks {
 		AgentRuntime.listInstances().thenAccept(response ->
 				source.getServer().execute(() -> {
 					if (response == null) {
-						message(source, "控制中心不可用：" + AgentRuntime.lastError());
+						error(source, "控制中心不可用：" + AgentRuntime.lastError());
 						return;
 					}
 					if (response.statusCode() >= 400) {
-						message(source, "控制中心返回错误：HTTP " + response.statusCode());
+						error(source, "控制中心返回错误：HTTP " + response.statusCode());
 						return;
 					}
 					try {
@@ -145,9 +177,9 @@ final class PrimeBackupHooks {
 									.append("]");
 						}
 						message(source, text.toString());
-						message(source, "输入 /server <实例ID> 切换服务器");
+						message(source, "输入 /server <实例ID> 可将自己切换到目标服务器");
 					} catch (Exception e) {
-						message(source, "读取实例列表失败：" + e.getMessage());
+						error(source, "读取实例列表失败：" + e.getMessage());
 					}
 				}));
 	}
@@ -155,10 +187,10 @@ final class PrimeBackupHooks {
 	private static void handleSwitchResponse(
 			CommandSourceStack source,
 			ServerPlayer player,
-			java.net.http.HttpResponse<String> response
+			HttpResponse<String> response
 	) {
 		if (response == null) {
-			message(source, "控制中心不可用：" + AgentRuntime.lastError());
+			error(source, "切换失败：控制中心不可用（" + AgentRuntime.lastError() + "）");
 			return;
 		}
 		try {
@@ -167,26 +199,33 @@ final class PrimeBackupHooks {
 				String detail = root.has("message")
 						? root.get("message").getAsString()
 						: "HTTP " + response.statusCode();
-				message(source, "切换失败：" + detail);
+				error(source, "切换失败：" + detail);
 				return;
 			}
 			if (root.has("proxy") && root.get("proxy").isJsonPrimitive() && root.get("proxy").getAsBoolean()) {
-				message(source, "已通过 Velocity 请求切换到实例 " + root.get("name").getAsString() + "...");
+				message(source, "已通过 Velocity 请求切换到实例 "
+						+ root.get("name").getAsString() + "，即将完成切服...");
 				return;
 			}
 			String host = root.get("host").getAsString();
 			int port = root.get("port").getAsInt();
-			if (!host.matches("[A-Za-z0-9._:\\-]+")) {
-				message(source, "切换失败：目标地址格式无效");
+			if (!host.matches("[A-Za-z0-9._:\\-\\[\\]]+")) {
+				error(source, "切换失败：目标地址格式无效");
 				return;
 			}
+			String playerName = player.getGameProfile().name();
+			if (!playerName.matches("[A-Za-z0-9_]{1,16}")) {
+				error(source, "切换失败：无法识别当前玩家昵称");
+				return;
+			}
+			message(source, "正在转移到实例 " + root.get("name").getAsString()
+					+ "（" + host + ":" + port + "）...");
 			AgentRuntime.runServerCommand(
 					source.getServer(),
-					"transfer " + host + " " + port + " " + player.getUUID()
+					"transfer " + host + " " + port + " " + playerName
 			);
-			message(source, "正在转移到实例 " + root.get("name").getAsString() + "...");
 		} catch (Exception e) {
-			message(source, "处理切服结果失败：" + e.getMessage());
+			error(source, "处理切服结果失败：" + e.getMessage());
 		}
 	}
 
@@ -195,7 +234,11 @@ final class PrimeBackupHooks {
 	}
 
 	private static void message(CommandSourceStack source, String text) {
-		source.sendSuccess(() -> Component.literal(text), false);
+		source.sendSystemMessage(Component.literal("[PrimeBackup] " + text));
+	}
+
+	private static void error(CommandSourceStack source, String text) {
+		source.sendSystemMessage(Component.literal("[PrimeBackup] " + text).withStyle(ChatFormatting.RED));
 	}
 }
 

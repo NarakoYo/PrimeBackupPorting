@@ -27,6 +27,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
@@ -64,6 +65,10 @@ final class ProcessSupervisor implements AutoCloseable {
 	private volatile int lastExitCode = Integer.MIN_VALUE;
 	private volatile String lastError;
 	private volatile String lastProcessLogSource = LOG_SOURCE_MCDR;
+	private final AtomicLong expectedExitUntil = new AtomicLong(0L);
+	private final AtomicLong expectedMinecraftStopUntil = new AtomicLong(0L);
+	private volatile String expectedExitReason = "";
+	private volatile String expectedMinecraftStopReason = "";
 
 	ProcessSupervisor(
 			ManagerConfig config,
@@ -84,6 +89,47 @@ final class ProcessSupervisor implements AutoCloseable {
 	State state() {
 		updateState();
 		return state;
+	}
+
+	long startedAt() {
+		return startedAt;
+	}
+
+	void expectMinecraftStop(String reason, long windowMillis) {
+		expectedMinecraftStopReason = reason == null ? "" : reason;
+		expectedMinecraftStopUntil.set(
+				System.currentTimeMillis() + Math.max(1_000L, windowMillis)
+		);
+	}
+
+	boolean consumeExpectedMinecraftStop() {
+		long until = expectedMinecraftStopUntil.getAndSet(0L);
+		expectedMinecraftStopReason = "";
+		return until > 0L && System.currentTimeMillis() <= until;
+	}
+
+	void expectExit(String reason, long windowMillis) {
+		expectedExitReason = reason == null ? "" : reason;
+		expectedExitUntil.set(
+				System.currentTimeMillis() + Math.max(1_000L, windowMillis)
+		);
+	}
+
+	private String consumeExpectedExitReason() {
+		long until = expectedExitUntil.getAndSet(0L);
+		String reason = expectedExitReason;
+		expectedExitReason = "";
+		if (until <= 0L || System.currentTimeMillis() > until) {
+			return "";
+		}
+		return reason == null || reason.isBlank() ? "requested_stop" : reason;
+	}
+
+	private void clearExpectedStops() {
+		expectedExitUntil.set(0L);
+		expectedMinecraftStopUntil.set(0L);
+		expectedExitReason = "";
+		expectedMinecraftStopReason = "";
 	}
 
 	Map<String, Object> status() {
@@ -173,11 +219,11 @@ final class ProcessSupervisor implements AutoCloseable {
 			config.refreshEulaFromFile();
 		} catch (IOException e) {
 			finishOperation();
-			throw new IllegalStateException("Failed to read Minecraft EULA state", e);
+			throw ErrorCatalog.eulaReadFailed(e);
 		}
 		if (!config.eulaAccepted()) {
 			finishOperation();
-			throw new IllegalStateException("The Minecraft EULA must be accepted in setup first");
+			throw ErrorCatalog.eulaNotAccepted();
 		}
 		lifecycleExecutor.submit(() -> {
 			try {
@@ -214,9 +260,7 @@ final class ProcessSupervisor implements AutoCloseable {
 	boolean stopAllForUpdate(int timeoutSeconds) {
 		synchronized (this) {
 			if (operationPending.get()) {
-				throw new IllegalStateException(
-						"Another server lifecycle operation is pending: " + pendingOperation
-				);
+				throw ErrorCatalog.lifecycleBusy(pendingOperation);
 			}
 			pendingOperation = "apply_update";
 			operationPending.set(true);
@@ -247,7 +291,7 @@ final class ProcessSupervisor implements AutoCloseable {
 					notifyLifecycleRestart();
 				}
 			} catch (Exception e) {
-				lastError = rootMessage(e);
+				lastError = ErrorCatalog.display(e);
 				log("[manager] restart failed: " + lastError);
 			} finally {
 				finishOperation();
@@ -265,7 +309,7 @@ final class ProcessSupervisor implements AutoCloseable {
 					notifyLifecycleRestart();
 				}
 			} catch (Exception e) {
-				lastError = rootMessage(e);
+				lastError = ErrorCatalog.display(e);
 				log("[manager] full restart failed: " + lastError);
 			} finally {
 				finishOperation();
@@ -278,9 +322,7 @@ final class ProcessSupervisor implements AutoCloseable {
 			if (operation.equals(pendingOperation)) {
 				return false;
 			}
-			throw new IllegalStateException(
-					"Another server lifecycle operation is pending: " + pendingOperation
-			);
+			throw ErrorCatalog.lifecycleBusy(pendingOperation);
 		}
 		pendingOperation = operation;
 		operationPending.set(true);
@@ -304,16 +346,32 @@ final class ProcessSupervisor implements AutoCloseable {
 
 	void command(String command) throws IOException {
 		if (state() != State.RUNNING) {
-			throw new IOException("Server process is not running");
+			throw ErrorCatalog.processNotRunning();
 		}
+		markExpectedStopFromCommand(command);
 		writeProcessCommand(command);
+	}
+
+	private void markExpectedStopFromCommand(String command) {
+		if (command == null) {
+			return;
+		}
+		String normalized = command.trim().toLowerCase(java.util.Locale.ROOT);
+		if (normalized.equals("stop")
+				|| normalized.equals("/stop")
+				|| normalized.startsWith("!!mcdr server stop")
+				|| normalized.equals("!!mcdr stop")
+				|| normalized.startsWith("!!mcdr stop ")) {
+			expectMinecraftStop("console_stop", 90_000L);
+			expectExit("console_stop", 90_000L);
+		}
 	}
 
 	private void writeProcessCommand(String command) throws IOException {
 		Process current = process;
 		BufferedWriter writer = stdin;
 		if (current == null || !current.isAlive() || writer == null) {
-			throw new IOException("Server process is not running");
+			throw ErrorCatalog.processNotRunning();
 		}
 		writer.write(command);
 		writer.newLine();
@@ -323,6 +381,7 @@ final class ProcessSupervisor implements AutoCloseable {
 
 	private void startNow() {
 		try {
+			clearExpectedStops();
 			lastError = null;
 			log("[manager] preparing runtime and upstream sources");
 			runtime.prepare();
@@ -338,7 +397,7 @@ final class ProcessSupervisor implements AutoCloseable {
 			}
 			state = State.STARTING;
 			if (config.usesManagedRuntime() && config.serverJar() == null) {
-				throw new IOException("No Fabric server launcher JAR was detected in " + config.serverDirectory());
+				throw ErrorCatalog.serverJarMissing();
 			}
 			List<String> command = config.usesManagedRuntime() ? managedCommand() : attachedBridgeCommand();
 			ProcessBuilder builder = new ProcessBuilder(command);
@@ -356,9 +415,16 @@ final class ProcessSupervisor implements AutoCloseable {
 			eventSink.accept("{\"type\":\"server-state\",\"state\":\"RUNNING\"}");
 		} catch (Exception e) {
 			state = State.STOPPED;
-			lastError = rootMessage(e);
+			ErrorCatalog.Problem problem = ErrorCatalog.classify(e);
+			lastError = problem.display();
 			log("[manager] start failed: " + lastError);
-			eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\",\"error\":" + Json.write(lastError) + "}");
+			eventSink.accept(
+					"{\"type\":\"server-state\",\"state\":\"STOPPED\""
+							+ ",\"error\":" + Json.write(problem.message())
+							+ ",\"errorCode\":" + Json.write(problem.code())
+							+ ",\"errorParams\":" + Json.write(problem.params())
+							+ "}"
+			);
 		}
 	}
 
@@ -369,8 +435,19 @@ final class ProcessSupervisor implements AutoCloseable {
 			return;
 		}
 		if (config.usesManagedRuntime()) {
+			boolean wasMinecraftActive = false;
+			if (minecraftActiveProbe != null) {
+				try {
+					wasMinecraftActive = minecraftActiveProbe.getAsBoolean();
+				} catch (RuntimeException ignored) {
+				}
+			}
+			if (wasMinecraftActive) {
+				expectMinecraftStop("user_stop", 90_000L);
+				expectExit("user_stop", 90_000L);
+			}
 			try {
-				command("!!MCDR server stop");
+				writeProcessCommand("!!MCDR server stop");
 				log("[manager] requested MCDR-managed server stop; MCDR remains online");
 			} catch (IOException e) {
 				lastError = rootMessage(e);
@@ -404,7 +481,7 @@ final class ProcessSupervisor implements AutoCloseable {
 					}
 					if (!starting && System.nanoTime() >= nextRetryNanos) {
 						try {
-							command("!!MCDR server stop");
+							writeProcessCommand("!!MCDR server stop");
 							log("[manager] re-sent Minecraft stop while the server is active");
 						} catch (IOException e) {
 							log("[manager] failed to re-send Minecraft stop: " + rootMessage(e));
@@ -415,10 +492,15 @@ final class ProcessSupervisor implements AutoCloseable {
 					}
 				}
 			}
+			if (current.isAlive()) {
+				expectedExitUntil.set(0L);
+				expectedExitReason = "";
+			}
 			return;
 		}
 		state = State.STOPPING;
 		eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPING\"}");
+		expectExit("user_stop", 90_000L);
 		try {
 			log("[manager] stopping standalone bridge process");
 			current.destroy();
@@ -434,7 +516,11 @@ final class ProcessSupervisor implements AutoCloseable {
 			process = null;
 			stdin = null;
 			state = State.STOPPED;
-			eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\"}");
+			eventSink.accept(
+					"{\"type\":\"server-state\",\"state\":\"STOPPED\""
+							+ ",\"exitCode\":" + lastExitCode
+							+ ",\"expected\":true,\"stopReason\":\"user_stop\"}"
+			);
 		}
 	}
 
@@ -448,8 +534,10 @@ final class ProcessSupervisor implements AutoCloseable {
 		}
 		captureDescendants(current);
 		if (config.usesManagedRuntime()) {
+			expectMinecraftStop("user_stop_all", 90_000L);
+			expectExit("user_stop_all", 90_000L);
 			try {
-				command("!!MCDR server stop_exit");
+				writeProcessCommand("!!MCDR server stop_exit");
 				log("[manager] requested Minecraft stop and MCDR exit");
 			} catch (IOException e) {
 				log("[manager] failed to request MCDR stop_exit: " + rootMessage(e));
@@ -461,6 +549,9 @@ final class ProcessSupervisor implements AutoCloseable {
 		}
 		state = State.STOPPING;
 		eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPING\"}");
+		if (!config.usesManagedRuntime()) {
+			expectExit("user_stop_all", 90_000L);
+		}
 		try {
 			if (!config.usesManagedRuntime()) {
 				log("[manager] stopping standalone bridge process");
@@ -538,7 +629,11 @@ final class ProcessSupervisor implements AutoCloseable {
 				process = null;
 				stdin = null;
 				state = State.STOPPED;
-				eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\"}");
+				eventSink.accept(
+						"{\"type\":\"server-state\",\"state\":\"STOPPED\""
+								+ ",\"exitCode\":" + lastExitCode
+								+ ",\"expected\":true,\"stopReason\":\"user_stop_all\"}"
+				);
 			}
 		}
 		pruneTrackedDescendants();
@@ -563,7 +658,7 @@ final class ProcessSupervisor implements AutoCloseable {
 	private List<String> attachedBridgeCommand() throws IOException {
 		Path bridge = runtime.workspace().resolve("vendor").resolve("bridge").resolve("primebackup_bridge.py");
 		if (!Files.isRegularFile(bridge)) {
-			throw new IOException("PrimeBackup bridge script is missing: " + bridge);
+			throw ErrorCatalog.bridgeScriptMissing();
 		}
 		List<String> command = new ArrayList<>(runtime.pythonCommand());
 		command.add(bridge.toString());
@@ -613,12 +708,22 @@ final class ProcessSupervisor implements AutoCloseable {
 			}
 			int code = current.isAlive() ? 1 : current.exitValue();
 			terminateTrackedDescendants(15);
+			String expectedReason = consumeExpectedExitReason();
+			expectedMinecraftStopUntil.set(0L);
+			expectedMinecraftStopReason = "";
+			boolean expected = !expectedReason.isBlank();
 			lastExitCode = code;
 			process = null;
 			stdin = null;
 			state = State.STOPPED;
 			log("[manager] process exited with code " + code);
-			eventSink.accept("{\"type\":\"server-state\",\"state\":\"STOPPED\",\"exitCode\":" + code + "}");
+			eventSink.accept(
+					"{\"type\":\"server-state\",\"state\":\"STOPPED\""
+							+ ",\"exitCode\":" + code
+							+ ",\"expected\":" + expected
+							+ ",\"stopReason\":" + Json.write(expectedReason)
+							+ "}"
+			);
 		} catch (InterruptedException e) {
 			Thread.currentThread().interrupt();
 		}
@@ -739,6 +844,8 @@ final class ProcessSupervisor implements AutoCloseable {
 	public void close() {
 		Process current = process;
 		if (current != null && current.isAlive()) {
+			expectMinecraftStop("manager_shutdown", 30_000L);
+			expectExit("manager_shutdown", 30_000L);
 			captureDescendants(current);
 			if (config.usesManagedRuntime()) {
 				try {

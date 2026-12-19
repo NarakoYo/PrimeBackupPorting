@@ -84,6 +84,34 @@ class RuntimeManagerTest {
 	}
 
 	@Test
+	void reportsLocalizedCodedMinecraftPortConflictWithoutAbsolutePath() throws Exception {
+		Path server = tempDirectory.resolve("server");
+		Path workspace = tempDirectory.resolve("workspace");
+		Files.createDirectories(server);
+		ManagerConfig config = ManagerConfig.load(tempDirectory.resolve("manager.properties"));
+		config.update(Map.of(
+				"serverDirectory", server.toString(),
+				"workspaceDirectory", workspace.toString()
+		));
+		try (ServerSocket occupied = new ServerSocket(0)) {
+			Files.writeString(
+					server.resolve("server.properties"),
+					"server-port=" + occupied.getLocalPort() + "\n",
+					java.nio.charset.StandardCharsets.UTF_8
+			);
+			RuntimeManager runtime = new RuntimeManager(config);
+			ErrorCatalog.CodedException error = assertThrows(
+					ErrorCatalog.CodedException.class,
+					runtime::assertMinecraftPortAvailable
+			);
+			assertEquals(ErrorCatalog.E_MINECRAFT_PORT_IN_USE, error.code());
+			assertTrue(error.getMessage().contains(Integer.toString(occupied.getLocalPort())));
+			assertTrue(error.getMessage().contains("已被其他进程占用"));
+			assertTrue(!error.getMessage().contains(tempDirectory.toString()));
+		}
+	}
+
+	@Test
 	void launcherOpensConsoleBeforeWaitingForServices() throws Exception {
 		Path server = tempDirectory.resolve("server");
 		Path workspace = tempDirectory.resolve("workspace");
@@ -116,10 +144,12 @@ class RuntimeManagerTest {
 		assertTrue(!shell.contains("seq "));
 		assertTrue(shell.contains("wget"));
 		assertTrue(Files.readString(server.resolve("START-HERE.txt")).contains("#console"));
-		assertTrue(Files.readString(tempDirectory.resolve("start-primebackup.ps1"))
-				.contains("$managerPort"));
-		assertTrue(Files.readString(tempDirectory.resolve("start-primebackup.sh"))
-				.contains("manager_port"));
+		String nestedPs = Files.readString(tempDirectory.resolve("start-primebackup.ps1"));
+		String nestedSh = Files.readString(tempDirectory.resolve("start-primebackup.sh"));
+		assertTrue(nestedPs.contains("$managerPort"));
+		assertTrue(nestedPs.contains("-WorkingDirectory '" + server.toAbsolutePath().normalize() + "'"));
+		assertTrue(nestedSh.contains("manager_port"));
+		assertTrue(nestedSh.contains("cd '" + server.toAbsolutePath().normalize() + "'"));
 		assertPowerShellParses(server.resolve("Start-PrimeBackup.ps1"));
 		assertPowerShellParses(tempDirectory.resolve("start-primebackup.ps1"));
 	}

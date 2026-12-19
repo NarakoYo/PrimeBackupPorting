@@ -28,7 +28,7 @@ __pycache__/
 !gradle/wrapper/gradle-wrapper.jar
 runtime/cache/
 runtime/stage/
-TestServer/
+TestServer*/
 Outsourcing/
 vendor/**/build/
 vendor/**/*.egg-info/

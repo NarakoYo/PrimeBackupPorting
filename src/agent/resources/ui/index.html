@@ -4,7 +4,7 @@
  * Copyright (C) 2026 PrimeBackup Porting contributors (anonymous)
  * SPDX-License-Identifier: LGPL-3.0-only
 -->
-<html lang="zh-CN">
+<html lang="zh-CN" data-card-style="crystal-glass">
 <head>
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
@@ -87,52 +87,58 @@
 			</section>
 			<nav class="nav" aria-label="主导航">
 				<div class="nav-group">
-					<span class="nav-group-label">工作台</span>
+					<span class="nav-group-label" data-i18n="nav.group.workbench">工作台</span>
 					<button class="nav-item active" data-view="overview">
-						<i data-lucide="layout-dashboard"></i><span>概览</span>
+						<i data-lucide="layout-dashboard"></i><span data-i18n="nav.overview">概览</span>
 					</button>
 					<button class="nav-item" data-view="instances" id="nav-instances">
-						<i data-lucide="server"></i><span>实例管理</span>
+						<i data-lucide="server"></i><span data-i18n="nav.instances">实例总览</span>
+					</button>
+					<button class="nav-item" data-view="instance-manage" id="nav-instance-manage">
+						<i data-lucide="sliders-horizontal"></i><span data-i18n="nav.instanceManage">实例管理</span>
 					</button>
 					<button class="nav-item" data-view="messages">
-						<i data-lucide="mail"></i><span>消息</span>
+						<i data-lucide="mail"></i><span data-i18n="nav.messages">消息</span>
 						<span class="nav-badge hidden" id="message-unread-badge">0</span>
 					</button>
 					<button class="nav-item" data-view="console">
-						<i data-lucide="terminal"></i><span>控制台</span>
+						<i data-lucide="terminal"></i><span data-i18n="nav.console">控制台</span>
+					</button>
+				</div>
+				<div class="nav-group" data-nav-group="data">
+					<span class="nav-group-label" data-i18n="nav.group.data">备份与数据</span>
+					<button class="nav-item" data-view="backups" id="nav-backups" data-plugin-required="prime_backup">
+						<i data-lucide="archive-restore"></i><span data-i18n="nav.backups">备份</span>
+					</button>
+					<button class="nav-item" data-view="database" id="nav-database" data-plugin-required="prime_backup">
+						<i data-lucide="database"></i><span data-i18n="nav.database">数据库</span>
+					</button>
+					<button class="nav-item hidden" data-view="sync" id="nav-sync">
+						<i data-lucide="arrow-left-right"></i><span data-i18n="nav.sync">跨实例同步</span>
 					</button>
 				</div>
 				<div class="nav-group">
-					<span class="nav-group-label">备份与数据</span>
-					<button class="nav-item" data-view="backups">
-						<i data-lucide="archive-restore"></i><span>备份</span>
-					</button>
-					<button class="nav-item" data-view="database">
-						<i data-lucide="database"></i><span>数据库</span>
-					</button>
-				</div>
-				<div class="nav-group">
-					<span class="nav-group-label">游戏与权限</span>
+					<span class="nav-group-label" data-i18n="nav.group.game">游戏与权限</span>
 					<button class="nav-item" data-view="players">
-						<i data-lucide="users"></i><span>玩家</span>
+						<i data-lucide="users"></i><span data-i18n="nav.players">玩家</span>
 					</button>
 					<button class="nav-item" data-view="permissions">
-						<i data-lucide="shield-check"></i><span>权限</span>
+						<i data-lucide="shield-check"></i><span data-i18n="nav.permissions">权限</span>
 					</button>
 					<button class="nav-item" data-view="plugins">
-						<i data-lucide="blocks"></i><span>MCDR 插件</span>
+						<i data-lucide="blocks"></i><span data-i18n="nav.plugins">MCDR 插件</span>
 					</button>
 					<button class="nav-item" data-view="mods">
-						<i data-lucide="package"></i><span>Fabric Mod</span>
+						<i data-lucide="package"></i><span data-i18n="nav.mods">Fabric Mod</span>
 					</button>
 					<button class="nav-item" data-view="audit">
-						<i data-lucide="scroll-text"></i><span>命令审计</span>
+						<i data-lucide="scroll-text"></i><span data-i18n="nav.audit">命令审计</span>
 					</button>
 				</div>
 			</nav>
 			<div class="sidebar-settings">
 				<button class="nav-item nav-settings-item" data-view="settings">
-					<i data-lucide="settings"></i><span>系统设置</span>
+					<i data-lucide="settings"></i><span data-i18n="nav.settings">系统设置</span>
 				</button>
 			</div>
 			<div class="sidebar-foot">
@@ -150,10 +156,22 @@
 		<main>
 			<header class="topbar">
 				<div class="topbar-title">
-					<p class="eyebrow"><span id="topbar-instance-name">PrimeBackup</span> · 管理控制台</p>
-					<h1 id="view-title">运行概览</h1>
+					<span class="topbar-title-mark" aria-hidden="true">
+						<i data-lucide="layout-dashboard"></i>
+					</span>
+					<div class="topbar-title-copy">
+						<p class="eyebrow">
+							<span id="topbar-instance-name">PrimeBackup</span>
+							<span class="topbar-eyebrow-separator">·</span>
+							<span>管理控制台</span>
+						</p>
+						<h1 id="view-title">运行概览</h1>
+					</div>
 				</div>
 				<div class="server-actions topbar-actions">
+					<button class="button secondary global-search-trigger" id="open-global-search" type="button" title="全局搜索（Ctrl+F）" aria-label="打开全局搜索">
+						<i data-lucide="search"></i><span data-i18n="topbar.search">搜索</span><kbd>Ctrl F</kbd>
+					</button>
 					<button class="icon-button theme-toggle-button" id="theme-toggle" type="button" title="切换明暗主题" aria-label="切换明暗主题">
 						<i data-lucide="moon"></i>
 					</button>
@@ -161,10 +179,10 @@
 						<i data-lucide="github"></i>
 					</a>
 					<button class="button secondary" id="open-guide">
-						<i data-lucide="book-open"></i>使用说明
+						<i data-lucide="book-open"></i><span data-i18n="topbar.guide">使用说明</span>
 					</button>
 					<button class="button danger manager-shutdown-button" id="shutdown-manager" type="button" title="安全停止 Minecraft 与 MCDR 后关闭管理后台">
-						<i data-lucide="power-off"></i><span>关闭控制中心</span>
+						<i data-lucide="power-off"></i><span data-i18n="topbar.shutdown">关闭控制中心</span>
 					</button>
 				</div>
 			</header>
@@ -195,6 +213,7 @@
 				</div>
 			</div>
 			<div id="notice" class="notice hidden" role="status"></div>
+			<div id="toast-stack" class="toast-stack" role="region" aria-live="polite" aria-label="服务状态提醒" data-i18n-aria-label="toast.regionLabel"></div>
 
 			<section class="view active" data-panel="overview">
 				<section class="overview-orchestrator panel hidden" id="overview-orchestrator">
@@ -236,7 +255,7 @@
 						<button class="button primary" id="overview-open-console" type="button">
 							<i data-lucide="terminal"></i>打开控制台
 						</button>
-						<button class="button secondary" id="overview-create-backup" type="button">
+						<button class="button secondary" id="overview-create-backup" type="button" data-plugin-required="prime_backup">
 							<i data-lucide="archive"></i>立即备份
 						</button>
 						<button class="button secondary" id="overview-open-settings" type="button">
@@ -244,18 +263,18 @@
 						</button>
 					</div>
 				</section>
-				<div class="metrics">
+				<div class="metrics" data-plugin-container="prime_backup">
 					<div class="metric">
 						<span>服务器</span>
 						<strong id="metric-server">-</strong>
 						<small id="metric-mode">-</small>
 					</div>
-					<div class="metric">
+					<div class="metric" data-plugin-required="prime_backup">
 						<span>备份数量</span>
 						<strong id="metric-backups">-</strong>
 						<small id="metric-last-backup">最近备份</small>
 					</div>
-					<div class="metric">
+					<div class="metric" data-plugin-required="prime_backup">
 						<span>存储占用</span>
 						<strong id="metric-storage">-</strong>
 						<small>PB 去重对象库</small>
@@ -358,41 +377,41 @@
 					<section class="section-toolbar instances-toolbar">
 						<div>
 							<p class="eyebrow">Multi-Instance Control</p>
-							<h2>实例管理</h2>
-							<p>主服是默认入口与共享运行环境来源；先在上方实例总览选择当前实例，再在下方操作台统一管理运行状态和实例配置。</p>
+							<h2 data-i18n="instance.overview.title">实例总览</h2>
+							<p data-i18n="instance.overview.description">在这里新建、迁移并监控全部服务器实例。点击任意实例进入独立的“实例管理”页面，配置运行策略、端口、Minecraft 与 MCDR。</p>
 						</div>
 						<div class="server-actions">
 							<button class="button primary" id="instance-create-open" type="button">
-								<i data-lucide="plus"></i>新建实例
+								<i data-lucide="plus"></i><span data-i18n="instance.overview.create">新建实例</span>
 							</button>
 							<button class="button secondary" id="instance-migrate-open" type="button">
-								<i data-lucide="folder-input"></i>迁移平行服
+								<i data-lucide="folder-input"></i><span data-i18n="instance.overview.migrate">迁移平行服</span>
 							</button>
-							<button class="icon-button" id="instances-refresh" type="button" title="刷新实例状态" aria-label="刷新实例状态">
+							<button class="icon-button" id="instances-refresh" type="button" title="刷新实例状态" aria-label="刷新实例状态" data-i18n-title="instance.overview.refresh" data-i18n-aria-label="instance.overview.refresh">
 								<i data-lucide="refresh-cw"></i>
 							</button>
 						</div>
 					</section>
 					<div class="metrics instance-metrics">
 						<div class="metric">
-							<span>实例总数</span>
+							<span data-i18n="instance.overview.total">实例总数</span>
 							<strong id="instance-total-count">-</strong>
-							<small>独立 MCDR / PB 工作区</small>
+							<small data-i18n="instance.overview.totalHint">独立 MCDR 与数据目录</small>
 						</div>
 						<div class="metric">
-							<span>控制代理在线</span>
+							<span data-i18n="instance.overview.agents">控制代理在线</span>
 							<strong id="instance-agent-count">-</strong>
-							<small>由控制中心监督</small>
+							<small data-i18n="instance.overview.agentsHint">由控制中心监督</small>
 						</div>
 						<div class="metric">
-							<span>Minecraft 在线</span>
+							<span data-i18n="instance.overview.online">Minecraft 在线</span>
 							<strong id="instance-online-count">-</strong>
-							<small>当前正在运行的实例</small>
+							<small data-i18n="instance.overview.onlineHint">当前正在运行的实例</small>
 						</div>
 						<div class="metric">
-							<span>共享入口</span>
-							<strong id="instance-proxy-port">直连</strong>
-							<small id="instance-proxy-mode">Transfer / Velocity 可选</small>
+							<span data-i18n="instance.overview.entry">共享入口</span>
+							<strong id="instance-proxy-port" data-i18n="instance.overview.direct">直连</strong>
+							<small id="instance-proxy-mode" data-i18n="instance.overview.entryHint">Transfer / Velocity 可选</small>
 						</div>
 					</div>
 					<section class="panel instance-fleet-panel" id="instance-fleet-panel">
@@ -402,31 +421,79 @@
 									<p class="eyebrow">Fleet Overview</p>
 									<span class="tag" id="instance-fleet-selected-tag">当前：-</span>
 								</div>
-								<h2>实例总览</h2>
-								<p>点击实例条目切换当前管理对象。这里只负责选择与查看状态，启停和重启集中在下方“当前实例”操作台，避免误触。</p>
+									<h2 data-i18n="instance.overview.fleetTitle">实例总览</h2>
+									<p data-i18n="instance.overview.fleetDescription">监控所有实例的运行状态与端口。点击条目进入该实例的管理页面；创建、迁移和群组启停集中在这里。</p>
 							</div>
 							<div class="instance-group-actions">
 								<button class="button secondary compact" id="instances-start-all" type="button">
-									<i data-lucide="play"></i>全部启动
+										<i data-lucide="play"></i><span data-i18n="instance.overview.startAll">全部启动</span>
 								</button>
 								<button class="button secondary danger-quiet compact" id="instances-stop-all" type="button">
-									<i data-lucide="square"></i>全部停止
+										<i data-lucide="square"></i><span data-i18n="instance.overview.stopAll">全部停止</span>
 								</button>
 							</div>
 						</div>
 						<div class="instance-fleet-toolbar">
 							<div class="instance-filter-tabs" role="tablist" aria-label="筛选实例类型">
-								<button class="message-filter active" data-instance-filter="all" type="button">全部</button>
-								<button class="message-filter" data-instance-filter="primary" type="button">主服</button>
-								<button class="message-filter" data-instance-filter="survival" type="button">生存</button>
-								<button class="message-filter" data-instance-filter="creative" type="button">创造</button>
-								<button class="message-filter" data-instance-filter="lobby" type="button">大厅</button>
-								<button class="message-filter" data-instance-filter="mirror" type="button">镜像</button>
+								<button class="message-filter active" data-instance-filter="all" type="button" data-i18n="instance.filter.all">全部</button>
+								<button class="message-filter" data-instance-filter="primary" type="button" data-i18n="instance.filter.primary">主服</button>
+								<button class="message-filter" data-instance-filter="survival" type="button" data-i18n="instance.filter.survival">生存</button>
+								<button class="message-filter" data-instance-filter="creative" type="button" data-i18n="instance.filter.creative">创造</button>
+								<button class="message-filter" data-instance-filter="lobby" type="button" data-i18n="instance.filter.lobby">大厅</button>
+								<button class="message-filter" data-instance-filter="mirror" type="button" data-i18n="instance.filter.mirror">镜像</button>
 							</div>
-							<span class="instance-fleet-count" id="instance-fleet-count">正在读取实例...</span>
+							<span class="instance-fleet-count" id="instance-fleet-count" data-i18n="instance.overview.loading">正在读取实例...</span>
 						</div>
 						<div class="instance-fleet-list" id="instance-list" role="listbox" aria-label="实例列表">
-							<div class="empty">正在读取实例列表...</div>
+							<div class="empty" data-i18n="instance.overview.loadingList">正在读取实例列表...</div>
+						</div>
+					</section>
+					<section class="panel velocity-summary-panel" id="instances-velocity-panel">
+						<div class="panel-head velocity-summary-head">
+							<div>
+								<div class="panel-title-line">
+									<p class="eyebrow">Optional Proxy</p>
+									<span class="tag" id="instances-velocity-state">未启用</span>
+								</div>
+								<h2 data-i18n="instance.overview.velocityTitle">Velocity 统一代理</h2>
+								<p id="instances-velocity-summary" data-i18n="instance.overview.velocityDescription">可选启用统一入口、跨服切换和后端转发；关闭时保留原版 Transfer 切服。</p>
+							</div>
+							<div class="panel-head-actions">
+								<button class="button secondary" id="instances-velocity-download" type="button">
+									<i data-lucide="download"></i><span data-i18n="instance.overview.velocityDownload">下载代理</span>
+								</button>
+								<button class="button primary" id="instances-velocity-start" type="button">
+									<i data-lucide="play"></i><span data-i18n="instance.overview.velocityStart">启动代理</span>
+								</button>
+								<button class="button secondary" id="instances-velocity-stop" type="button">
+									<i data-lucide="square"></i><span data-i18n="instance.overview.velocityStop">停止代理</span>
+								</button>
+								<button class="button secondary" id="instances-velocity-settings" type="button">
+									<i data-lucide="settings-2"></i><span data-i18n="instance.overview.velocitySettings">代理设置</span>
+								</button>
+							</div>
+						</div>
+						<div class="velocity-summary-body" id="instances-velocity-body">
+							<div class="empty">正在读取 Velocity 代理状态...</div>
+						</div>
+					</section>
+				</section>
+
+				<section class="view" data-panel="instance-manage">
+					<section class="section-toolbar manage-toolbar">
+						<div>
+							<p class="eyebrow">Instance Management</p>
+							<h2 data-i18n="instance.manage.title">实例管理</h2>
+							<p data-i18n="instance.manage.description">管理当前实例的身份、启动策略、Minecraft 配置、MCDR、端口和存储。新建与迁移请前往“实例总览”。</p>
+						</div>
+						<div class="server-actions manage-toolbar-actions">
+							<label class="manage-instance-picker">
+								<span data-i18n="instance.manage.currentLabel">当前实例</span>
+								<select id="manage-instance-select" aria-label="选择要管理的实例"></select>
+							</label>
+							<button class="button secondary" id="instance-back-overview" type="button">
+								<i data-lucide="layout-list"></i><span data-i18n="instance.manage.backOverview">返回实例总览</span>
+							</button>
 						</div>
 					</section>
 					<section class="panel instance-detail-panel instance-workbench-panel" id="instance-detail-panel">
@@ -449,15 +516,19 @@
 <button class="button secondary" id="instance-workbench-restart" type="button" disabled>
 <i data-lucide="rotate-cw"></i>重启
 </button>
+<button class="button secondary danger-quiet" id="instance-workbench-delete" type="button" disabled>
+<i data-lucide="trash-2"></i><span data-i18n="instance.delete.action">删除实例</span>
+</button>
 </div>
 </div>
 <div class="instance-workbench-facts" id="instance-workbench-facts"></div>
 <div class="instance-workbench-alerts" id="instance-workbench-alerts"></div>
 <div class="instance-detail-nav" role="tablist" aria-label="实例配置分类">
-<button class="instance-detail-tab active" data-instance-detail-tab="general" type="button"><i data-lucide="sliders-horizontal"></i><span>实例与运行</span></button>
-<button class="instance-detail-tab" data-instance-detail-tab="minecraft" type="button"><i data-lucide="server-cog"></i><span>Minecraft 服务器</span></button>
+<button class="instance-detail-tab active" data-instance-detail-tab="general" type="button"><i data-lucide="sliders-horizontal"></i><span>运行与身份</span></button>
+<button class="instance-detail-tab" data-instance-detail-tab="minecraft" type="button"><i data-lucide="server-cog"></i><span>Minecraft 配置</span></button>
 <button class="instance-detail-tab" data-instance-detail-tab="network" type="button"><i data-lucide="network"></i><span>网络与端口</span></button>
 <button class="instance-detail-tab" data-instance-detail-tab="mcdr" type="button"><i data-lucide="blocks"></i><span>MCDR 与插件</span></button>
+<button class="instance-detail-tab" data-instance-detail-tab="storage" type="button"><i data-lucide="hard-drive"></i><span>存储与数据</span></button>
 </div>
 <div class="instance-detail-content">
 <div class="settings-save-status hidden" id="settings-save-status" role="status"></div>
@@ -465,12 +536,18 @@
 <section class="instance-detail-section active" data-instance-detail-section="general">
 							<div class="settings-section-head">
 								<div>
-									<p class="eyebrow">General</p>
-									<h3>实例与运行</h3>
-									<p>以下配置只属于当前实例：名称、运行模式、服务器目录和 Minecraft 内存。</p>
+									<p class="eyebrow">Runtime &amp; Identity</p>
+									<h3>运行与身份</h3>
+									<p>集中维护当前实例的身份、启动策略、Minecraft 进程和 Python 运行环境；目录信息仅作只读展示。</p>
 								</div>
 							</div>
 							<div class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>实例身份与启动策略</h2>
+										<p>实例 ID 在控制中心注册表中固定；名称、运行模式和启动策略可随时调整。</p>
+									</div>
+								</div>
 								<div class="settings-grid">
 									<label>实例名称
 										<input name="instanceName" form="settings-form" placeholder="用于区分同一台电脑上的多个 Minecraft 服务器">
@@ -481,13 +558,32 @@
 											<option value="ATTACHED">旁挂模式（现有方式启动服务器）</option>
 										</select>
 									</label>
-									<label>Python 运行时
-										<select name="runtimeBackend" form="settings-form">
-											<option value="BUNDLED_CPYTHON">内置 CPython venv（推荐）</option>
-											<option value="SYSTEM_PYTHON">系统 Python</option>
-											<option value="GRAALPY">GraalPy（实验性）</option>
-										</select>
+									<label>实例 ID（只读）
+										<input name="instanceId" form="settings-form" readonly>
 									</label>
+								</div>
+								<div class="settings-check-grid">
+									<label class="checkbox-row">
+										<input name="autoStartServer" type="checkbox" form="settings-form">
+										<span data-i18n="instance.manage.autoStart">控制中心启动时自动启动此实例（主服默认开启，其他实例默认关闭，可在此自定义）</span>
+									</label>
+									<label class="checkbox-row">
+										<input name="trustedNetworkAdmin" type="checkbox" form="settings-form">
+										<span>回环 / RFC1918 / ULA 内网玩家自动获得 MCDR owner 与 OP</span>
+									</label>
+								</div>
+								<div class="field-note">
+									内网管理员自动授权只对可信内网来源生效；如果实例监听公网或使用了反向代理，请同时在“玩家与权限”中核对权限和白名单。
+								</div>
+							</div>
+							<div class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>Minecraft 进程</h2>
+										<p>内存上限只作用于 Minecraft 服务端 JVM，不占用独立管理后台与 MCDR 的内存。</p>
+									</div>
+								</div>
+								<div class="settings-grid">
 									<label>Minecraft 版本
 										<input name="minecraftVersion" form="settings-form">
 									</label>
@@ -497,6 +593,48 @@
 									<label>服务器 JAR
 										<input name="serverJar" form="settings-form" placeholder="例如 fabric-server-mc.26.3-loader.jar">
 									</label>
+								</div>
+								<div class="field-note">
+									保存内存上限后会同步更新 MCDR 的 <code>config.yml</code> 并备份原文件，需要重启 MCDR 与 Minecraft 后生效。
+								</div>
+							</div>
+							<div class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>Python 与运行环境</h2>
+										<p>Python 运行时用于 MCDR、PrimeBackup 和 Bridge；实例可以复用主服的共享运行环境。</p>
+									</div>
+								</div>
+								<div class="settings-grid">
+									<label>Python 运行时
+										<select name="runtimeBackend" form="settings-form">
+											<option value="BUNDLED_CPYTHON">内置 CPython venv（推荐）</option>
+											<option value="SYSTEM_PYTHON">系统 Python</option>
+											<option value="GRAALPY">GraalPy（实验性）</option>
+										</select>
+									</label>
+									<label>系统 Python 命令
+										<input name="pythonCommand" form="settings-form" placeholder="py 或 /usr/bin/python3">
+									</label>
+									<label class="settings-wide">可选运行时替换包
+										<span class="inline-field">
+											<input id="runtime-pack-path" placeholder="选择或填写运行时 ZIP 路径">
+											<button class="button secondary" id="install-runtime" type="button">
+												<i data-lucide="package-plus"></i>安装
+											</button>
+										</span>
+									</label>
+								</div>
+								<div class="field-note" id="runtime-platform-note">正在读取当前平台的 Python 运行时状态...</div>
+							</div>
+							<div class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>目录边界（只读）</h2>
+										<p>网页只显示相对路径，不暴露本机绝对目录；所有实例文件必须位于初始服务端目录内。</p>
+									</div>
+								</div>
+								<div class="settings-grid">
 									<label class="settings-wide">服务器目录（只读）
 										<input name="serverDirectory" form="settings-form" readonly>
 									</label>
@@ -504,22 +642,12 @@
 										<input name="workspaceDirectory" form="settings-form" readonly>
 									</label>
 								</div>
-								<div class="settings-check-grid">
-									<label class="checkbox-row">
-										<input name="autoStartServer" type="checkbox" form="settings-form">
-										<span>服务启动时自动启动 Minecraft</span>
-									</label>
-									<label class="checkbox-row">
-										<input name="trustedNetworkAdmin" type="checkbox" form="settings-form">
-										<span>回环 / RFC1918 / ULA 内网玩家自动获得 MCDR owner 与 OP</span>
-									</label>
-								</div>
 								<div class="field-note">
-									网页只显示实例相对路径，不暴露本机绝对目录。内存上限用于设置 Minecraft 服务端 JVM 的 <code>-Xms/-Xmx</code>，不影响独立管理后台与 MCDR；保存后会同步更新 MCDR 的 <code>config.yml</code> 并备份原文件，需重启 MCDR 与 Minecraft 后生效。服务器 JAR 可填写服务器目录内的相对文件名；如需移动服务器目录或工作区，请在 <code>config/primebackup/manager.properties</code> 中维护。
+									如需移动服务器目录或工作区，请在对应实例的 <code>config/primebackup/manager.properties</code> 中维护；控制中心不会自动改写既有路径。
 								</div>
 								<div class="form-actions">
 									<button class="button primary" id="save-settings" type="submit" form="settings-form">
-										<i data-lucide="save"></i>保存设置
+										<i data-lucide="save"></i>保存运行与身份设置
 									</button>
 								</div>
 							</div>
@@ -672,11 +800,20 @@
 							<div class="settings-section-head">
 								<div>
 									<p class="eyebrow">Network</p>
-									<h3>实例网络与端口</h3>
-									<p>管理当前实例的 Bridge 端口和 Python 运行时；控制中心监听入口由“控制中心服务”统一维护。</p>
+									<h3>网络与端口</h3>
+									<p>汇总当前实例的 Minecraft、Manager 与 Bridge 端口；多实例模式下，控制中心入口统一由控制中心维护。</p>
 								</div>
 							</div>
 							<div class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>端口与监听总览</h2>
+										<p>端口冲突不会自动改写配置；修改前请先停止对应服务并确认目标端口可用。</p>
+									</div>
+								</div>
+								<div class="instance-port-matrix" id="instance-port-matrix">
+									<div class="empty">正在读取端口信息...</div>
+								</div>
 								<div class="settings-grid">
 									<label class="manager-listener-setting">管理监听地址
 										<input name="host" form="settings-form" placeholder="127.0.0.1、0.0.0.0 或指定网卡 IP">
@@ -690,35 +827,45 @@
 									<label>MCDR Bridge 端口
 										<input name="bridgePort" type="number" min="1" max="65535" form="settings-form">
 									</label>
-									<label>系统 Python 命令
-										<input name="pythonCommand" form="settings-form" placeholder="py 或 /usr/bin/python3">
-									</label>
-									<label class="settings-wide">可选运行时替换包
-										<span class="inline-field">
-											<input id="runtime-pack-path" placeholder="选择或填写运行时 ZIP 路径">
-											<button class="button secondary" id="install-runtime" type="button">
-												<i data-lucide="package-plus"></i>安装
-											</button>
-										</span>
-									</label>
 								</div>
 								<div class="field-note hidden" id="multi-instance-network-note">
-									多实例模式下，浏览器入口和控制中心总监听地址由控制中心统一管理；这里仅配置当前实例的 MCDR Bridge 端口和 Python 运行时，不会改动控制中心 25580 入口。
+									多实例模式下，浏览器入口和控制中心总监听地址由控制中心统一管理；这里只显示当前实例的 Manager 代理端口，并允许修改该实例的 MCDR Bridge 端口，不会改动控制中心入口。
 								</div>
-								<div class="field-note" id="runtime-platform-note">正在读取当前平台的 Python 运行时状态...</div>
 								<div class="field-note" id="network-listener-note">
 									管理服务默认只监听本机。若 Minecraft 运行在另一台机器，请在服务器主机上把监听地址设为私有网卡 IP 或
 									<code>0.0.0.0</code>，并配置外部访问 URL。端口冲突时不会自动修改配置；管理端口和 Bridge 端口修改后需重启 Manager。
 								</div>
 								<div class="field-note">
-									<strong>同机多实例：</strong>为每个服务器使用独立目录和独立 <code>config/primebackup/manager.properties</code>，并分别设置不同的
-									<code>port</code>、<code>bridgePort</code> 与 <code>server-port</code>。启动锁按实例目录隔离，不同实例可以同时运行，同一实例重复启动会被阻止。
+									<strong>端口分工：</strong>Minecraft 监听地址与游戏端口在“Minecraft 配置”中维护；Manager 代理端口由每个实例独立持有，通常无需修改；Bridge 端口仅供 MCDR 与隔离服务通信。所有实例的 Minecraft 端口、Manager 端口和 Bridge 端口都必须互不重复。
 								</div>
 								<div class="form-actions">
 									<button class="button primary" id="save-settings-network" type="submit" form="settings-form">
-										<i data-lucide="save"></i>保存网络设置
+										<i data-lucide="save"></i>保存网络与端口设置
 									</button>
 								</div>
+							</div>
+							<div class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>对外切服地址</h2>
+										<p>游戏内 <code>/server &lt;实例ID&gt;</code> 通过原版 Transfer 切服时使用的目标地址。</p>
+									</div>
+								</div>
+								<form class="settings-form embedded" id="instance-transfer-form">
+									<label>当前实例对外地址
+										<input id="instance-transfer-address" autocomplete="off" spellcheck="false" placeholder="mc.example.com 或 mc.example.com:25567">
+									</label>
+									<div class="field-note">
+										留空时使用控制中心“外部访问 URL”的主机名，并自动附加当前实例的 Minecraft 端口。不同实例可填写不同域名、IP 或端口；这里只影响玩家切服地址，不会修改服务器实际监听端口。
+									</div>
+									<div class="field-note" id="instance-transfer-effective">当前生效地址：-</div>
+									<div class="form-actions">
+										<button class="button primary" id="save-instance-transfer-address" type="submit">
+											<i data-lucide="save"></i>保存切服地址
+										</button>
+									</div>
+								</form>
+								<div class="settings-save-status hidden" id="instance-transfer-status" role="status"></div>
 							</div>
 						</section>
 
@@ -865,38 +1012,427 @@
 							</section>
 						</section>
 
+						<section class="instance-detail-section" data-instance-detail-section="storage">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">Storage &amp; Data</p>
+									<h3>存储与数据</h3>
+									<p>查看当前实例的世界地图与数据目录，并快速进入跨实例地图或插件数据同步。</p>
+								</div>
+								<button class="button secondary" id="instance-storage-refresh" type="button">
+									<i data-lucide="refresh-cw"></i>刷新数据
+								</button>
+							</div>
+							<div class="metrics compact instance-storage-metrics" id="instance-storage-metrics" data-plugin-container="prime_backup">
+								<div class="metric">
+									<span>世界目录</span>
+									<strong id="instance-storage-world-name">-</strong>
+									<small id="instance-storage-world-path">-</small>
+								</div>
+								<div class="metric">
+									<span>地图占用</span>
+									<strong id="instance-storage-world-size">-</strong>
+									<small id="instance-storage-world-files">-</small>
+								</div>
+								<div class="metric" data-plugin-required="prime_backup">
+									<span>备份数量</span>
+									<strong id="instance-storage-backup-count">-</strong>
+									<small id="instance-storage-backup-raw">-</small>
+								</div>
+								<div class="metric" data-plugin-required="prime_backup">
+									<span>备份占用</span>
+									<strong id="instance-storage-backup-stored">-</strong>
+									<small id="instance-storage-backup-state">-</small>
+								</div>
+							</div>
+							<div class="instance-storage-grid">
+								<section class="panel settings-panel">
+									<div class="panel-head">
+										<div>
+											<h2>世界地图</h2>
+											<p>目录名来自当前实例的 <code>server.properties</code>，不会显示本机绝对路径。</p>
+										</div>
+										<span class="tag" id="instance-storage-world-tag">-</span>
+									</div>
+									<div class="instance-storage-details" id="instance-storage-world-details">
+										<div class="empty">正在读取世界信息...</div>
+									</div>
+								</section>
+								<section class="panel settings-panel" data-plugin-required="prime_backup">
+									<div class="panel-head">
+										<div>
+											<h2>PrimeBackup 存储</h2>
+											<p>离线只读检查 <code>pb_files/prime_backup.db</code> 与备份统计。</p>
+										</div>
+										<span class="tag" id="instance-storage-backup-tag">-</span>
+									</div>
+									<div class="instance-storage-details" id="instance-storage-backup-details">
+										<div class="empty">正在读取备份存储信息...</div>
+									</div>
+								</section>
+							</div>
+							<section class="panel settings-panel">
+								<div class="panel-head">
+									<div>
+										<h2>跨实例数据同步</h2>
+										<p>以当前实例为来源，前往“跨实例同步”选择目标实例和数据类型。</p>
+									</div>
+								</div>
+								<div class="storage-quick-actions">
+									<button class="button primary" id="instance-storage-sync-world" type="button">
+										<i data-lucide="map"></i>同步当前地图
+									</button>
+									<button class="button secondary" id="instance-storage-sync-backup" type="button" data-plugin-required="prime_backup">
+										<i data-lucide="archive-restore"></i>同步指定备份快照
+									</button>
+									<button class="button secondary" id="instance-storage-open-backups" type="button" data-plugin-required="prime_backup">
+										<i data-lucide="history"></i>打开当前实例备份
+									</button>
+								</div>
+								<div class="field-note">
+									地图与备份快照同步需要停服；白名单、MCDR 权限与 MCDR 插件支持实例运行时在线热重载，Fabric Mod、OP、封禁与服务器开关仍需停服后写入。
+								</div>
+							</section>
+						</section>
+
 				</div>
 			</section>
-					<section class="panel velocity-summary-panel" id="instances-velocity-panel">
-						<div class="panel-head velocity-summary-head">
-							<div>
-								<div class="panel-title-line">
-									<p class="eyebrow">Optional Proxy</p>
-									<span class="tag" id="instances-velocity-state">未启用</span>
-								</div>
-								<h2>Velocity 统一代理</h2>
-								<p id="instances-velocity-summary">可选启用统一入口、跨服切换和后端转发；关闭时保留原版 Transfer 切服。</p>
-							</div>
-							<div class="panel-head-actions">
-								<button class="button secondary" id="instances-velocity-download" type="button">
-									<i data-lucide="download"></i>下载代理
-								</button>
-								<button class="button primary" id="instances-velocity-start" type="button">
-									<i data-lucide="play"></i>启动代理
-								</button>
-								<button class="button secondary" id="instances-velocity-stop" type="button">
-									<i data-lucide="square"></i>停止代理
-								</button>
-								<button class="button secondary" id="instances-velocity-settings" type="button">
-									<i data-lucide="settings-2"></i>代理设置
-								</button>
-							</div>
-						</div>
-						<div class="velocity-summary-body" id="instances-velocity-body">
-							<div class="empty">正在读取 Velocity 代理状态...</div>
-						</div>
-					</section>
 				</section>
+
+			<section class="view" data-panel="sync">
+				<section class="section-toolbar sync-toolbar">
+					<div>
+						<p class="eyebrow">Cross-Instance Data</p>
+						<h2>跨实例同步</h2>
+						<p>先选择来源与目标，再按数据类型预览并执行。可热重载项目不会停止实例，需要停服的项目会明确提示；写入前保留备份。</p>
+					</div>
+					<div class="server-actions">
+						<span class="tag" id="sync-mode-badge">控制中心模式</span>
+						<button class="button secondary" id="sync-refresh" type="button">
+							<i data-lucide="refresh-cw"></i>刷新数据
+						</button>
+					</div>
+				</section>
+
+				<section class="panel sync-route-panel">
+					<div class="sync-route-head">
+						<div>
+							<p class="eyebrow">Step 1 · 来源与目标</p>
+							<h3>选择同步路径</h3>
+							<p>来源实例提供数据；目标实例可以多选。每个目标会在预览和执行时分别检查状态。</p>
+						</div>
+						<span class="tag" id="sync-route-summary">尚未选择</span>
+					</div>
+					<div class="sync-route-grid">
+						<section class="sync-source-card" id="sync-source-card">
+							<div class="sync-route-title">
+								<span class="sync-route-icon"><i data-lucide="database"></i></span>
+								<div>
+									<small>来源实例（只读）</small>
+									<strong>选择要复制的数据来源</strong>
+								</div>
+							</div>
+							<select id="sync-source-select" aria-label="选择来源实例"></select>
+							<div class="sync-source-meta" id="sync-source-meta">正在读取来源实例...</div>
+						</section>
+						<section class="sync-target-block">
+							<div class="sync-target-block-head">
+								<div class="sync-route-title">
+									<span class="sync-route-icon"><i data-lucide="server"></i></span>
+									<div>
+										<small>目标实例（可多选）</small>
+										<strong>选择要写入的目标实例</strong>
+									</div>
+								</div>
+								<button class="button secondary compact" id="sync-target-clear" type="button">清空目标</button>
+							</div>
+							<div class="sync-target-grid" id="sync-target-list">
+								<div class="empty">正在读取实例列表...</div>
+							</div>
+						</section>
+					</div>
+				</section>
+
+				<section class="panel sync-workspace-panel">
+					<div class="sync-tab-nav" role="tablist" aria-label="同步数据类型">
+						<button class="sync-tab active" data-sync-tab="access" type="button" role="tab" aria-selected="true">
+							<span class="sync-tab-icon"><i data-lucide="shield-check"></i></span>
+							<span>
+								<strong>玩家与权限</strong>
+								<small>白名单、OP、封禁、MCDR 权限</small>
+							</span>
+						</button>
+						<button class="sync-tab" data-sync-tab="content" type="button" role="tab" aria-selected="false">
+							<span class="sync-tab-icon"><i data-lucide="package"></i></span>
+							<span>
+								<strong>Mod 与插件</strong>
+								<small>Fabric Mod、MCDR 插件</small>
+							</span>
+						</button>
+						<button class="sync-tab" data-sync-tab="world" type="button" role="tab" aria-selected="false">
+							<span class="sync-tab-icon"><i data-lucide="map"></i></span>
+							<span>
+								<strong>地图同步</strong>
+								<small>用来源世界替换目标地图</small>
+							</span>
+						</button>
+						<button class="sync-tab" data-sync-tab="backup" id="sync-backup-tab" type="button" role="tab" aria-selected="false" data-plugin-source-required="prime_backup">
+							<span class="sync-tab-icon"><i data-lucide="archive-restore"></i></span>
+							<span>
+								<strong>备份快照</strong>
+								<small>导入指定 PrimeBackup 快照</small>
+							</span>
+						</button>
+					</div>
+
+					<div class="sync-panel" data-sync-panel="access">
+						<div class="sync-panel-head">
+							<div>
+								<h3>玩家与权限同步</h3>
+								<p>按玩家选择性同步或同步来源全部玩家；同步前会预览实际增删改，并自动备份目标配置。</p>
+							</div>
+							<span class="tag" id="access-sync-selected-badge">已选 0 名玩家</span>
+						</div>
+						<div class="sync-access-layout">
+							<section class="sync-subpanel sync-player-picker">
+								<div class="sync-subpanel-head">
+									<h4>1. 玩家范围</h4>
+									<div class="sync-scope-switch" role="radiogroup" aria-label="玩家范围">
+										<label class="checkbox-row"><input type="radio" name="access-sync-scope" value="selected" checked><span>指定玩家</span></label>
+										<label class="checkbox-row"><input type="radio" name="access-sync-scope" value="all"><span>来源全部玩家</span></label>
+									</div>
+								</div>
+								<div id="access-sync-player-panel">
+									<div class="access-sync-player-toolbar">
+										<label class="access-sync-search">
+											<i data-lucide="search"></i>
+											<input id="access-sync-player-search" type="search" placeholder="搜索昵称或 UUID" autocomplete="off">
+										</label>
+										<select id="access-sync-level-filter" aria-label="按 MCDR 权限等级筛选">
+											<option value="">全部权限等级</option>
+											<option value="guest">guest</option>
+											<option value="user">user</option>
+											<option value="helper">helper</option>
+											<option value="admin">admin</option>
+											<option value="owner">owner</option>
+										</select>
+										<button class="button secondary" id="access-sync-select-visible" type="button">全选结果</button>
+										<button class="button secondary" id="access-sync-clear-players" type="button">清空</button>
+									</div>
+									<div class="access-sync-player-list" id="access-sync-player-list">
+										<div class="empty">选择来源实例后读取玩家</div>
+									</div>
+									<div class="access-sync-selected-summary" id="access-sync-selected-summary">已选 0 名玩家</div>
+								</div>
+							</section>
+							<section class="sync-subpanel">
+								<div class="sync-subpanel-head">
+									<h4>2. 同步项目</h4>
+									<span class="tag">默认不选</span>
+								</div>
+								<div class="access-sync-sections">
+									<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="whitelist"><span>白名单列表</span></label>
+									<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="operators"><span>OP 列表</span></label>
+									<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="bannedPlayers"><span>封禁列表</span></label>
+									<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="mcdrPermissions"><span>MCDR 玩家权限与默认等级</span></label>
+									<label class="checkbox-row" id="access-sync-server-switch-option"><input type="checkbox" name="access-sync-section" value="serverSwitches"><span>服务器访问开关（白名单 / 强制白名单 / 正版验证）</span></label>
+								</div>
+								<div class="sync-subpanel-divider"></div>
+								<div class="sync-subpanel-head">
+									<h4>3. 写入模式</h4>
+								</div>
+								<div class="access-sync-modes">
+									<label class="checkbox-row"><input type="radio" name="access-sync-mode" value="add_missing" checked><span>添加缺失项：保留目标已有配置，不覆盖不同等级</span></label>
+									<label class="checkbox-row"><input type="radio" name="access-sync-mode" value="replace"><span>覆盖已选玩家：用来源配置替换目标同名玩家</span></label>
+								</div>
+							</section>
+						</div>
+					</div>
+
+					<div class="sync-panel hidden" data-sync-panel="content">
+						<div class="sync-panel-head">
+							<div>
+								<h3>Mod 与插件同步</h3>
+								<p>按文件家族同步 Fabric Mod 和 MCDR 插件；核心组件受保护，执行前会备份目标文件。</p>
+							</div>
+							<span class="tag" id="content-sync-selected-badge">未选择项目</span>
+						</div>
+						<div class="sync-content-layout">
+							<div class="sync-content-options">
+								<label class="sync-option-card">
+									<input type="checkbox" name="content-sync-section" value="fabricMods">
+									<span class="sync-option-icon"><i data-lucide="package"></i></span>
+									<span>
+										<strong>Fabric Mod</strong>
+										<small>按模组家族匹配；Fabric API 与 PrimeBackup Porting 不会被删除或覆盖</small>
+									</span>
+								</label>
+								<label class="sync-option-card">
+									<input type="checkbox" name="content-sync-section" value="mcdrPlugins">
+									<span class="sync-option-icon"><i data-lucide="blocks"></i></span>
+									<span>
+										<strong>MCDR 插件</strong>
+										<small>支持文件与目录插件；PrimeBackup 与 Bridge 插件受保护</small>
+									</span>
+								</label>
+							</div>
+							<section class="sync-subpanel">
+								<div class="sync-subpanel-head">
+									<h4>写入模式</h4>
+									<span class="tag">默认不选</span>
+								</div>
+								<div class="access-sync-modes">
+									<label class="checkbox-row"><input type="radio" name="content-sync-mode" value="add_missing" checked><span>添加缺失项：保留目标已有同类项</span></label>
+									<label class="checkbox-row"><input type="radio" name="content-sync-mode" value="replace"><span>覆盖已有同类项：删除目标中来源没有的非保护项</span></label>
+								</div>
+								<div class="field-note">
+									MCDR 插件在实例运行时通过 !!MCDR reload plugin 在线热重载；Fabric Mod 变更必须停止 Minecraft 后同步，运行中的目标会被阻止。
+								</div>
+							</section>
+						</div>
+					</div>
+
+					<div class="sync-panel hidden" data-sync-panel="world">
+						<div class="sync-panel-head">
+							<div>
+								<h3>地图同步</h3>
+								<p>用来源实例的整个世界目录替换目标实例的 <code>level-name</code> 世界目录。只改地图，不改目标端口、权限、Mod 或 server.properties。</p>
+							</div>
+							<span class="tag warning">覆盖前自动备份</span>
+						</div>
+						<div class="sync-world-layout">
+							<section class="sync-subpanel sync-world-source-card" id="sync-world-source">
+								<div class="empty">选择来源实例后读取地图信息...</div>
+							</section>
+							<section class="sync-subpanel">
+								<div class="sync-subpanel-head">
+									<h4>目标地图预览</h4>
+									<span class="tag" id="sync-world-target-count">未选择目标</span>
+								</div>
+								<div class="sync-world-target-list" id="sync-world-target-list">
+									<div class="empty">请选择目标实例</div>
+								</div>
+								<div class="field-note">
+									来源与目标的 Minecraft 必须停止；来源地图包含符号链接时会被拒绝。执行前会把目标当前地图复制到控制中心备份目录，完成后可在结果中查看备份位置。
+								</div>
+							</section>
+						</div>
+					</div>
+
+					<div class="sync-panel hidden" data-sync-panel="backup" data-plugin-source-required="prime_backup">
+						<div class="sync-panel-head">
+							<div>
+								<h3>指定备份快照同步</h3>
+								<p>从来源实例的 PrimeBackup 存储导出所选快照并导入目标实例；目标会生成新的备份编号，随后可在目标实例直接恢复。</p>
+							</div>
+							<span class="tag" id="sync-backup-selected-badge">已选 0 个快照</span>
+						</div>
+						<div class="sync-backup-layout">
+							<section class="sync-subpanel sync-backup-browser">
+								<div class="access-sync-player-toolbar sync-backup-toolbar">
+									<label class="access-sync-search">
+										<i data-lucide="search"></i>
+										<input id="sync-backup-search" type="search" placeholder="搜索备注、日期或备份 ID" autocomplete="off">
+									</label>
+									<button class="button secondary" id="sync-backup-select-visible" type="button">全选结果</button>
+									<button class="button secondary" id="sync-backup-clear" type="button">清空</button>
+								</div>
+								<div class="sync-backup-list" id="sync-backup-list">
+									<div class="empty">选择来源实例后读取备份快照</div>
+								</div>
+								<div class="access-sync-selected-summary" id="sync-backup-summary">未选择快照</div>
+							</section>
+							<section class="sync-subpanel">
+								<div class="sync-subpanel-head">
+									<h4>导入说明</h4>
+									<span class="tag">安全策略</span>
+								</div>
+								<div class="sync-info-list">
+									<div>
+										<span class="sync-info-icon"><i data-lucide="copy"></i></span>
+										<span><strong>新增备份编号</strong><small>目标实例会获得新的备份编号，不会覆盖目标已有备份。</small></span>
+									</div>
+									<div>
+										<span class="sync-info-icon"><i data-lucide="circle-check"></i></span>
+										<span><strong>自动跳过重复快照</strong><small>时间、备注、文件数与原始大小都相同的快照会跳过。</small></span>
+									</div>
+									<div>
+										<span class="sync-info-icon"><i data-lucide="hard-drive"></i></span>
+										<span><strong>写前备份数据库</strong><small>导入前会备份目标 <code>prime_backup.db</code>，失败时可在同步备份目录恢复。</small></span>
+									</div>
+									<div>
+										<span class="sync-info-icon"><i data-lucide="triangle-alert"></i></span>
+										<span><strong>必须停服</strong><small>来源与目标的 Minecraft、MCDR 都需要停止后进行导出与导入。</small></span>
+									</div>
+								</div>
+							</section>
+						</div>
+					</div>
+
+					<section class="sync-preview-panel hidden" id="sync-preview" aria-live="polite"></section>
+					<label class="checkbox-row sync-confirm hidden" id="sync-confirm-row">
+						<input id="sync-confirm" type="checkbox">
+						<span id="sync-confirm-text">我已核对预览内容，并同意按各目标实例的运行时说明写入配置。</span>
+					</label>
+					<div class="form-actions sync-actions">
+						<button class="button secondary" id="sync-preview-button" type="button">
+							<i data-lucide="scan-search"></i>预览改动
+						</button>
+						<button class="button danger" id="sync-apply" type="button" disabled>
+							<i data-lucide="arrow-left-right"></i>执行同步
+						</button>
+					</div>
+				</section>
+
+				<section class="panel sync-schedule-panel" id="sync-schedule-panel">
+					<div class="sync-schedule-head">
+						<div>
+							<p class="eyebrow">Scheduled Sync</p>
+							<h3 data-i18n="sync.schedule.title">定时自动同步</h3>
+							<p data-i18n="sync.schedule.description">把当前同步类型与范围保存为定时任务。启用后控制中心只对确实需要停服的任务停止相关实例，白名单、MCDR 权限与 MCDR 插件等可热重载项目会保持运行并在同步后自动热重载。</p>
+						</div>
+						<div class="sync-schedule-status-tags">
+							<span class="tag" id="sync-schedule-state" data-i18n="sync.schedule.disabled">未启用</span>
+							<span class="tag" id="sync-operation-state" data-i18n="sync.schedule.idle">空闲</span>
+						</div>
+					</div>
+					<div class="sync-schedule-config">
+						<label class="checkbox-row"><input type="checkbox" id="sync-schedule-enabled"><span data-i18n="sync.schedule.enabled">启用定时自动同步</span></label>
+						<label><span data-i18n="sync.schedule.interval">执行周期</span>
+							<select id="sync-schedule-interval">
+								<option value="30">每 30 分钟</option>
+								<option value="60">每 1 小时</option>
+								<option value="180">每 3 小时</option>
+								<option value="360" selected>每 6 小时</option>
+								<option value="720">每 12 小时</option>
+								<option value="1440">每天</option>
+								<option value="custom">自定义（分钟）</option>
+							</select>
+						</label>
+						<label class="hidden" id="sync-schedule-custom-field"><span data-i18n="sync.schedule.customMinutes">自定义分钟</span>
+							<input type="number" id="sync-schedule-custom-minutes" min="1" max="10080" step="1" value="360">
+						</label>
+						<label class="checkbox-row"><input type="checkbox" id="sync-schedule-stop" checked><span data-i18n="sync.schedule.stop">需要停服的任务自动停止相关实例（在线可热重载项目保持运行）</span></label>
+						<label class="checkbox-row"><input type="checkbox" id="sync-schedule-restore" checked><span data-i18n="sync.schedule.restore">同步后恢复原本处于运行状态的实例</span></label>
+					</div>
+					<div class="sync-schedule-actions">
+						<button class="button secondary" id="sync-schedule-add" type="button">
+							<i data-lucide="calendar-plus"></i><span data-i18n="sync.schedule.add">将当前配置加入计划</span>
+						</button>
+						<button class="button primary" id="sync-schedule-save" type="button">
+							<i data-lucide="save"></i><span data-i18n="sync.schedule.save">保存定时同步计划</span>
+						</button>
+						<button class="button secondary" id="sync-schedule-run" type="button">
+							<i data-lucide="play"></i><span data-i18n="sync.schedule.run">立即执行计划</span>
+						</button>
+					</div>
+					<div class="sync-schedule-meta" id="sync-schedule-meta">尚未读取定时同步状态</div>
+					<div class="sync-schedule-task-list" id="sync-schedule-task-list">
+						<div class="empty">尚未添加定时同步任务</div>
+					</div>
+					<div class="sync-schedule-last hidden" id="sync-schedule-last"></div>
+				</section>
+			</section>
 
 			<section class="view" data-panel="messages">
 				<div class="section-toolbar">
@@ -922,15 +1458,18 @@
 				</div>
 			</section>
 
-			<section class="view" data-panel="backups">
+			<section class="view" data-panel="backups" data-plugin-required="prime_backup">
 				<div class="section-toolbar">
 					<div>
-						<h2>备份快照</h2>
-						<p>与 Prime Backup 1.15.0 共用 pb_files 存储</p>
+						<h2>备份与定时任务</h2>
+						<p>与 Prime Backup 1.15.0 共用 pb_files 存储，并可可视化配置定时备份。</p>
 					</div>
 					<div class="server-actions">
 						<button class="button secondary" id="toggle-temporary-backups">
 							<i data-lucide="eye"></i>显示临时备份
+						</button>
+						<button class="button secondary hidden" id="open-backup-sync">
+							<i data-lucide="arrow-left-right"></i>跨实例同步
 						</button>
 						<button class="button secondary" id="pb-command">
 							<i data-lucide="terminal"></i>PB 命令
@@ -945,28 +1484,223 @@
 					<strong data-instance-scope-name>正在读取实例</strong>
 					<span>备份、恢复、删除和定时任务只读取当前实例的 PB 数据库与 pb_files。</span>
 				</div>
-				<div class="table-wrap">
-					<table>
-						<thead>
-							<tr>
-								<th>ID</th>
-								<th>时间</th>
-								<th>备注</th>
-								<th>文件</th>
-								<th>原始大小</th>
-								<th>占用</th>
-								<th class="align-right">操作</th>
-							</tr>
-						</thead>
-						<tbody id="backup-rows">
-							<tr><td colspan="7" class="empty">正在读取备份</td></tr>
-						</tbody>
-					</table>
+				<div class="backup-subtabs" role="tablist" aria-label="备份页面分类">
+					<button class="backup-subtab active" data-backup-tab="snapshots" type="button" role="tab" aria-selected="true">
+						<i data-lucide="archive-restore"></i><span>备份快照</span>
+					</button>
+					<button class="backup-subtab" data-backup-tab="schedule" type="button" role="tab" aria-selected="false">
+						<i data-lucide="clock"></i><span>定时备份</span>
+						<span class="tag" id="pb-schedule-tab-state">读取中</span>
+					</button>
+				</div>
+				<div data-backup-tab-panel="snapshots">
+					<div class="table-wrap">
+						<table>
+							<thead>
+								<tr>
+									<th>ID</th>
+									<th>时间</th>
+									<th>备注</th>
+									<th>文件</th>
+									<th>原始大小</th>
+									<th>占用</th>
+									<th class="align-right">操作</th>
+								</tr>
+							</thead>
+							<tbody id="backup-rows">
+								<tr><td colspan="7" class="empty">正在读取备份</td></tr>
+							</tbody>
+						</table>
+					</div>
+				</div>
+				<div class="hidden" data-backup-tab-panel="schedule">
+					<section class="panel pb-schedule-panel">
+						<div class="pb-schedule-header">
+							<div>
+								<p class="eyebrow">Prime Backup Scheduler</p>
+								<h3>定时备份配置</h3>
+								<p>可视化编辑当前实例的 <code>scheduled_backup</code> 配置。保存后写入 <code>config.json</code>；MCDR 在线时自动重载插件，离线时下次启动生效。</p>
+							</div>
+							<div class="pb-schedule-status-tags">
+								<span class="tag" id="pb-schedule-runtime-tag">读取中</span>
+								<span class="tag" id="pb-schedule-reload-tag">配置状态</span>
+							</div>
+						</div>
+						<form id="pb-schedule-form" class="pb-schedule-form" novalidate>
+							<section class="pb-schedule-section">
+								<div class="pb-schedule-section-head">
+									<div>
+										<h4>启用与计划</h4>
+										<p>选择固定间隔或日历计划，两者只能二选一。只有 Minecraft 服务端运行时才会触发。</p>
+									</div>
+									<label class="checkbox-row pb-schedule-switch">
+										<input name="enabled" type="checkbox">
+										<span>启用定时备份</span>
+									</label>
+								</div>
+								<div class="pb-schedule-mode-switch" role="radiogroup" aria-label="计划模式">
+									<label class="pb-schedule-mode-card">
+										<input type="radio" name="schedule_mode" value="interval" checked>
+										<span>
+											<strong>固定间隔</strong>
+											<small>每隔一段时间执行一次，适合日常自动备份</small>
+										</span>
+									</label>
+									<label class="pb-schedule-mode-card">
+										<input type="radio" name="schedule_mode" value="crontab">
+										<span>
+											<strong>日历计划</strong>
+											<small>按每天、每周或每月的时间点执行</small>
+										</span>
+									</label>
+								</div>
+								<div class="pb-schedule-group" id="pb-schedule-interval-group">
+									<div class="pb-schedule-inline">
+										<label>间隔数值
+											<input name="interval_value" type="number" min="0.1" step="0.1">
+										</label>
+										<label>时间单位
+											<select name="interval_unit">
+												<option value="s">秒</option>
+												<option value="m">分钟</option>
+												<option value="h">小时</option>
+												<option value="d">天</option>
+											</select>
+										</label>
+									</div>
+									<div class="field-note">例如 6 小时、30 分钟或 2 天。间隔过短可能产生过于频繁的备份。</div>
+								</div>
+								<div class="pb-schedule-group hidden" id="pb-schedule-crontab-group">
+									<div class="pb-schedule-inline">
+										<label>重复方式
+											<select name="cron_pattern">
+												<option value="daily">每天</option>
+												<option value="weekly">每周</option>
+												<option value="monthly">每月</option>
+												<option value="custom">自定义 Crontab</option>
+											</select>
+										</label>
+										<label>小时（0-23）
+											<input name="cron_hour" type="number" min="0" max="23">
+										</label>
+										<label>分钟（0-59）
+											<input name="cron_minute" type="number" min="0" max="59">
+										</label>
+										<label class="pb-cron-weekly hidden">星期
+											<select name="cron_weekday">
+												<option value="mon">周一</option>
+												<option value="tue">周二</option>
+												<option value="wed">周三</option>
+												<option value="thu">周四</option>
+												<option value="fri">周五</option>
+												<option value="sat">周六</option>
+												<option value="sun">周日</option>
+											</select>
+										</label>
+										<label class="pb-cron-monthly hidden">日期（1-31）
+											<input name="cron_day" type="number" min="1" max="31">
+										</label>
+									</div>
+									<label class="pb-cron-custom hidden">自定义 Crontab（分 时 日 月 星期）
+										<input name="cron_custom" placeholder="0 3 * * *" spellcheck="false">
+									</label>
+									<div class="pb-schedule-preview">
+										<span>将写入 Crontab：</span><code id="pb-schedule-cron-preview">0 3 * * *</code>
+									</div>
+									<div class="field-note">星期使用 mon-sun 名称，避免数字星期在不同调度器中的歧义；时区跟随服务器主机本地时区。</div>
+								</div>
+							</section>
+							<section class="pb-schedule-section">
+								<div class="pb-schedule-section-head">
+									<div>
+										<h4>触发条件与提示</h4>
+										<p>控制随机延迟、在线玩家要求、假人排除和游戏内提示。</p>
+									</div>
+								</div>
+								<div class="pb-schedule-inline">
+									<label>随机延迟数值
+										<input name="jitter_value" type="number" min="0" step="1">
+									</label>
+									<label>随机延迟单位
+										<select name="jitter_unit">
+											<option value="s">秒</option>
+											<option value="m">分钟</option>
+										</select>
+									</label>
+								</div>
+								<div class="settings-check-grid">
+									<label class="checkbox-row"><input name="reset_timer_on_backup" type="checkbox"><span>手动备份后重置间隔计时器（仅固定间隔模式）</span></label>
+									<label class="checkbox-row"><input name="require_online_players" type="checkbox"><span>仅在有有效在线玩家时执行（无数据时默认执行）</span></label>
+									<label class="checkbox-row"><input name="pre_backup_notice" type="checkbox"><span>备份前在游戏内提示玩家</span></label>
+								</div>
+								<div class="pb-schedule-group" id="pb-schedule-notice-group">
+									<div class="pb-schedule-inline">
+										<label>提示延迟数值
+											<input name="pre_notice_delay_value" type="number" min="1" step="1">
+										</label>
+										<label>提示延迟单位
+											<select name="pre_notice_delay_unit">
+												<option value="s">秒</option>
+												<option value="m">分钟</option>
+											</select>
+										</label>
+									</div>
+								</div>
+								<label class="settings-wide">不计入在线玩家的名称匹配（每行一个正则，适合 Carpet 假人）
+									<textarea name="require_online_players_blacklist" rows="4" spellcheck="false" placeholder="例如：&#10;bot_.*&#10;fake_.*"></textarea>
+								</label>
+								<div class="field-note">这些规则只在启用了“需要在线玩家”时影响在线人数判定；留空表示不排除任何名称。</div>
+							</section>
+							<details class="pb-schedule-section pb-schedule-advanced">
+								<summary>
+									<span class="pb-schedule-advanced-icon" aria-hidden="true">
+										<i data-lucide="chevron-down"></i>
+									</span>
+									<span class="pb-schedule-advanced-copy">
+										<strong>计划备份保留与清理</strong>
+										<small>由 PrimeBackup 的 prune 任务管理计划备份，不影响普通备份和临时备份</small>
+									</span>
+								</summary>
+								<div class="pb-schedule-inline">
+									<label class="checkbox-row"><input name="prune_enabled" type="checkbox"><span>启用计划备份自动清理</span></label>
+									<label>最多保留份数（0 为不限制）
+										<input name="prune_max_amount" type="number" min="0">
+									</label>
+									<label>最长保留数值
+										<input name="prune_max_lifetime_value" type="number" min="0" step="1">
+									</label>
+									<label>最长保留单位
+										<select name="prune_max_lifetime_unit">
+											<option value="h">小时</option>
+											<option value="d">天</option>
+										</select>
+									</label>
+								</div>
+								<div class="field-note">最长保留设为 0 表示不限制；清理任务由 PrimeBackup 自身的计划任务执行。</div>
+							</details>
+							<div class="pb-schedule-footer">
+								<div class="pb-schedule-actions">
+									<button class="button secondary" id="pb-schedule-reload" type="button">
+										<i data-lucide="refresh-cw"></i>从配置重新读取
+									</button>
+									<button class="button primary" id="pb-schedule-save" type="submit">
+										<i data-lucide="save"></i>保存定时备份配置
+									</button>
+								</div>
+								<div class="pb-schedule-feedback">
+									<div class="settings-save-status hidden" id="pb-schedule-status" role="status"></div>
+									<div class="field-note" id="pb-schedule-path-note">
+										配置文件：<code>mcdr/config/prime_backup/config.json</code>。保存前会保留 <code>config.json.pre-schedule-edit.bak</code>。
+									</div>
+								</div>
+							</div>
+						</form>
+					</section>
 				</div>
 			</section>
 
-			<section class="view" data-panel="console">
-				<div class="section-toolbar">
+			<section class="view console-view" data-panel="console">
+				<div class="section-toolbar console-toolbar">
 					<div>
 						<h2>服务器控制台</h2>
 						<p>实时输出、运行状态和 MCDR/Minecraft 命令入口</p>
@@ -1005,55 +1739,43 @@
 						<div><small>最近同步</small><strong id="console-last-update">-</strong></div>
 					</div>
 				</div>
-				<div class="command-catalog-shell">
-					<div class="command-catalog-toolbar">
-						<label class="command-search">
-							<i data-lucide="search"></i>
-							<input id="command-catalog-search" type="search" placeholder="搜索命令、功能或插件" autocomplete="off" aria-label="搜索命令">
-						</label>
-						<select id="command-catalog-filter" aria-label="命令来源">
-							<option value="all">全部来源</option>
-						</select>
-						<button class="button secondary icon-button" id="refresh-command-catalog" type="button" title="刷新命令列表" aria-label="刷新命令列表">
-							<i data-lucide="refresh-cw"></i>
-						</button>
-						<span class="command-catalog-count" id="command-catalog-count">0 条命令</span>
+				<div class="console-workspace">
+					<div class="console-terminal-panel">
+						<div class="console-source-tabs" role="tablist" aria-label="控制台来源">
+							<button class="console-source-tab active" id="console-tab-mcdr" data-console-source="mcdr" type="button" role="tab" aria-selected="true">
+								<i data-lucide="terminal"></i>
+								<span data-i18n="console.mcdrTab">MCDR 控制台</span>
+								<small id="console-mcdr-count">0</small>
+							</button>
+							<button class="console-source-tab" id="console-tab-minecraft" data-console-source="minecraft" type="button" role="tab" aria-selected="false">
+								<i data-lucide="server"></i>
+								<span data-i18n="console.minecraftTab">Minecraft 服务端</span>
+								<small id="console-minecraft-count">0</small>
+							</button>
+						</div>
+						<div class="console-output-stage">
+							<div class="console" id="console-output" tabindex="0" role="log" aria-label="控制台输出" aria-live="off"></div>
+							<button class="console-jump-latest hidden" id="console-jump-latest" type="button" title="回到最新输出" data-i18n-title="console.jumpLatest">
+								<i data-lucide="arrow-down-to-line"></i>
+								<span id="console-jump-label" data-i18n="console.jumpLatest">回到最新</span>
+							</button>
+						</div>
+						<form class="console-input" id="console-form">
+							<div class="console-route" id="command-route-hint" data-destination="auto" aria-live="polite">
+								<i data-lucide="route"></i><span>自动识别</span>
+							</div>
+							<input id="console-command" list="command-suggestions" autocomplete="off" spellcheck="false" placeholder="!! 开头由 MCDR 执行，其余发送到 Minecraft">
+							<button class="button secondary console-help-button" id="open-command-help" type="button" title="命令帮助" aria-label="命令帮助" data-i18n-title="console.help" data-i18n-aria-label="console.help">
+								<i data-lucide="circle-help"></i><span data-i18n="console.help">命令帮助</span>
+							</button>
+							<button class="button secondary console-player-toggle" id="command-player-toggle" type="button" aria-pressed="false" title="以指定玩家身份执行 MCDR 命令">
+								<i data-lucide="user-round"></i><span>玩家身份</span>
+							</button>
+							<input id="command-player" autocomplete="off" spellcheck="false" placeholder="玩家 ID" hidden>
+							<button class="button primary" type="submit">发送</button>
+						</form>
 					</div>
-					<div class="command-catalog" id="command-catalog"></div>
 				</div>
-				<div class="rcon-panel" id="rcon-panel">
-					<div>
-						<strong>RCON</strong>
-						<span id="rcon-state">正在读取状态</span>
-					</div>
-					<input id="rcon-command" placeholder="RCON 命令">
-					<button class="button secondary" id="rcon-send">执行</button>
-					<pre id="rcon-response"></pre>
-				</div>
-				<div class="console-source-tabs" role="tablist" aria-label="控制台来源">
-					<button class="console-source-tab active" id="console-tab-mcdr" data-console-source="mcdr" type="button" role="tab" aria-selected="true">
-						<i data-lucide="terminal"></i>
-						<span>MCDR 控制台</span>
-						<small id="console-mcdr-count">0</small>
-					</button>
-					<button class="console-source-tab" id="console-tab-minecraft" data-console-source="minecraft" type="button" role="tab" aria-selected="false">
-						<i data-lucide="server"></i>
-						<span>Minecraft 服务端</span>
-						<small id="console-minecraft-count">0</small>
-					</button>
-				</div>
-				<div class="console" id="console-output" aria-live="polite"></div>
-				<form class="console-input" id="console-form">
-					<div class="console-route" id="command-route-hint" data-destination="auto" aria-live="polite">
-						<i data-lucide="route"></i><span>自动识别</span>
-					</div>
-					<input id="console-command" list="command-suggestions" autocomplete="off" spellcheck="false" placeholder="!! 开头由 MCDR 执行，其余发送到 Minecraft">
-					<button class="button secondary console-player-toggle" id="command-player-toggle" type="button" aria-pressed="false" title="以指定玩家身份执行 MCDR 命令">
-						<i data-lucide="user-round"></i><span>玩家身份</span>
-					</button>
-					<input id="command-player" autocomplete="off" spellcheck="false" placeholder="玩家 ID" hidden>
-					<button class="button primary" type="submit">发送</button>
-				</form>
 				<datalist id="command-suggestions"></datalist>
 			</section>
 
@@ -1080,8 +1802,9 @@
 				</div>
 				<div class="view-instance-scope">
 					<span class="tag">当前实例</span>
+					<span class="tag" id="players-access-mode">读取中</span>
 					<strong data-instance-scope-name>正在读取实例</strong>
-					<span>在线玩家、白名单、OP、封禁和正版身份只属于当前实例，不会自动同步到其他实例。</span>
+					<span id="players-access-note">在线玩家、白名单、OP、封禁和正版身份只属于当前实例，不会自动同步到其他实例。</span>
 				</div>
 				<div class="metrics">
 					<div class="metric"><span>在线玩家</span><strong id="online-count">-</strong><small>MCDR 玩家事件</small></div>
@@ -1202,8 +1925,9 @@
 				</div>
 				<div class="view-instance-scope">
 					<span class="tag">当前实例</span>
+					<span class="tag" id="permissions-access-mode">读取中</span>
 					<strong data-instance-scope-name>正在读取实例</strong>
-					<span>默认权限、玩家等级和 permission.yml 只作用于当前实例。</span>
+					<span id="permissions-access-note">默认权限、玩家等级和 permission.yml 只作用于当前实例。</span>
 				</div>
 				<div class="permission-toolbar">
 					<label>默认权限
@@ -1312,7 +2036,7 @@
 				<div class="plugin-list" id="mod-list"><div class="empty">正在读取 Mod</div></div>
 			</section>
 
-			<section class="view" data-panel="database">
+			<section class="view" data-panel="database" data-plugin-required="prime_backup">
 				<div class="section-toolbar">
 					<div>
 						<h2>Prime Backup 数据库</h2>
@@ -1352,31 +2076,90 @@
 				</div>
 				<div class="settings-layout">
 					<nav class="settings-nav" aria-label="设置分类">
-						<span class="settings-nav-group-label">控制中心</span>
-						<button class="settings-nav-item" data-settings-tab="velocity" type="button">
-							<i data-lucide="route"></i><span>Velocity 代理</span>
-						</button>
-						<button class="settings-nav-item" data-settings-tab="accounts" type="button">
-							<i data-lucide="shield-check"></i><span>用户与公钥</span>
-						</button>
-						<button class="settings-nav-item" data-settings-tab="updates" type="button">
-							<i data-lucide="refresh-cw"></i><span>更新与维护</span>
-						</button>
-						<button class="settings-nav-item" data-settings-tab="service" type="button">
-							<i data-lucide="power-off"></i><span>控制中心服务</span>
-						</button>
-						<span class="settings-nav-group-label">浏览器与界面</span>
-						<button class="settings-nav-item active" data-settings-tab="appearance" type="button">
-							<i data-lucide="palette"></i><span>外观与动画</span>
-						</button>
+						<section class="settings-nav-section">
+							<span class="settings-nav-section-title" data-i18n="settings.nav.general">通用</span>
+							<button class="settings-nav-item" data-settings-tab="localization" type="button">
+								<i data-lucide="languages"></i>
+								<span><strong data-i18n="settings.tab.localization">语言与本地化</strong><small data-i18n="settings.tab.localizationHint">界面语言与语言包</small></span>
+							</button>
+							<button class="settings-nav-item active" data-settings-tab="appearance" type="button">
+								<i data-lucide="palette"></i>
+								<span><strong data-i18n="settings.tab.appearance">外观与动画</strong><small data-i18n="settings.tab.appearanceHint">主题、卡片与背景</small></span>
+							</button>
+							<button class="settings-nav-item" data-settings-tab="updates" type="button">
+								<i data-lucide="refresh-cw"></i>
+								<span><strong data-i18n="settings.tab.updates">更新与维护</strong><small data-i18n="settings.tab.updatesHint">版本检查与下载</small></span>
+							</button>
+						</section>
+						<section class="settings-nav-section">
+							<span class="settings-nav-section-title" data-i18n="settings.nav.controlCenter">控制中心</span>
+							<button class="settings-nav-item" data-settings-tab="service" type="button">
+								<i data-lucide="power-off"></i>
+								<span><strong data-i18n="settings.tab.service">控制中心服务</strong><small data-i18n="settings.tab.serviceHint">重启、关闭与隔离说明</small></span>
+							</button>
+							<button class="settings-nav-item" data-settings-tab="velocity" type="button">
+								<i data-lucide="route"></i>
+								<span><strong data-i18n="settings.tab.velocity">Velocity 代理</strong><small data-i18n="settings.tab.velocityHint">统一入口与后端转发</small></span>
+							</button>
+						</section>
+						<section class="settings-nav-section">
+							<span class="settings-nav-section-title" data-i18n="settings.nav.security">安全与访问</span>
+							<button class="settings-nav-item" data-settings-tab="accounts" type="button">
+								<i data-lucide="shield-check"></i>
+								<span><strong data-i18n="settings.tab.accounts">用户与公钥</strong><small data-i18n="settings.tab.accountsHint">登录、会话与 SSH 公钥</small></span>
+							</button>
+						</section>
 					</nav>
 					<div class="settings-content">
+						<section class="settings-section" data-settings-section="localization">
+							<div class="settings-section-head">
+								<div>
+									<p class="eyebrow">Language &amp; Localization</p>
+									<h3>语言与本地化</h3>
+									<p>选择控制中心界面语言，或导入独立升级的 JSON 语言包。缺失的键会自动回退到中文基线，不会导致页面空白。</p>
+								</div>
+								<span class="tag">控制中心全局</span>
+							</div>
+							<section class="panel settings-panel localization-panel" id="localization-panel">
+								<div class="panel-head">
+									<div>
+										<h2>界面语言与语言包</h2>
+										<p>语言设置写入当前管理器配置，保存并刷新后对登录该控制中心的浏览器生效。</p>
+									</div>
+								</div>
+								<div class="settings-grid">
+									<label>界面语言
+										<select id="ui-locale-select">
+											<option value="zh_cn">简体中文（zh_cn）</option>
+										</select>
+									</label>
+									<label>外置语言包（.json）
+										<span class="inline-field">
+											<input id="locale-pack-file" type="file" accept=".json,application/json">
+											<button class="button secondary" id="import-locale-pack" type="button">
+												<i data-lucide="file-json"></i>导入
+											</button>
+										</span>
+									</label>
+								</div>
+								<div class="field-note" id="localization-status">正在读取语言包信息...</div>
+								<div class="form-actions">
+									<button class="button primary" id="save-ui-locale" type="button">
+										<i data-lucide="languages"></i>保存并刷新界面
+									</button>
+									<button class="button secondary" id="reload-locale-packs" type="button">
+										<i data-lucide="refresh-cw"></i>重新加载语言包
+									</button>
+								</div>
+							</section>
+						</section>
+
 <section class="settings-section" data-settings-section="appearance">
 							<div class="settings-section-head">
 								<div>
 									<p class="eyebrow">Appearance</p>
-									<h3>外观、动画与本地化</h3>
-									<p>这些偏好只保存在当前浏览器，不属于某个服务器实例。</p>
+									<h3>外观与动画</h3>
+									<p>主题、卡片材质、背景图与动画只保存在当前浏览器，不影响控制中心全局配置或其他实例。</p>
 								</div>
 							</div>
 							<div class="panel settings-panel">
@@ -1384,7 +2167,7 @@
 									<section class="appearance-glass-card appearance-theme-card">
 										<div class="appearance-card-head">
 											<span class="appearance-card-icon"><i data-lucide="palette"></i></span>
-											<div><h4>主题外观</h4><p>主题与卡片风格独立设置，可自由组合</p></div>
+											<div><h4>界面主题与卡片</h4><p>全局主题与卡片材质独立设置，可自由组合</p></div>
 										</div>
 										<label class="theme-select-field" for="theme-mode-select">
 											<span>界面主题</span>
@@ -1394,18 +2177,18 @@
 													<option value="system">跟随系统（默认）</option>
 													<option value="light">浅色主题</option>
 													<option value="dark">深色主题</option>
-													<option value="holiday">圣诞节日（手动开启）</option>
+													<option value="holiday">圣诞节日（手动）</option>
 												</select>
 											</span>
 										</label>
-										<label>卡片风格
+										<label>卡片材质
 											<select id="appearance-card-style">
-												<option value="liquid-glass">液态玻璃（通透高光）</option>
-												<option value="soft-glass">柔光玻璃（柔和低对比）</option>
+												<option value="crystal-glass">清透折射（高光透镜）</option>
+												<option value="mist-glass">柔雾弥散（低对比）</option>
 												<option value="classic">经典面板（不透明）</option>
 											</select>
 										</label>
-										<div class="theme-preview liquid-theme-preview" aria-hidden="true">
+										<div class="theme-preview card-style-preview" aria-hidden="true">
 											<span class="theme-preview-light">Aa<small>浅色主题</small></span>
 											<span class="theme-preview-dark">Aa<small>深色主题</small></span>
 											<img src="/holiday/holly.svg" alt="">
@@ -1466,39 +2249,13 @@
 									</section>
 								</div>
 								<div class="field-note">每年 12 月 18 日至次年 1 月 1 日（共 15 天）会自动启用节日装饰；选择“圣诞节日”可全年手动开启。背景图、模糊度与动画偏好仅保存在当前浏览器。</div>
+								<div class="form-actions appearance-save-actions">
+									<span class="settings-save-status hidden" id="appearance-save-status" role="status"></span>
+									<button class="button primary" id="save-appearance-settings" type="button">
+										<i data-lucide="save"></i>保存外观设置
+									</button>
+								</div>
 							</div>
-							<section class="panel settings-panel localization-panel" id="localization-panel">
-								<div class="panel-head">
-									<div>
-										<h2>语言与本地化</h2>
-										<p>选择内置语言或外置 JSON 语言包；外置包可独立升级并自动回退到中文基线。</p>
-									</div>
-								</div>
-								<div class="settings-grid">
-									<label>界面语言
-										<select id="ui-locale-select">
-											<option value="zh_cn">简体中文（zh_cn）</option>
-										</select>
-									</label>
-									<label>外置语言包（.json）
-										<span class="inline-field">
-											<input id="locale-pack-file" type="file" accept=".json,application/json">
-											<button class="button secondary" id="import-locale-pack" type="button">
-												<i data-lucide="file-json"></i>导入
-											</button>
-										</span>
-									</label>
-								</div>
-								<div class="field-note" id="localization-status">正在读取语言包信息...</div>
-								<div class="form-actions">
-									<button class="button primary" id="save-ui-locale" type="button">
-										<i data-lucide="languages"></i>保存并刷新界面
-									</button>
-									<button class="button secondary" id="reload-locale-packs" type="button">
-										<i data-lucide="refresh-cw"></i>重新加载语言包
-									</button>
-								</div>
-							</section>
 						</section>
 
 						<section class="settings-section" data-settings-section="velocity">
@@ -1790,6 +2547,7 @@
 			<i data-lucide="power-off" id="manager-shutdown-icon"></i>
 			<h2 id="manager-shutdown-title">正在关闭管理服务</h2>
 			<p id="manager-shutdown-text">正在安全停止 Minecraft 与 MCDR，请稍候...</p>
+			<button class="button secondary hidden" id="manager-shutdown-action" type="button">重新加载页面</button>
 		</div>
 	</div>
 
@@ -1910,6 +2668,11 @@
 							</section>
 							<section>
 								<span class="guide-step">05</span>
+								<h3>全局搜索与快捷定位</h3>
+								<p>在页面窗口聚焦时按 <code>Ctrl+F</code> 打开全局搜索，可快速定位页面、实例、配置、玩家、权限、存档、备份、Mod、插件与命令；未聚焦时不会抢占系统或浏览器的快捷键。输入 <code>&gt;players Steve</code>、<code>&gt;permissions admin</code>、<code>&gt;worlds world</code>、<code>&gt;backups</code>、<code>&gt;config port</code> 或 <code>&gt;commands time</code> 可定向搜索，也支持 <code>&gt;玩家</code> 等中文范围别名；搜索到命令时只会填入控制台，不会自动执行。密码与种子等敏感配置不会在搜索结果中显示。</p>
+							</section>
+							<section>
+								<span class="guide-step">06</span>
 								<h3>原启动脚本与消息中心</h3>
 								<p>升级旧服时会优先读取原启动脚本、原 <code>server.properties</code>、原端口和已有 <code>config.yml</code>；只提取信息，不覆盖旧配置。旧 Manager 配置会先保留 <code>manager.properties.pre-control.bak</code>，再迁移为控制中心配置。</p>
 							</section>
@@ -1941,7 +2704,7 @@
 							<section>
 								<span class="guide-step">04</span>
 								<h3>新建实例与组件补齐</h3>
-								<p>在“实例管理”点击“新建实例”，系统会自动分配 Minecraft、Manager 代理和 Bridge 端口。先在上方“实例总览”选择实例，再在下方“当前实例”操作台启停、重启或打开控制台；Minecraft、MCDR、端口和运行设置都在该实例的详情页签内维护。底部不再重复放置启停按钮。</p>
+								<p>在“实例总览”点击“新建实例”或“迁移平行服”，系统会自动分配 Minecraft、Manager 代理和 Bridge 端口。实例列表只负责监控、筛选和群组启停；点击任意实例进入独立的“实例管理”页面，在详情页签内维护身份、启动策略、Minecraft、MCDR、端口和存储。新实例默认不随控制中心自动启动，主服默认开启，均可在实例管理中自定义。</p>
 							</section>
 							<section>
 								<span class="guide-step">05</span>
@@ -1951,12 +2714,12 @@
 							<section>
 								<span class="guide-step">06</span>
 								<h3>控制台、设置与实例范围</h3>
-								<p>左侧“当前服务器”卡片与“实例总览”都可以切换实例，切换时保留当前页面并重新读取该实例数据。设置页会明确区分“当前实例”“控制中心全局”和“浏览器本地”；“系统设置 → 控制中心服务”可单独重启控制中心，只重载管理后台而不停止 Minecraft 与 MCDR。</p>
+								<p>左侧“当前服务器”卡片与“实例总览”都可以切换实例；“实例总览”负责监控、新建、迁移与群组操作，“实例管理”负责当前实例的配置，按“运行与身份 / Minecraft 配置 / 网络与端口 / MCDR 与插件 / 存储与数据”分组。系统设置只保留控制中心全局与浏览器偏好，并可单独重启控制中心。</p>
 							</section>
 							<section>
 								<span class="guide-step">07</span>
 								<h3>玩家在实例间切换</h3>
-								<p>默认使用原版 Transfer：子实例在 <code>server.properties</code> 中设置 <code>accepts-transfers=true</code>，游戏内用 <code>/servers</code> 查看实例、用 <code>/server &lt;实例ID&gt;</code> 切服。也可在“控制中心 → Velocity 代理”启用统一入口、Modern Forwarding 与 FabricProxy-Lite，玩家从代理入口连接后由 Velocity 统一切服。</p>
+								<p>默认使用原版 Transfer：子实例在 <code>server.properties</code> 中设置 <code>accepts-transfers=true</code>，游戏内用 <code>/servers</code> 查看实例、用 <code>/server &lt;实例ID&gt;</code> 切换自己。每个实例可在“实例管理 → 网络与端口 → 对外切服地址”单独配置域名、IP 和端口，目标实例会校验封禁与白名单。也可在“控制中心 → Velocity 代理”启用统一入口、Modern Forwarding 与 FabricProxy-Lite。</p>
 							</section>
 							<section>
 								<span class="guide-step">08</span>
@@ -1969,6 +2732,7 @@
 							<div><strong>只补缺失</strong><span>“从主服补齐”只复制缺失的 Fabric 服务端启动 JAR 和主服 <code>mods/</code> 中的 JAR 依赖，不覆盖已有模组，也不复制世界、server.properties、EULA、白名单和运行期配置。</span></div>
 							<div><strong>端口只提醒</strong><span>控制中心分配内部管理端口和新实例默认端口；修改既有服务器端口前必须先离线并查看配置，控制中心不会静默改写旧端口。</span></div>
 							<div><strong>Velocity 可选</strong><span>Velocity 下载、运行和停止由控制中心独立管理；后端 Forwarding 配置会先备份再写入，一键加固仅把 <code>server-ip</code> 设为 <code>127.0.0.1</code>，不会覆盖其他 server.properties 内容。</span></div>
+							<div><strong>跨实例同步</strong><span>“跨实例同步”支持玩家权限、Fabric Mod、MCDR 插件、地图和指定 PrimeBackup 快照。所有写入先预览，地图覆盖前备份目标地图，快照导入前备份目标备份数据库。同一页面下方可保存定时自动同步任务：按周期停止相关实例并等待完全退出后同步，再按设置恢复原先运行的实例；任务执行期间会统一锁定手动启停、重启和重复同步。</span></div>
 							<div><strong>升级优先信息</strong><span>旧包升级先读取、备份、显示差异和状态，再决定是否接管；任何可能覆盖原文件的步骤都保持提示和可回退。</span></div>
 						</div>
 					</section>
@@ -1983,6 +2747,7 @@
 						<div class="guide-doc-section">
 							<h4>插件能做什么</h4>
 							<p>Prime Backup 是 MCDR 备份插件，负责创建存档快照、差异备份、回档、导入导出、定时备份、备份清理和数据库维护。命令默认前缀为 <code>!!pb</code>。</p>
+							<p>如果当前实例未安装、已禁用或删除了 Prime Backup，备份、数据库、定时备份、概览备份统计和跨实例快照同步入口都会自动隐藏；重新安装并启用后入口会自动恢复。</p>
 						</div>
 
 						<div class="guide-doc-section">
@@ -2025,7 +2790,9 @@
 
 						<div class="guide-doc-section">
 							<h4>定时备份</h4>
-							<p>定时备份不是通过一条命令直接创建，而是先修改 <code>config/prime_backup/config.json</code>，再使用 <code>!!pb crontab</code> 查看和管理。</p>
+							<p>推荐在 Web 控制台进入“备份 → 定时备份”进行可视化配置。页面支持固定间隔、每天、每周、每月或自定义 Crontab，并可设置随机延迟、在线玩家条件、Carpet 假人正则排除、备份前提示和计划备份保留清理。</p>
+							<p>保存时控制中心会写入当前实例的 <code>mcdr/config/prime_backup/config.json</code>，保留未知字段并先备份为 <code>config.json.pre-schedule-edit.bak</code>。MCDR 在线时会自动重载 PrimeBackup 插件；MCDR 离线时配置会在下次启动生效。</p>
+							<p>需要手工维护时，也可以直接编辑 <code>mcdr/config/prime_backup/config.json</code>，再使用 <code>!!pb crontab</code> 查看和管理。</p>
 							<div class="guide-code-block">
 								<pre><code>"scheduled_backup": {
   "enabled": true,
@@ -2066,7 +2833,7 @@
 								<code>!!pb help crontab</code>
 								<p>显示 crontab 子命令帮助。其他定时作业 ID 还包括 <code>create_db_backup</code>、<code>prune_backup</code>、<code>vacuum_sqlite</code> 与 <code>compact_pack</code>。</p>
 							</div>
-							<p>改完配置后执行 <code>!!MCDR plugin reload prime_backup</code> 或 <code>!!MCDR reload all</code>，再用 <code>!!pb crontab schedule_backup</code> 检查下次运行时间。</p>
+							<p>如果手工修改配置，保存后执行 <code>!!MCDR plugin reload prime_backup</code> 或 <code>!!MCDR reload all</code>，再用 <code>!!pb crontab schedule_backup</code> 检查下次运行时间。</p>
 						</div>
 
 						<div class="guide-doc-section">
@@ -2238,141 +3005,158 @@
 		</div>
 	</dialog>
 
-	<dialog id="instance-migrate-dialog" class="user-dialog">
-		<form class="dialog-content user-dialog-content" id="instance-migrate-form">
-			<header class="user-dialog-head">
+	<dialog id="instance-migrate-dialog" class="user-dialog migration-dialog">
+		<form class="dialog-content user-dialog-content migration-dialog-content" id="instance-migrate-form">
+			<header class="user-dialog-head migration-dialog-head">
 				<div>
 					<p class="eyebrow">Multi-server · 平行迁移</p>
 					<h2>把原本平行运行的服务器迁入控制中心</h2>
+					<p class="dialog-subtitle">把已有服务器复制成隔离实例，保留原本的配置与存档；整个过程只读取源目录，不会停服、改文件或覆盖现有实例。</p>
 				</div>
 				<button class="icon-button" id="instance-migrate-close" type="button" title="关闭平行迁移" aria-label="关闭平行迁移">
 					<i data-lucide="x"></i>
 				</button>
 			</header>
-			<p class="field-note">先只读预检源服务端目录，不会停止原服、修改源文件或复制正在运行的世界。请先在原服务器执行 <code>save-all flush</code> 并完全停服，再重新预检并导入。导入只会把副本放到 <code>PrimeBackupControl/instances/&lt;ID&gt;/server</code>。</p>
-			<div class="user-form-grid">
-				<label>实例 ID
-					<input id="migration-instance-id" maxlength="32" pattern="[a-z0-9][a-z0-9_-]{0,31}" placeholder="creative" required>
-				</label>
-				<label>显示名称
-					<input id="migration-instance-name" maxlength="80" placeholder="创造服">
-				</label>
+
+			<div class="migration-guide-grid" aria-label="迁移步骤">
+				<article class="migration-guide-step">
+					<span class="migration-step-index">01</span>
+					<div><strong>保存并停止原服</strong><p>先在原服务器执行 <code>save-all flush</code>，再完整停止原 Minecraft 与 MCDR 进程。</p></div>
+				</article>
+				<article class="migration-guide-step">
+					<span class="migration-step-index">02</span>
+					<div><strong>选择源目录</strong><p>可填写完整路径，也可通过“浏览目录”在当前主机中选择。</p></div>
+				</article>
+				<article class="migration-guide-step">
+					<span class="migration-step-index">03</span>
+					<div><strong>只读预检</strong><p>检查世界锁、端口、服务端 JAR、Fabric 模组和 PrimeBackup 数据。</p></div>
+				</article>
+				<article class="migration-guide-step">
+					<span class="migration-step-index">04</span>
+					<div><strong>导入为独立实例</strong><p>只复制副本，不修改源目录；导入后实例保持停止，不会自动启动。</p></div>
+				</article>
 			</div>
-			<div class="user-form-grid">
-				<label>实例类型
-					<select id="migration-instance-role">
-						<option value="creative">创造服</option>
-						<option value="survival">生存服</option>
-						<option value="lobby">大厅服</option>
-						<option value="mirror">镜像服</option>
-						<option value="custom">自定义</option>
-					</select>
+
+			<section class="migration-form-block">
+				<div class="migration-block-head">
+					<span class="migration-block-number">01</span>
+					<div><h3>实例身份</h3><p>为复制后的实例设置独立 ID、名称和用途。</p></div>
+				</div>
+				<div class="user-form-grid">
+					<label>实例 ID
+						<input id="migration-instance-id" maxlength="32" pattern="[a-z0-9][a-z0-9_-]{0,31}" placeholder="creative" required>
+					</label>
+					<label>显示名称
+						<input id="migration-instance-name" maxlength="80" placeholder="创造服">
+					</label>
+				</div>
+				<div class="user-form-grid">
+					<label>实例类型
+						<select id="migration-instance-role">
+							<option value="creative">创造服</option>
+							<option value="survival">生存服</option>
+							<option value="lobby">大厅服</option>
+							<option value="mirror">镜像服</option>
+							<option value="custom">自定义</option>
+						</select>
+					</label>
+					<label>实例说明
+						<input id="migration-instance-description" maxlength="400" placeholder="例如：原本平行运行的创造服">
+					</label>
+				</div>
+			</section>
+
+			<section class="migration-form-block">
+				<div class="migration-block-head">
+					<span class="migration-block-number">02</span>
+					<div><h3>源服务器目录</h3><p>支持普通 Minecraft 服务端目录，或带 <code>server/</code> 子目录的 MCDR 根目录。</p></div>
+				</div>
+				<label>源目录路径
+					<div class="inline-field migration-path-field">
+						<input id="migration-source-directory" autocomplete="off" placeholder="选择或填写当前主机上的服务器目录" required>
+						<button class="button secondary" id="migration-browse-directory" type="button">
+							<i data-lucide="folder-search"></i>浏览目录
+						</button>
+					</div>
 				</label>
-				<label>实例说明
-					<input id="migration-instance-description" maxlength="400" placeholder="例如：原本平行运行的创造服">
-				</label>
+				<div class="migration-path-notes">
+					<div><i data-lucide="server"></i><span><strong>普通服务端目录</strong><small>直接包含 <code>server.properties</code>、<code>world/</code>、<code>mods/</code> 与 <code>pb_files/</code></small></span></div>
+					<div><i data-lucide="blocks"></i><span><strong>MCDR 根目录</strong><small>包含 <code>server/server.properties</code>；只复制 <code>server/</code>，原 MCDR 配置和第三方插件保持不动</small></span></div>
+				</div>
+			</section>
+
+			<section class="migration-scan-panel" id="migration-scan-result" role="status" aria-live="polite">
+				<span class="migration-scan-empty-icon"><i data-lucide="scan-search"></i></span>
+				<div>
+					<strong>尚未执行只读预检</strong>
+					<p>填写实例信息并选择源目录后，点击“只读预检”。预检不会复制或修改任何文件。</p>
+				</div>
+			</section>
+
+			<div class="migration-import-progress hidden" id="migration-import-progress" role="status" aria-live="assertive">
+				<i data-lucide="loader-circle"></i>
+				<span id="migration-import-progress-text"></span>
 			</div>
-			<label>原服务器目录
-				<input id="migration-source-directory" autocomplete="off" placeholder="填写当前设备上正在平行运行的服务器目录" required>
-			</label>
-			<div class="field-note hidden" id="migration-scan-result" role="status"></div>
-			<div class="form-actions">
-				<button class="button secondary" id="instance-migrate-cancel" type="button">取消</button>
-				<button class="button secondary" id="migration-scan" type="button">
-					<i data-lucide="scan-search"></i>只读预检
-				</button>
-				<button class="button primary" id="migration-import" type="button" disabled>
-					<i data-lucide="folder-input"></i>导入并接管
-				</button>
-			</div>
+
+			<footer class="migration-dialog-footer">
+				<div class="migration-import-note">
+					<i data-lucide="shield-check"></i>
+					<span>导入位置固定为 <code>PrimeBackupControl/instances/&lt;ID&gt;/server</code>。源目录不会被修改，导入后的实例保持停止状态。</span>
+				</div>
+				<div class="form-actions">
+					<button class="button secondary" id="instance-migrate-cancel" type="button">取消</button>
+					<button class="button secondary" id="migration-scan" type="button">
+						<i data-lucide="scan-search"></i>只读预检
+					</button>
+					<button class="button primary" id="migration-import" type="button" disabled>
+						<i data-lucide="folder-input"></i>导入并接管
+					</button>
+				</div>
+			</footer>
 		</form>
 	</dialog>
 
-	<dialog id="access-sync-dialog" class="user-dialog access-sync-dialog">
-		<div class="dialog-content user-dialog-content">
+	<dialog id="directory-picker-dialog" class="user-dialog directory-picker-dialog">
+		<div class="dialog-content directory-picker-content">
 			<header class="user-dialog-head">
 				<div>
-					<p class="eyebrow">Cross-instance · 高风险操作</p>
-					<h2>跨实例玩家与权限同步</h2>
+					<p class="eyebrow">Host Directory</p>
+					<h2>选择服务器目录</h2>
+					<p class="dialog-subtitle">浏览当前主机上的目录。带“服务器目录”标记的文件夹会排在最前面。</p>
 				</div>
-				<button class="icon-button" id="access-sync-close" type="button" title="关闭跨实例同步" aria-label="关闭跨实例同步">
+				<button class="icon-button" id="directory-picker-close" type="button" title="关闭目录选择" aria-label="关闭目录选择">
 					<i data-lucide="x"></i>
 				</button>
 			</header>
-			<p class="field-note warning">
-				默认不会自动执行任何操作。请先选择来源、目标、玩家范围和同步项目，预览实际变更并确认目标实例已停服；执行前会自动备份目标配置。
-			</p>
-			<div class="access-sync-layout">
-				<section class="access-sync-section">
-					<h3>1. 来源与目标</h3>
-					<label>来源实例
-						<select id="access-sync-source"></select>
-					</label>
-					<div class="access-sync-target-head">
-						<span>目标实例（可多选）</span>
-						<span class="tag" id="access-sync-target-count">未选择</span>
-					</div>
-					<div class="access-sync-targets" id="access-sync-targets"></div>
-				</section>
-				<section class="access-sync-section">
-					<h3>2. 玩家范围</h3>
-					<div class="access-sync-scope-switch" role="radiogroup" aria-label="玩家范围">
-						<label class="checkbox-row"><input type="radio" name="access-sync-scope" value="selected" checked><span>仅选择指定玩家（推荐）</span></label>
-						<label class="checkbox-row"><input type="radio" name="access-sync-scope" value="all"><span>来源实例全部玩家</span></label>
-					</div>
-					<div id="access-sync-player-panel">
-						<div class="access-sync-player-toolbar">
-							<label class="access-sync-search">
-								<i data-lucide="search"></i>
-								<input id="access-sync-player-search" type="search" placeholder="搜索玩家昵称" autocomplete="off">
-							</label>
-							<select id="access-sync-level-filter" aria-label="按 MCDR 权限等级筛选">
-								<option value="">全部权限等级</option>
-								<option value="guest">guest</option>
-								<option value="user">user</option>
-								<option value="helper">helper</option>
-								<option value="admin">admin</option>
-								<option value="owner">owner</option>
-							</select>
-							<button class="button secondary" id="access-sync-select-visible" type="button">全选筛选结果</button>
-							<button class="button secondary" id="access-sync-clear-players" type="button">清空选择</button>
-						</div>
-						<div class="access-sync-player-list" id="access-sync-player-list">
-							<div class="empty">选择来源实例后读取玩家</div>
-						</div>
-						<div class="access-sync-selected-summary" id="access-sync-selected-summary">已选 0 名玩家</div>
-					</div>
-				</section>
-				<section class="access-sync-section">
-					<h3>3. 同步项目（默认不选）</h3>
-					<div class="access-sync-sections">
-						<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="whitelist"><span>白名单列表</span></label>
-						<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="operators"><span>OP 列表</span></label>
-						<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="bannedPlayers"><span>封禁列表</span></label>
-						<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="mcdrPermissions"><span>MCDR 玩家权限与默认等级</span></label>
-						<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="serverSwitches"><span>服务器访问开关（白名单 / 强制白名单 / 正版验证）</span></label>
-						<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="fabricMods"><span>Fabric Mod（保护 Fabric API 与 PrimeBackup）</span></label>
-						<label class="checkbox-row"><input type="checkbox" name="access-sync-section" value="mcdrPlugins"><span>MCDR 插件（保护 PrimeBackup 与 Bridge）</span></label>
-					</div>
-					<div class="access-sync-modes">
-						<label class="checkbox-row"><input type="radio" name="access-sync-mode" value="add_missing" checked><span>添加缺失项：保留目标已有配置，不覆盖不同等级</span></label>
-						<label class="checkbox-row"><input type="radio" name="access-sync-mode" value="replace"><span>覆盖已选玩家：用来源配置替换目标同名玩家</span></label>
-					</div>
-				</section>
+			<div class="directory-picker-toolbar">
+				<button class="icon-button" id="directory-picker-up" type="button" title="上一级目录" aria-label="上一级目录">
+					<i data-lucide="arrow-up"></i>
+				</button>
+				<form class="directory-picker-path-form" id="directory-picker-path-form">
+					<i data-lucide="folder-open"></i>
+					<input id="directory-picker-path" autocomplete="off" spellcheck="false" aria-label="目录路径">
+					<button class="button secondary" type="submit">转到</button>
+				</form>
+				<button class="icon-button" id="directory-picker-refresh" type="button" title="刷新目录" aria-label="刷新目录">
+					<i data-lucide="refresh-cw"></i>
+				</button>
 			</div>
-			<section class="access-sync-preview hidden" id="access-sync-preview" aria-live="polite"></section>
-			<label class="checkbox-row access-sync-confirm hidden" id="access-sync-confirm-row">
-				<input id="access-sync-confirm" type="checkbox">
-				<span>我已核对预览内容，确认目标实例已停服，并同意写入目标实例配置</span>
-			</label>
-			<div class="form-actions">
-				<button class="button secondary" id="access-sync-cancel" type="button">取消</button>
-				<button class="button primary" id="access-sync-preview-button" type="button">
-					<i data-lucide="scan-search"></i>预览变更
-				</button>
-				<button class="button danger" id="access-sync-apply" type="button" disabled>
-					<i data-lucide="arrow-left-right"></i>执行同步
-				</button>
+			<div class="directory-picker-shortcuts" id="directory-picker-shortcuts"></div>
+			<div class="directory-picker-list" id="directory-picker-list">
+				<div class="empty">正在读取目录</div>
+			</div>
+			<div class="directory-picker-footer">
+				<div class="directory-picker-current">
+					<span>当前目录</span>
+					<strong id="directory-picker-current-name">-</strong>
+					<code id="directory-picker-current-path">-</code>
+				</div>
+				<div class="form-actions">
+					<button class="button secondary" id="directory-picker-cancel" type="button">取消</button>
+					<button class="button primary" id="directory-picker-select" type="button">
+						<i data-lucide="check"></i>选择此目录
+					</button>
+				</div>
 			</div>
 		</div>
 	</dialog>
@@ -2381,44 +3165,87 @@
 		<form class="dialog-content user-dialog-content" id="instance-create-form">
 			<header class="user-dialog-head">
 				<div>
-					<p class="eyebrow">Multi-server · 新实例</p>
-					<h2>新建独立服务器实例</h2>
+					<p class="eyebrow" data-i18n="instance.create.eyebrow">Multi-server · 新实例</p>
+					<h2 data-i18n="instance.create.title">新建独立服务器实例</h2>
 				</div>
-				<button class="icon-button" id="instance-create-close" type="button" title="关闭新建实例" aria-label="关闭新建实例">
+				<button class="icon-button" id="instance-create-close" type="button" title="关闭新建实例" aria-label="关闭新建实例" data-i18n-title="instance.create.close" data-i18n-aria-label="instance.create.close">
 					<i data-lucide="x"></i>
 				</button>
 			</header>
-			<p class="field-note">新实例会创建在 <code>PrimeBackupControl/instances/&lt;ID&gt;/</code> 内，不会离开当前初始服务器目录。创建后需要把对应的 Fabric 服务端文件放入其 <code>server/</code> 目录。</p>
+			<p class="field-note" data-i18n="instance.create.note">新实例会创建在 PrimeBackupControl/instances/&lt;ID&gt;/ 内，不会离开当前初始服务器目录。创建后需要把对应的 Fabric 服务端文件放入其 server/ 目录。</p>
 			<div class="user-form-grid">
-				<label>实例 ID
+				<label><span data-i18n="instance.create.id">实例 ID</span>
 					<input id="instance-id" maxlength="32" pattern="[a-z0-9][a-z0-9_-]{0,31}" placeholder="creative" required>
 				</label>
-				<label>显示名称
+				<label><span data-i18n="instance.create.name">显示名称</span>
 					<input id="instance-name" maxlength="80" placeholder="创造服" required>
 				</label>
 			</div>
 			<div class="user-form-grid">
-				<label>实例类型
+				<label><span data-i18n="instance.create.role">实例类型</span>
 					<select id="instance-role">
-						<option value="creative">创造服</option>
-						<option value="survival">生存服</option>
-						<option value="lobby">大厅服</option>
-						<option value="mirror">镜像服</option>
-						<option value="custom">自定义</option>
+						<option value="creative" data-i18n="instance.role.creative">创造服</option>
+						<option value="survival" data-i18n="instance.role.survival">生存服</option>
+						<option value="lobby" data-i18n="instance.role.lobby">大厅服</option>
+						<option value="mirror" data-i18n="instance.role.mirror">镜像服</option>
+						<option value="custom" data-i18n="instance.role.custom">自定义</option>
 					</select>
 				</label>
 				<label class="checkbox-row instance-auto-start-field">
 					<input id="instance-auto-start" type="checkbox">
-					<span>控制中心启动时自动启动此实例</span>
+					<span data-i18n="instance.create.autoStart">控制中心启动时自动启动此实例（新实例默认关闭，可在实例管理中开启）</span>
 				</label>
 			</div>
-			<label>实例说明
+			<label><span data-i18n="instance.create.description">实例说明</span>
 				<textarea id="instance-description" rows="3" maxlength="400" placeholder="例如：创造模式，独立世界，不共享背包"></textarea>
 			</label>
 			<div class="form-actions">
-				<button class="button secondary" id="instance-create-cancel" type="button">取消</button>
+				<button class="button secondary" id="instance-create-cancel" type="button" data-i18n="common.cancel">取消</button>
 				<button class="button primary" id="instance-create-submit" type="submit">
-					<i data-lucide="plus"></i>创建实例
+					<i data-lucide="plus"></i><span data-i18n="instance.create.submit">创建实例</span>
+				</button>
+			</div>
+		</form>
+	</dialog>
+
+	<dialog id="instance-delete-dialog" class="user-dialog instance-delete-dialog">
+		<form class="dialog-content user-dialog-content" id="instance-delete-form" novalidate>
+			<header class="user-dialog-head">
+				<div>
+					<p class="eyebrow" data-i18n="instance.delete.eyebrow">Danger Zone · 实例清理</p>
+					<h2 data-i18n="instance.delete.title">删除实例</h2>
+				</div>
+				<button class="icon-button" id="instance-delete-close" type="button" title="关闭删除实例" aria-label="关闭删除实例" data-i18n-title="instance.delete.close" data-i18n-aria-label="instance.delete.close">
+					<i data-lucide="x"></i>
+				</button>
+			</header>
+			<div class="field-note warning instance-delete-warning">
+				<strong data-i18n="instance.delete.warningLead">高风险操作：</strong><span data-i18n="instance.delete.warningBody">删除前会自动备份关键配置文件，但删除实例登记不可撤销，且不会影响主实例。</span>
+			</div>
+			<div class="instance-delete-summary">
+				<div><small data-i18n="instance.delete.instanceName">实例名称</small><strong id="instance-delete-name">-</strong></div>
+				<div><small data-i18n="instance.delete.instanceId">实例 ID</small><code id="instance-delete-id">-</code></div>
+			</div>
+			<p class="field-note"><span data-i18n="instance.delete.backupBefore">关键文件备份位置：</span><code id="instance-delete-backup-path">PrimeBackupControl/backups/deleted-instances/&lt;实例ID&gt;/&lt;时间&gt;/</code><br><span data-i18n="instance.delete.backupNote">会备份实例配置、server.properties、玩家名单、封禁列表、MCDR 配置与权限等关键文件；不会复制完整世界和 PrimeBackup 数据包。</span></p>
+			<label class="checkbox-row instance-delete-data-row">
+				<input id="instance-delete-data" type="checkbox">
+				<span><strong data-i18n="instance.delete.dataTitle">同时删除该实例的全部数据</strong><span data-i18n="instance.delete.dataDetail">：包括世界、模组、插件、MCDR 工作区、PrimeBackup 数据和实例目录。勾选后会再次要求确认。</span></span>
+			</label>
+			<div class="field-note warning hidden" id="instance-delete-data-warning" data-i18n="instance.delete.dataWarning">
+				已勾选删除全部数据。该操作会永久删除实例目录，世界与备份无法通过普通方式恢复。
+			</div>
+			<label>
+				<span><span data-i18n="instance.delete.confirmNameLabel">输入实例名称以确认</span> <strong id="instance-delete-name-hint">-</strong></span>
+				<input id="instance-delete-confirm-name" autocomplete="off" maxlength="80" placeholder="输入完整实例名称" data-i18n-placeholder="instance.delete.confirmNamePlaceholder">
+			</label>
+			<label class="checkbox-row">
+				<input id="instance-delete-confirm" type="checkbox">
+				<span data-i18n="instance.delete.confirmCheckbox">我已知晓删除后不可撤销，并确认从此控制中心移除该实例</span>
+			</label>
+			<div class="form-actions">
+				<button class="button secondary" id="instance-delete-cancel" type="button" data-i18n="common.cancel">取消</button>
+				<button class="button danger" id="instance-delete-submit" type="submit" disabled>
+					<i data-lucide="trash-2"></i><span data-i18n="instance.delete.submit">删除实例</span>
 				</button>
 			</div>
 		</form>
@@ -2526,6 +3353,101 @@
 			</div>
 		</form>
 	</dialog>
+
+	<dialog id="command-help-dialog" class="command-help-dialog" aria-labelledby="command-help-title">
+		<div class="command-help-shell">
+			<header class="command-help-head">
+				<div>
+					<h2 id="command-help-title" data-i18n="console.helpTitle">命令帮助</h2>
+					<p data-i18n="console.helpSubtitle">MCDR、Minecraft 与插件命令</p>
+				</div>
+				<button class="icon-button" id="close-command-help" type="button" title="关闭命令帮助" aria-label="关闭命令帮助" data-i18n-title="console.helpClose" data-i18n-aria-label="console.helpClose">
+					<i data-lucide="x"></i>
+				</button>
+			</header>
+			<div class="command-help-toolbar">
+				<label class="command-search">
+					<i data-lucide="search"></i>
+					<input id="command-catalog-search" type="search" placeholder="搜索命令、功能或插件" autocomplete="off" aria-label="搜索命令" data-i18n-placeholder="console.helpSearch" data-i18n-aria-label="console.helpSearch">
+				</label>
+				<select id="command-catalog-filter" aria-label="命令来源" data-i18n-aria-label="console.helpFilter">
+					<option value="all" data-i18n="console.helpAllSources">全部来源</option>
+				</select>
+				<button class="button secondary icon-button" id="refresh-command-catalog" type="button" title="刷新命令列表" aria-label="刷新命令列表" data-i18n-title="console.helpRefresh" data-i18n-aria-label="console.helpRefresh">
+					<i data-lucide="refresh-cw"></i>
+				</button>
+				<span class="command-catalog-count" id="command-catalog-count">0 条命令</span>
+			</div>
+			<div class="command-help-body">
+				<div class="command-catalog" id="command-catalog"></div>
+				<aside class="command-help-side">
+					<section class="rcon-panel" id="rcon-panel">
+						<div class="rcon-head">
+							<div>
+								<strong data-i18n="console.rconTitle">RCON</strong>
+								<span id="rcon-state">正在读取状态</span>
+							</div>
+						</div>
+						<div class="rcon-compose">
+							<input id="rcon-command" autocomplete="off" spellcheck="false" placeholder="RCON 命令" data-i18n-placeholder="console.rconPlaceholder">
+							<button class="button secondary" id="rcon-send" type="button">执行</button>
+						</div>
+						<pre id="rcon-response"></pre>
+					</section>
+				</aside>
+			</div>
+		</div>
+	</dialog>
+
+	<dialog id="global-search-dialog" class="command-palette-dialog" aria-label="全局搜索">
+		<div class="command-palette">
+			<div class="command-palette-input-row">
+				<i data-lucide="search"></i>
+				<input id="global-search-input" type="text" autocomplete="off" spellcheck="false"
+					placeholder="搜索页面、服务器、配置、玩家、权限、世界、备份、命令..." aria-label="全局搜索"
+					data-i18n-placeholder="globalSearch.placeholder" data-i18n-aria-label="globalSearch.title">
+				<kbd>Esc</kbd>
+			</div>
+			<div class="command-palette-hints" id="global-search-hints">
+				<span><code>&gt;players</code> 玩家</span>
+				<span><code>&gt;permissions</code> 权限</span>
+				<span><code>&gt;worlds</code> 存档</span>
+				<span><code>&gt;backups</code> 备份</span>
+				<span><code>&gt;config</code> 配置</span>
+				<span><code>&gt;commands</code> 命令</span>
+			</div>
+			<div class="command-palette-results" id="global-search-results" role="listbox" aria-label="搜索结果"></div>
+			<div class="command-palette-foot">
+				<span><kbd>↑</kbd><kbd>↓</kbd> <span data-i18n="globalSearch.foot.select">选择</span></span>
+				<span><kbd>Enter</kbd> <span data-i18n="globalSearch.foot.open">打开</span></span>
+				<span><kbd>Esc</kbd> <span data-i18n="globalSearch.foot.close">关闭</span></span>
+				<span class="command-palette-tip">支持中文范围别名，例如 <code>&gt;玩家 Steve</code></span>
+			</div>
+		</div>
+	</dialog>
+
+	<div class="console-context-menu hidden" id="console-context-menu" role="menu" aria-label="控制台操作">
+		<button class="context-menu-item" id="console-menu-copy" type="button" role="menuitem">
+			<i data-lucide="copy"></i><span data-i18n="console.copySelection">复制选中</span><kbd>Ctrl C</kbd>
+		</button>
+		<button class="context-menu-item" id="console-menu-copy-all" type="button" role="menuitem">
+			<i data-lucide="files"></i><span data-i18n="console.copyAll">复制全部</span>
+		</button>
+		<button class="context-menu-item" id="console-menu-select-all" type="button" role="menuitem">
+			<i data-lucide="text-select"></i><span data-i18n="console.selectAll">全选</span><kbd>Ctrl A</kbd>
+		</button>
+		<div class="context-menu-separator" role="separator"></div>
+		<button class="context-menu-item" id="console-menu-paste" type="button" role="menuitem">
+			<i data-lucide="clipboard-paste"></i><span data-i18n="console.paste">粘贴到输入框</span>
+		</button>
+		<button class="context-menu-item" id="console-menu-jump" type="button" role="menuitem">
+			<i data-lucide="arrow-down-to-line"></i><span data-i18n="console.jumpLatest">回到最新</span>
+		</button>
+		<div class="context-menu-separator" role="separator"></div>
+		<button class="context-menu-item danger" id="console-menu-clear" type="button" role="menuitem">
+			<i data-lucide="eraser"></i><span data-i18n="console.clear">清空控制台</span>
+		</button>
+	</div>
 
 	<script src="/localization.js?v=__PRIME_BACKUP_VERSION__"></script>
 	<script src="/lucide.min.js?v=__PRIME_BACKUP_VERSION__"></script>

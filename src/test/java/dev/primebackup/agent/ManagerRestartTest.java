@@ -14,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -92,5 +93,29 @@ class ManagerRestartTest {
 	@Test
 	void missingProcessIsAlreadyExited() throws Exception {
 		assertTrue(ManagerRestart.waitForExit(Long.MAX_VALUE, Duration.ofMillis(100)));
+	}
+
+	@Test
+	void helperPreservesServerWorkingDirectoryWhenConfigLivesUnderServer() throws Exception {
+		Path server = tempDirectory.resolve("server");
+		Path config = server.resolve("config").resolve("primebackup").resolve("manager.properties");
+		Path workspace = server.resolve("workspace");
+		Files.createDirectories(config.getParent());
+		Files.createDirectories(workspace);
+		ManagerConfig managerConfig = ManagerConfig.load(config);
+		managerConfig.update(Map.of(
+				"serverDirectory", server.toString(),
+				"workspaceDirectory", workspace.toString()
+		));
+		assertEquals(server, ManagerRestart.resolveWorkingDirectory(
+				Map.of("working-dir", server.toString()),
+				config,
+				config.getParent()
+		));
+		assertEquals(server, ManagerRestart.resolveWorkingDirectory(
+				Map.of(),
+				config,
+				config.getParent()
+		));
 	}
 }
